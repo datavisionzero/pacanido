@@ -330,7 +330,7 @@ Each MediaFile has a stable ID. When a file moves or is renamed within its libra
 | Scan result | Catalog behavior |
 | --- | --- |
 | Copy at a second path | Keep a separate MediaFile for each existing path, even when their contents match. A provider can associate both with one Video. |
-| Timestamp change at the same path | Recheck the file. A confirmed content replacement marks the old record missing and creates a new, unassigned MediaFile with its own timeline and sprite sheets. |
+| Timestamp change at the same path | Recheck the file. If identity is confirmed, retain the MediaFile and its playback history. If the contents have changed or identity remains uncertain, mark the old record missing, preserve its association and history, and register the current file as a new, unassigned MediaFile for provider review. |
 | File absent after a successful directory scan | Mark the MediaFile missing, retain its video association, and disable Direct Play for that version. Restore availability if the file returns and its identity is confirmed. |
 | Library folder unreachable | Report the folder as unavailable and preserve its last known inventory. |
 
@@ -346,7 +346,7 @@ OSHash (`oshash`), the OpenSubtitles hash, is enabled by default. The scanner ma
 
 The backend computes OSHash in .NET from the file size and the first and last 64 KiB. Full-file SHA-256 (`sha256`) is disabled by default and can be enabled per library for exact content matching. A FileHash records the `mediaFileId`, algorithm identifier, and hash value as text. The API exposes a separate `pending`, `ready`, or `failed` status for each enabled algorithm on each file. A lookup by algorithm and value returns all matching files in the authorized library.
 
-Perceptual video hashing is optional per library and disabled by default. When enabled, a background worker computes a visual fingerprint for each MediaFile while scanning and file access continue independently. Each fingerprint identifies its algorithm and version, including the applicable frame sampling and processing rules. Providers retrieve fingerprints through the metadata management API, compare them with their own catalogs, and decide which files belong to the same Video. The specific algorithm and sampling method remain open pending compatibility requirements from the first providers. The server advertises a specific algorithm as supported once compatibility has been verified against sample files from the first provider. Providers perform similarity searches in the pilot.
+The pilot ships OSHash and optional SHA-256. Perceptual video hashing is deferred until an integration partner supplies compatibility requirements and sample files. Support for a future fingerprint algorithm requires a versioned sampling and processing definition and verification against the partner's samples. Providers perform similarity matching against their own catalogs.
 
 ### Image storage and delivery
 
@@ -413,6 +413,14 @@ The operator creates the first administrator with an interactive command inside 
 Passwords must contain at least 15 characters. The sign-in flow supports passphrases and password managers. When a password is set or changed, pacanido rejects common passwords and passwords known to be compromised. ASP.NET Core Identity stores and verifies passwords using its versioned, salted password hasher.
 
 The server throttles failed sign-in attempts by both account and source address, with short, increasing delays. Unknown usernames and incorrect passwords produce the same sign-in error.
+
+### Demo mode
+
+Demo mode is off by default. An administrator can enable it in the web app, select the libraries to showcase, and set the reset interval (24 hours by default). While enabled, the web app labels the instance **DEMO**. The sign-in page displays the shared demo username and password, explains that visitors share activity until the next reset, and shows when that reset is due. Server discovery exposes the demo status and next reset time so external clients can display them too.
+
+Visitors use the displayed credentials with the ordinary user sign-in flow. The dedicated demo account can browse and play videos in the selected libraries and try personal features such as playlists and ratings. Only administrators control its credentials and library grants. The account has no administrative or provider privileges.
+
+At each reset, the server returns the demo account to its initial state with empty playlists, feedback, and viewing history and default playback preferences. It revokes demo sessions so queued reports from before the reset cannot restore old activity. Visitors can immediately sign in again with the displayed credentials. The reset affects only the dedicated demo account. The schedule survives restarts, and an overdue reset completes before demo access resumes. Disabling demo mode removes the public credentials from the sign-in page, closes demo sessions, and disables demo sign-in. Enabling it again starts a fresh demo period.
 
 ### User access and account lifecycle
 
@@ -523,6 +531,8 @@ Before a release first migrates the database schema, pacanido creates a consiste
 
 ### Pilot acceptance
 
+Implementation is complete when a reproducible release candidate passes the pilot acceptance run on a fresh installation. The candidate includes release artifacts and the compatibility table. Public publication is a separate release step once registry destinations and package names have been chosen.
+
 The project publishes a freely redistributable sample library with two versions of one clip, an external subtitle file, a portrait, and a complete JSON export. Each sample file has a published byte size, OSHash, and SHA-256 reference value where the algorithm applies. Each supported perceptual hash algorithm also ships with versioned test vectors.
 
 Each Swift, Kotlin, TypeScript, and .NET SDK includes two end-to-end examples. A provider finds a file by OSHash and associates its metadata. A signed-in user finds the video, starts Direct Play, and reports playback progress.
@@ -531,7 +541,9 @@ Both APIs return stable error codes and English explanations. Field validation e
 
 For every pilot release, the acceptance run exercises each SDK's examples against the Docker release image using the public APIs. A published compatibility table identifies the server, OpenAPI specification, JSON Schema, and SDK versions tested together.
 
-On a fresh installation, an administrator configures a library folder. An independent metadata provider discovers a file by OSHash, associates it with a Video, and supplies a preview image. A user signs in to a separate reference client, plays the video, and resumes the same version on a second device at the saved position. Both integrations use the public APIs. A small technical client suffices for this acceptance test.
+On a fresh installation, an administrator configures a library folder. An independent metadata provider discovers a file by OSHash, associates it with a Video, and supplies a preview image. A user signs in to a separate reference client, plays the video, and resumes the same version on a second device at the saved position. Both integrations use the public APIs. The project includes a runnable example provider and a minimal browser player for this test. The installation guide walks an operator from a fresh deployment through first playback with these tools. End-user catalog browsing and media management are supplied by external applications.
+
+The demo acceptance run enables demo mode, signs in with the displayed credentials, and verifies that the visitor can play a video and is denied administrative access. It records progress and creates a playlist, advances through a scheduled reset, and verifies that a fresh demo sign-in starts with empty history and playlists while a regular user's playlist survives. Disabling demo mode must reject both an existing demo session and a new demo sign-in.
 
 ## Backup and restore
 
