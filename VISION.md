@@ -531,7 +531,7 @@ Before a release first migrates the database schema, pacanido creates a consiste
 
 ### Pilot acceptance
 
-Implementation is complete when a reproducible release candidate passes the pilot acceptance run on a fresh installation. The candidate includes release artifacts and the compatibility table. Public publication is a separate release step once registry destinations and package names have been chosen.
+Implementation is complete when a reproducible release candidate passes the pilot acceptance run on a fresh x86-64 installation. ARM64 remains a release image target outside the pilot acceptance criteria. The candidate includes release artifacts and the compatibility table. Public publication is a separate release step once registry destinations and package names have been chosen.
 
 The project publishes a freely redistributable sample library with two versions of one clip, an external subtitle file, a portrait, and a complete JSON export. Each sample file has a published byte size, OSHash, and SHA-256 reference value where the algorithm applies. Each supported perceptual hash algorithm also ships with versioned test vectors.
 
