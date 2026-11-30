@@ -1,3 +1,31 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>pacanido · Connect device</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" type="image/svg+xml" href="/brand/bildfenster.svg" sizes="any"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"><main class="account"><img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido"><h1>Connect a device</h1><button type="button" data-open-drawer>Connect device</button><dialog class="editor" aria-labelledby="drawer-title"><header class="drawer-heading"><h2 id="drawer-title">Connect a device</h2><button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><form id="identify"><label>Username<input name="username" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><label>Code on device<input name="code" maxlength="10" required></label><button><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v12H3zM8 20h8m-4-4v4"/></svg><span>Review device</span></button></form><section hidden><p id="description"></p><button id="confirm"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg><span>Confirm device</span></button></section><p role="status"></p></dialog></main><script type="module" src="/drawer.js"></script><script type="module" src="/pair.js"></script></html>
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css">
+<main class="account">
+  <img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido">
+  <h1>Connect a device</h1>
+  <button type="button" data-open-drawer>Connect device</button>
+  <dialog class="editor" aria-labelledby="drawer-title">
+    <header class="drawer-heading">
+      <img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido">
+      <button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <h2 id="drawer-title">Connect a device</h2>
+    <form id="identify">
+      <label>Username<input name="username" autocomplete="username" required></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <label>Code on device<input name="code" maxlength="10" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required></label>
+      <button>Review device</button>
+    </form>
+    <section hidden>
+      <p id="description"></p>
+      <button id="confirm">Confirm device</button>
+    </section>
+    <p role="status"></p>
+  </dialog>
+</main>
+<script type="module" src="/drawer.js"></script>
+<script type="module" src="/pair.js"></script>
+</html>

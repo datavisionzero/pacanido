@@ -72,7 +72,7 @@ async function signIn(credentials, discovery) {
   document.querySelector('[data-open-drawer]').hidden=true;
   el('logout').hidden=false;
   document.querySelector('dialog.editor').close();
-  el('libraries').focus();
+  el('catalog-title').focus();
 }
 async function enterPlayer(credentials) {
   const demoButton=el('demo-login'), submit=el('login').querySelector('button');
@@ -102,13 +102,17 @@ async function save() {
   await flush();
 }
 async function startPlayback() {
-  await save();
-  playback = null;
+  const selectedFile=prefix()+'/files/'+el('versions').value;
+  if(selectedFile===activeFile && video.hasAttribute('src') && !video.error){
+    // A pending metadata handler will seek to the saved position and start playback.
+    if(playback && video.paused)await video.play();
+    return;
+  }
   video.pause();
-  activeFile=prefix()+'/files/'+el('versions').value;
-  const current = await api(activeFile+'/play','POST');
+  await save();
+  const current = await api(selectedFile+'/play','POST');
   localStorage.setItem(selectionKey,el('versions').value);
-  const choice=await api(activeFile+'/tracks');
+  const choice=await api(selectedFile+'/tracks');
   const selected=choice.subtitle==='off'?null:current.subtitles.find(t=>t.id===choice.subtitle)||
     current.subtitles.find(t=>t.language && t.language===preferences.subtitleLanguage && (preferences.subtitleMode==='preferred'||preferences.subtitleMode==='forced'&&t.forced));
   video.replaceChildren();
@@ -122,6 +126,8 @@ async function startPlayback() {
     track.src=subtitle.url+'?webvtt=true';
     video.append(track);
   }
+  playback=null;
+  activeFile=selectedFile;
   video.src = current.url;
   video.hidden = false;
   video.onloadedmetadata = action(async () => {
@@ -187,21 +193,25 @@ async function withPlayerLock(work){
   el('library').inert=true;
   try{await work();}finally{el('library').inert=false;}
 }
-el('back').onclick=action(()=>withPlayerLock(async()=>{
-  await save();
-  playback=null;
-  video.pause();
-  video.onloadedmetadata=null;
-  video.removeAttribute('src');
-  video.load();
-  intervalStart=null;
-  el('watch').hidden=true;
-  el('browse').hidden=false;
-  await refreshProgress();
-  await list();
-  grid.querySelector('button:enabled')?.focus();
-}));
-let selectedVideoPath;
+el('back').onclick=action(async()=>{
+  await withPlayerLock(async()=>{
+    await save();
+    playback=null;
+    video.pause();
+    video.onloadedmetadata=null;
+    video.removeAttribute('src');
+    video.load();
+    intervalStart=null;
+    el('watch').hidden=true;
+    el('catalog-title').hidden=false;
+    el('browse').hidden=false;
+    await refreshProgress();
+    await list();
+  });
+  const selected=Array.from(grid.children).find(button=>button.dataset.videoId===selectedVideoId);
+  (selected || grid.querySelector('button:enabled') || filters.elements.search).focus();
+});
+let selectedVideoPath, selectedVideoId;
 let progress=new Map();
 async function refreshProgress(){
   const base=prefix();
@@ -212,6 +222,7 @@ async function refreshProgress(){
   for(const row of rows)if(!progress.has(row.videoId))progress.set(row.videoId,row);
 }
 async function openVideo(row){
+  selectedVideoId=row.id;
   selectedVideoPath=prefix()+'/videos/'+row.id;
   const [details,feedback]=await Promise.all([
     api(selectedVideoPath),api(selectedVideoPath+'/feedback'),versions(row.id,progress.get(row.id)?.mediaFileId)
@@ -220,8 +231,8 @@ async function openVideo(row){
   el('description').textContent=details.description||'';
   el('watch-title').textContent=row.title;
   el('browse').hidden=true;
+  el('catalog-title').hidden=true;
   el('watch').hidden=false;
-  el('back').focus();
   if(!el('play').disabled)await startPlayback();
 }
 
@@ -252,19 +263,22 @@ async function cover(thumb,path,generation){
 }
 function tile(row,generation){
   const button=document.createElement('button');
-  button.className='tile';
+  button.className='tile quiet';
+  button.dataset.videoId=row.id;
   button.disabled=!row.availableVersions;
-  button.onclick=action(()=>withPlayerLock(()=>openVideo(row)));
-  const thumb=document.createElement('span'), icon=document.createElement('span');
-  thumb.className='thumb';
-  icon.textContent='▶';
-  thumb.setAttribute('aria-hidden','true');
-  thumb.append(icon);
+  button.onclick=action(async()=>{
+    try {
+      await withPlayerLock(()=>openVideo(row));
+    } finally {
+      if(!el('watch').hidden)el('back').focus();
+    }
+  });
+  const thumb=el('video-thumbnail').content.firstElementChild.cloneNode(true);
   if(row.coverImageId)cover(thumb,prefix()+'/previews/'+row.coverImageId,generation);
   const title=document.createElement('strong'), meta=document.createElement('small');
   title.textContent=row.title;
   meta.textContent=row.availableVersions===0?'Unavailable':row.availableVersions+' version'+(row.availableVersions===1?'':'s');
-  if(row.playCount)meta.textContent+=' · '+row.playCount+' plays';
+  if(row.playCount)meta.textContent+=' · '+row.playCount+(row.playCount===1?' play':' plays');
   const resume=progress.get(row.id);
   if(resume?.durationMs>0){
     const bar=document.createElement('progress');
@@ -284,6 +298,9 @@ async function list(append=false){
   for(const [key,value] of new FormData(filters)){
     if(key!=='order'&&value.trim())query.set(key,value.trim());
   }
+  const activeFacets=Array.from(query.keys()).filter(key=>key!=='search').length;
+  el('filter-count').hidden=activeFacets===0;
+  el('filter-count').textContent=String(activeFacets);
   el('clear-filters').hidden=!query.size && filters.elements.order.selectedIndex===0;
   const [sort,direction]=filters.elements.order.value.split(':');
   query.set('sort',sort);

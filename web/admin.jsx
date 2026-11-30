@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {UserAccount} from './user.jsx';
 import {Directory} from './directory.jsx';
-import {Action,Button,Tabs} from './actions.jsx';
+import {Action,Button,Glyph,Tabs} from './actions.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
@@ -141,30 +141,40 @@ function Console(){
     }}/>;
 
   if(loading)return <main className="signin-page" ref={main} tabIndex="-1"><p>Loading administration …</p></main>;
-  if(!state)return <main className="signin-page" ref={main} tabIndex="-1"><div className="signin-card">
-    <Brand/>
-    {demo&&<section className="demo-entry" aria-labelledby="demo-heading">
-      <h2 id="demo-heading">Explore the demo</h2>
-      <Button primary icon="next" label="Open demo player" href="/player.html#demo"/>
-      {demo.adminPreview&&<Button type="button" label="Explore read-only demo" disabled={busy} onClick={()=>run(()=>api('login','POST',{username:demo.username,password:demo.password}),'')}/>}
-    </section>}
-    <h1>Sign in to the admin console</h1><Notice notice={notice}/>
-    <form onSubmit={submit(data=>api('login','POST',data),'')}><Fields/><Button primary icon="login" label="Sign in" disabled={busy}/></form>
-    <p className="aside-link">Forgot your password? <a href="/recover.html">Recover account</a></p>
-  </div></main>;
+  if(!state)return <main className="signin-page" ref={main} tabIndex="-1">
+    <div className={'signin-card'+(demo?' with-demo':'')}>
+      <section className="signin-form" aria-labelledby="signin-heading">
+        <Brand/>
+        <h1 id="signin-heading">Sign in to the admin console</h1>
+        <Notice notice={notice}/>
+        <form onSubmit={submit(data=>api('login','POST',data),'')}>
+          <Fields/><Button primary icon="login" label="Sign in" disabled={busy}/>
+        </form>
+        <p className="aside-link">Forgot your password? <a href="/recover.html">Recover account</a></p>
+      </section>
+      {demo&&<section className="demo-entry" aria-labelledby="demo-heading">
+        <div className="demo-content">
+          <h2 id="demo-heading">Explore the demo</h2>
+          <Button icon="next" label="Open demo player" href="/player.html#demo"/>
+          {demo.adminPreview&&<button type="button" className="demo-console" disabled={busy}
+            onClick={()=>run(()=>api('login','POST',{username:demo.username,password:demo.password}),'')}>Explore read-only demo</button>}
+        </div>
+      </section>}
+    </div>
+  </main>;
 
   function pageContent(){
     if(page==='system')return <>
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
     if(page==='libraries')return <>
-      <header className="page-heading"><a className="back" href="#libraries">Libraries</a><div className="heading"><h1>{entity.name}</h1>
+      <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
       <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
         access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
     return <>
-      <header className="page-heading"><a className="back" href="#providers">Providers</a><h1>{entity.name}</h1></header>
+      <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>Providers</a><h1>{entity.name}</h1></header>
       {tabsFor('#providers/'+id,tab)}<Notice notice={notice}/>
       <div className="stack"><Provider {...props} provider={entity} section={tab}/></div></>;
   }
@@ -186,11 +196,11 @@ function Console(){
   }
   return <div className="shell"><aside data-open={menuOpen} onKeyDown={e=>{if(e.key==='Escape'&&menuOpen)closeMenu();}}>
     <header><Brand compact/><span className="mobile-path">{pages[page]||'Administration'}</span>
-      <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}>Menu</button></header>
+      <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}><Glyph icon={menuOpen?'close':'menu'}/>Menu</button></header>
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
       <nav aria-label="Main navigation">{Object.entries(pages).map(([key,label])=>
         <a key={key} href={'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>
-      <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button onClick={logout}><Icon name="logout"/>Sign out</button></footer>
+      <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
     <main ref={main} tabIndex="-1">{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
       <fieldset disabled={busy}>{view.view==='page'?<fieldset disabled={state.readOnly}>{pageContent()}</fieldset>:<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}

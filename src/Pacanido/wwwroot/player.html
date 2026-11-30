@@ -7,28 +7,48 @@
 
 <link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/player.css">
-<header class="mast"><img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido"><nav><a href="/#libraries">Administration</a><button id="logout" class="quiet" hidden>Sign out</button></nav></header>
+<header class="mast">
+  <img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido">
+  <nav aria-label="Player navigation">
+    <a href="/#libraries">Administration</a>
+    <button id="logout" class="quiet" hidden>Sign out</button>
+  </nav>
+</header>
 <main>
-  <h1>Video library</h1>
+  <h1 id="catalog-title" tabindex="-1">Video library</h1>
   <button type="button" data-open-drawer>Open sign-in form</button>
-  <dialog class="editor" aria-labelledby="drawer-title"><header class="drawer-heading"><h2 id="drawer-title">Sign in to the player</h2><button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><button id="demo-login" type="button" hidden>Open demo player</button><form id="login"><label>Username<input required autocomplete="username" name="username"></label><label>Password<input required type="password" name="password" autocomplete="current-password"></label><button><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h7v16h-7M3 12h12m-5-5 5 5-5 5"/></svg><span>Sign in</span></button></form>
-<p role="status"></p></dialog>
+  <dialog class="editor" aria-labelledby="drawer-title">
+    <header class="drawer-heading">
+      <img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido">
+      <button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </header>
+    <h2 id="drawer-title">Sign in to the player</h2>
+    <form id="login">
+      <label>Username<input required autocomplete="username" name="username"></label>
+      <label>Password<input required type="password" name="password" autocomplete="current-password"></label>
+      <button>Sign in</button>
+    </form>
+    <button id="demo-login" class="quiet" type="button" hidden>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m8 5 11 7-11 7Z"/></svg>Open demo player
+    </button>
+    <p role="status"></p>
+  </dialog>
   <section id="library" hidden aria-label="Video catalog">
     <div id="watch" hidden>
-      <button class="quiet" id="back">← Back to videos</button>
+      <button class="quiet" id="back"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to videos</button>
+      <h1 id="watch-title"></h1>
       <video controls playsinline></video>
-      <h2 id="watch-title"></h2>
       <p id="description"></p>
       <div class="version-bar"><label>Version<select id="versions"></select></label><button id="play">Play</button><button id="favorite" class="quiet" aria-pressed="false">Favorite</button></div>
     </div>
     <div id="browse">
       <form id="filters">
         <div class="toolbar">
-          <label>Library<select id="libraries"></select></label>
           <label class="search">Search videos<input name="search" type="search" placeholder="Search by title…" autocomplete="off"></label>
+          <label>Library<select id="libraries"></select></label>
           <label>Sort by<select name="order"><option value="createdAt:desc">Recently added</option><option value="title:asc">Title A–Z</option><option value="title:desc">Title Z–A</option><option value="lastPlayback:desc">Recently played</option><option value="playCount:desc">Most played</option><option value="publishedOn:desc">Publication date</option><option value="recordedOn:desc">Recording date</option></select></label>
         </div>
-        <details><summary>Filters</summary><div class="facets">
+        <details><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>Filters<span id="filter-count" hidden></span></summary><div class="facets">
           <label>Watch status<select name="watched"><option value="">All videos</option><option value="false">Unwatched</option><option value="true">Watched</option></select></label>
           <label>Availability<select name="playable"><option value="">Any availability</option><option value="true">Playable now</option></select></label>
           <label>Favorites<select name="favorite"><option value="">All videos</option><option value="true">Favorites only</option></select></label>
@@ -43,5 +63,10 @@
     </div>
   </section>
 </main>
+<template id="video-thumbnail">
+  <span class="thumb" aria-hidden="true">
+    <span class="thumb-play"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.7a.8.8 0 0 1 1.2-.7l12 7.3a.8.8 0 0 1 0 1.4L8.2 20a.8.8 0 0 1-1.2-.7Z"/></svg></span>
+  </span>
+</template>
 <script type="module" src="/drawer.js"></script><script type="module" src="/player.js"></script>
 </html>
