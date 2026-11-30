@@ -45,6 +45,8 @@ sh tests/docker-playback.sh
 
 This creates an isolated container with a temporary writable layer and the sample media mounted read-only. It tests access grants, the sample provider, two versions, a byte-range request, resume from another login, logout revocation, demo playback, the scheduled demo reset, isolation from the regular user's playlist and disabling demo mode. Allow about two minutes. Test passwords are generated for each run.
 
+On a dedicated demo server, set `PACANIDO_DEMO_ADMIN_PREVIEW=true` to let the active demo account view the administration console. This exposes the server-wide status, including account names, folder paths and processing errors, to demo visitors. The console offers a one-click demo login. Administrator privileges are still required for configuration changes.
+
 ## Backup and restore
 
 Stop the service with `docker compose stop`. Copy the entire contents of the named volume mounted at `/data` before restarting. The SQLite database, server ID and uploaded artwork are stored there. Back up the source video and subtitle folders separately. To restore, stop the destination service, restore the data volume and mount the media at the same paths inside the container. Set the destination client-facing URL before starting the service.

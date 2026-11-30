@@ -49,7 +49,8 @@ function resolve(route,state){
   const none={page,valid:false};
   if(!Object.hasOwn(pages,page)||extra.length)return none;
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
-  const first=page==='libraries'&&state.libraries.length===0&&!route;
+  if(state.readOnly&&(id==='new'||child==='setup'))return none;
+  const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
   if(id==='new'||first)return child?none:{page,valid:true,view:'list',drawer:'create',first:page==='libraries'&&state.libraries.length===0};
   if(!id)return {page,valid:true,view:'list'};
   const entity=state[page].find(row=>row.id===id);
@@ -66,6 +67,10 @@ function isPageRoute(hash){
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
   const [notice,setNotice]=useState({text:'',tone:'ok'}),[busy,setBusy]=useState(false),[menuOpen,setMenuOpen]=useState(false);
+  const [demo,setDemo]=useState(null);
+  useEffect(()=>{
+    fetch('/api/discovery').then(r=>r.json()).then(info=>{if(info.demo)setDemo({adminPreview:info.demoAdminPreview,...info.demo});}).catch(()=>{});
+  },[]);
   const report=(text,tone='ok')=>setNotice({text,tone});
   const returnTo=useRef(null);
   const lock=useRef(false), generation=useRef(0), main=useRef(null),menuButton=useRef(null);
@@ -134,6 +139,8 @@ function Console(){
   if(!state)return <main className="signin-page" ref={main} tabIndex="-1"><div className="signin-card">
     <Brand/><h1>Sign in to the admin console</h1><Notice notice={notice}/>
     <form onSubmit={submit(data=>api('login','POST',data),'')}><Fields/><Button primary icon="login" label="Sign in" disabled={busy}/></form>
+    {demo&&<Button primary icon="next" label="Open demo player" href="/player.html#demo"/>}
+    {demo?.adminPreview&&<Button type="button" label="Explore read-only demo" disabled={busy} onClick={()=>run(()=>api('login','POST',{username:demo.username,password:demo.password}),'')}/>}
     <p className="aside-link">Forgot your password? <a href="/recover.html">Recover account</a></p>
   </div></main>;
 
@@ -166,7 +173,7 @@ function Console(){
       <p className="steps">Step 3 of 3 · Choose who can use this library</p>{access}
       <div className="actions"><Button primary icon="save" label="Finish setup" href={'#libraries/'+id}/></div></Drawer>;
     return <Drawer title={entity.name} busy={busy} close={close} notice={notice} tabs={tabsFor('#users/'+id,tab)}>
-      <UserAccount {...props} user={entity} section={tab}/></Drawer>;
+      <fieldset disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
   }
   return <div className="shell"><aside data-open={menuOpen} onKeyDown={e=>{if(e.key==='Escape'&&menuOpen)closeMenu();}}>
     <header><Brand/><span className="mobile-path">{pages[page]||'Administration'}</span>
@@ -174,10 +181,10 @@ function Console(){
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
       <nav aria-label="Main navigation">{Object.entries(pages).map(([key,label])=>
         <a key={key} href={'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>
-      <footer><a href="/player.html"><Icon name="player"/>Open player</a><button onClick={logout}><Icon name="logout"/>Sign out</button></footer>
+      <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
-    <main ref={main} tabIndex="-1">{!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
-      <fieldset disabled={busy}>{view.view==='page'?pageContent():<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}
+    <main ref={main} tabIndex="-1">{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
+      <fieldset disabled={busy}>{view.view==='page'?<fieldset disabled={state.readOnly}>{pageContent()}</fieldset>:<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}
         {view.drawer&&drawer()}</fieldset>}</main></div>;
 }
 createRoot(document.getElementById('root')).render(<Console/>);

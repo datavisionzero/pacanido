@@ -46,9 +46,12 @@ static class Admin
         app.MapGet("/admin/status", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            Access.User(ctx, db, true);
+            var user = Access.User(ctx, db);
+            var readOnly = Demo.AdminPreviewEnabled && db.Rows("SELECT 1 FROM demo WHERE user=$user", ("user", user)).Count > 0;
+            if (!readOnly) Access.User(ctx, db, true);
             return new
             {
+                readOnly,
                 libraries = db.Rows("""
                     SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
                     (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.video IS NOT NULL) AS assigned,

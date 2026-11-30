@@ -54,19 +54,37 @@ async function videos() {
   options('videos', el('libraries').value ? await api(prefix()+'/videos') : [], row=>row.title);
   await versions();
 }
-el('login').onsubmit = action(async event => {
-  serverId=(await api('/api/discovery')).serverId;
-  username=event.target.elements.username.value.toLowerCase();
-  token = (await api('/api/login','POST',Object.fromEntries(new FormData(event.target)))).token;
+async function signIn(credentials, discovery) {
+  serverId=discovery.serverId;
+  username=credentials.username.toLowerCase();
+  token=(await api('/api/login','POST',credentials)).token;
   preferences=await api('/api/media/preferences');
-  event.target.reset();
-  el('login').hidden = true;
-  el('library').hidden = false;
-  document.querySelector('[data-open-drawer]').textContent='Choose video';
-  el('drawer-title').textContent='Choose video';
   options('libraries', await api('/api/media/libraries'), row=>row.name);
   await videos();
-});
+  el('login').reset();
+  el('login').hidden=true;
+  el('demo-login').hidden=true;
+  el('library').hidden=false;
+  document.querySelector('[data-open-drawer]').textContent='Choose video';
+  el('drawer-title').textContent='Choose video';
+  el('libraries').focus();
+}
+async function enterPlayer(credentials) {
+  const demoButton=el('demo-login'), submit=el('login').querySelector('button');
+  if(submit.disabled)return;
+  submit.disabled=demoButton.disabled=true;
+  try {
+    const discovery=await api('/api/discovery');
+    if(!credentials&&!discovery.demo)throw new Error('Demo access is unavailable.');
+    const {username,password}=credentials||discovery.demo;
+    await signIn({username,password},discovery);
+    if(!credentials)status.textContent='Demo visitors share activity until '+new Date(discovery.demo.nextReset*1000).toLocaleString()+'.';
+  } finally {
+    submit.disabled=demoButton.disabled=false;
+  }
+}
+el('login').onsubmit=action(event=>enterPlayer(Object.fromEntries(new FormData(event.target))));
+el('demo-login').onclick=action(()=>enterPlayer());
 el('libraries').onchange = action(videos);
 el('videos').onchange = action(versions);
 async function save() {
@@ -145,6 +163,11 @@ el('logout').onclick = action(async () => {
   await api('/api/logout','POST');
   location.reload();
 });
-fetch('/api/discovery').then(r=>r.json()).then(({demo})=>{
-  if(demo) status.textContent='DEMO · Sign in with '+demo.username+' / '+demo.password+'. Visitors share activity until '+new Date(demo.nextReset*1000).toLocaleString()+'.';
+api('/api/discovery').then(({demo})=>{
+  if(!demo || el('login').hidden)return;
+  el('demo-login').hidden=false;
+  if(location.hash==='#demo'){
+    history.replaceState(null,'',location.pathname+location.search);
+    el('demo-login').click();
+  }
 }).catch(error=>{status.textContent=error.message;});

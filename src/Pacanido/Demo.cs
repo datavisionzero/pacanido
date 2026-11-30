@@ -2,6 +2,8 @@ using Microsoft.Data.Sqlite;
 
 static class Demo
 {
+    public static bool AdminPreviewEnabled => string.Equals(Environment.GetEnvironmentVariable("PACANIDO_DEMO_ADMIN_PREVIEW"), "true", StringComparison.OrdinalIgnoreCase);
+
     public static void ResetIfDue(Database store)
     {
         using var db = store.Open();

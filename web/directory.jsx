@@ -19,7 +19,7 @@ export function Directory({page,state,selected}){
   const config=lists[page];
   const href=row=>'#'+page+'/'+row.id+(page==='users'?'/details':'');
   return <div className="directory"><header className="heading"><h1>{config.title}</h1>
-    <Button primary icon="add" label={config.add} href={'#'+page+'/new'}/></header>
+    {!state.readOnly&&<Button primary icon="add" label={config.add} href={'#'+page+'/new'}/>}</header>
     {state[page].length?<table><thead><tr><th scope="col">{config.name}</th>{config.columns.map(([name])=><th scope="col" key={name}>{name}</th>)}
       <th scope="col" className="row-actions"><span className="visually-hidden">Actions</span></th></tr></thead>
       <tbody>{state[page].map(row=>{
