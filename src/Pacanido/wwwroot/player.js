@@ -35,8 +35,7 @@ function options(id, rows, label) {
   select.replaceChildren(...(rows.length ? rows.map(row => new Option(label(row), row.id)) : [new Option(empty[id], '')]));
 }
 function prefix() { return '/api/media/libraries/'+el('libraries').value; }
-async function versions() {
-  const id = el('videos').value;
+async function versions(id,resumeFile) {
   const files=id?await api(prefix()+'/videos/'+id+'/versions'):[];
   options('versions',files,row=>{
     const tracks=row.analysis?.streams??[];
@@ -45,14 +44,19 @@ async function versions() {
     return [row.versionLabel||row.id,picture?.width&&picture.width+'×'+picture.height,row.durationMs&&Math.round(row.durationMs/1000)+' s',languages,row.availability!=='available'&&row.availability].filter(Boolean).join(' · ');
   });
   selectionKey=JSON.stringify(['pacanido.version',serverId,username,id]);
-  let saved=localStorage.getItem(selectionKey);
+  const saved=resumeFile || localStorage.getItem(selectionKey);
   if(files.some(f=>f.id===saved && f.availability==='available')) el('versions').value=saved;
-  else if(files.some(f=>f.availability==='available')) el('versions').value=files.find(f=>f.availability==='available').id;
-  el('play').disabled = !el('versions').value;
-}
-async function videos() {
-  options('videos', el('libraries').value ? await api(prefix()+'/videos') : [], row=>row.title);
-  await versions();
+  else {
+    const available=files.filter(file=>file.availability==='available');
+    const mime={vp9:'video/webm; codecs="vp9"',vp8:'video/webm; codecs="vp8"',h264:'video/mp4; codecs="avc1.42E01E"'};
+    const supported=available.find(file=>{
+      const codec=file.analysis?.streams?.find(stream=>stream.type==='video')?.codec;
+      return mime[codec]&&video.canPlayType(mime[codec]);
+    });
+    if(available.length)el('versions').value=(supported||available[0]).id;
+  }
+  Array.from(el('versions').options).forEach((option,i)=>{option.disabled=files[i]?.availability!=='available';});
+  el('play').disabled = !files.some(file=>file.availability==='available');
 }
 async function signIn(credentials, discovery) {
   serverId=discovery.serverId;
@@ -60,13 +64,14 @@ async function signIn(credentials, discovery) {
   token=(await api('/api/login','POST',credentials)).token;
   preferences=await api('/api/media/preferences');
   options('libraries', await api('/api/media/libraries'), row=>row.name);
-  await videos();
+  await changeLibrary();
   el('login').reset();
   el('login').hidden=true;
   el('demo-login').hidden=true;
   el('library').hidden=false;
-  document.querySelector('[data-open-drawer]').textContent='Choose video';
-  el('drawer-title').textContent='Choose video';
+  document.querySelector('[data-open-drawer]').hidden=true;
+  el('logout').hidden=false;
+  document.querySelector('dialog.editor').close();
   el('libraries').focus();
 }
 async function enterPlayer(credentials) {
@@ -85,8 +90,7 @@ async function enterPlayer(credentials) {
 }
 el('login').onsubmit=action(event=>enterPlayer(Object.fromEntries(new FormData(event.target))));
 el('demo-login').onclick=action(()=>enterPlayer());
-el('libraries').onchange = action(videos);
-el('videos').onchange = action(versions);
+
 async function save() {
   if(!playback || !Number.isFinite(video.currentTime)) return;
   const position=Math.round(video.currentTime*1000);
@@ -97,7 +101,7 @@ async function save() {
   pending.push({session:playback.sessionId,report:{positionMs:position,reportId,actionAt:new Date().toISOString(),intervals}});
   await flush();
 }
-el('play').onclick = action(async () => {
+async function startPlayback() {
   await save();
   playback = null;
   video.pause();
@@ -120,7 +124,6 @@ el('play').onclick = action(async () => {
   }
   video.src = current.url;
   video.hidden = false;
-  document.querySelector('dialog.editor').close();
   video.onloadedmetadata = action(async () => {
     const audio=Array.from(video.audioTracks||[]);
     const chosen=audio.find(t=>t.id===choice.audio)||audio.find(t=>t.language===preferences.audioLanguage && t.enabled)||
@@ -137,7 +140,8 @@ el('play').onclick = action(async () => {
     video.textTracks.onchange=saveChoice;
     if(video.audioTracks) video.audioTracks.onchange=saveChoice;
   });
-});
+}
+el('play').onclick=action(()=>withPlayerLock(startPlayback));
 video.onplay=action(async()=>{
   if(!playback || Date.now()<playback.expiresAt*1000) return;
   const position=video.currentTime;
@@ -171,3 +175,184 @@ api('/api/discovery').then(({demo})=>{
     el('demo-login').click();
   }
 }).catch(error=>{status.textContent=error.message;});
+
+const filters=el('filters'), grid=el('grid');
+const batchSize=24, coverUrls=[];
+let listGeneration=0, libraryGeneration=0, offset=0, searchTimer;
+const rating=filters.elements.rating;
+for(let stars=5;stars>=0;stars--)rating.add(new Option(String(stars)+' ★',stars));
+
+async function withPlayerLock(work){
+  if(el('library').inert)return;
+  el('library').inert=true;
+  try{await work();}finally{el('library').inert=false;}
+}
+el('back').onclick=action(()=>withPlayerLock(async()=>{
+  await save();
+  playback=null;
+  video.pause();
+  video.onloadedmetadata=null;
+  video.removeAttribute('src');
+  video.load();
+  intervalStart=null;
+  el('watch').hidden=true;
+  el('browse').hidden=false;
+  await refreshProgress();
+  await list();
+  grid.querySelector('button:enabled')?.focus();
+}));
+let selectedVideoPath;
+let progress=new Map();
+async function refreshProgress(){
+  const base=prefix();
+  const generation=libraryGeneration;
+  const rows=el('libraries').value?await api(base+'/continue-watching?limit=500'):[];
+  if(generation!==libraryGeneration)return;
+  progress=new Map();
+  for(const row of rows)if(!progress.has(row.videoId))progress.set(row.videoId,row);
+}
+async function openVideo(row){
+  selectedVideoPath=prefix()+'/videos/'+row.id;
+  const [details,feedback]=await Promise.all([
+    api(selectedVideoPath),api(selectedVideoPath+'/feedback'),versions(row.id,progress.get(row.id)?.mediaFileId)
+  ]);
+  el('favorite').setAttribute('aria-pressed',String(feedback.favorite));
+  el('description').textContent=details.description||'';
+  el('watch-title').textContent=row.title;
+  el('browse').hidden=true;
+  el('watch').hidden=false;
+  el('back').focus();
+  if(!el('play').disabled)await startPlayback();
+}
+
+el('favorite').onclick=action(()=>withPlayerLock(async()=>{
+  const favorite=el('favorite').getAttribute('aria-pressed')!=='true';
+  const result=await api(selectedVideoPath+'/feedback','PATCH',{favorite});
+  el('favorite').setAttribute('aria-pressed',String(result.favorite));
+}));
+
+function clearGrid(){
+  grid.replaceChildren();
+  for(const url of coverUrls)URL.revokeObjectURL(url);
+  coverUrls.length=0;
+  offset=0;
+}
+async function cover(thumb,path,generation){
+  try{
+    const response=await fetch(path,{headers:{Authorization:'Bearer '+token}});
+    if(!response.ok)return;
+    const blob=await response.blob();
+    if(generation!==listGeneration)return;
+    const img=new Image();
+    img.alt='';
+    img.src=URL.createObjectURL(blob);
+    coverUrls.push(img.src);
+    thumb.prepend(img);
+  }catch{/* Keep the play symbol when artwork is unavailable. */}
+}
+function tile(row,generation){
+  const button=document.createElement('button');
+  button.className='tile';
+  button.disabled=!row.availableVersions;
+  button.onclick=action(()=>withPlayerLock(()=>openVideo(row)));
+  const thumb=document.createElement('span'), icon=document.createElement('span');
+  thumb.className='thumb';
+  icon.textContent='▶';
+  thumb.setAttribute('aria-hidden','true');
+  thumb.append(icon);
+  if(row.coverImageId)cover(thumb,prefix()+'/previews/'+row.coverImageId,generation);
+  const title=document.createElement('strong'), meta=document.createElement('small');
+  title.textContent=row.title;
+  meta.textContent=row.availableVersions===0?'Unavailable':row.availableVersions+' version'+(row.availableVersions===1?'':'s');
+  if(row.playCount)meta.textContent+=' · '+row.playCount+' plays';
+  const resume=progress.get(row.id);
+  if(resume?.durationMs>0){
+    const bar=document.createElement('progress');
+    bar.max=resume.durationMs;
+    bar.value=resume.positionMs;
+    thumb.append(bar);
+    meta.textContent+=' · Resume at '+Math.floor(resume.positionMs/60000)+':'+String(Math.floor(resume.positionMs/1000)%60).padStart(2,'0');
+  }
+  button.append(thumb,title,meta);
+  return button;
+}
+async function list(append=false){
+  const generation=append?listGeneration:++listGeneration;
+  if(!append)clearGrid();
+  el('more').hidden=true;
+  const query=new URLSearchParams();
+  for(const [key,value] of new FormData(filters)){
+    if(key!=='order'&&value.trim())query.set(key,value.trim());
+  }
+  el('clear-filters').hidden=!query.size && filters.elements.order.selectedIndex===0;
+  const [sort,direction]=filters.elements.order.value.split(':');
+  query.set('sort',sort);
+  query.set('direction',direction);
+  query.set('offset',offset);
+  query.set('limit',batchSize+1);
+  el('results').textContent='Loading videos…';
+  let rows;
+  try{rows=el('libraries').value?await api(prefix()+'/videos?'+query):[];}
+  catch(error){
+    if(generation===listGeneration){
+      el('results').textContent=error.message;
+      el('more').hidden=!append;
+    }
+    return;
+  }
+  if(generation!==listGeneration)return;
+  const page=rows.slice(0,batchSize);
+  grid.append(...page.map(row=>tile(row,generation)));
+  offset+=page.length;
+  el('more').hidden=rows.length<=batchSize;
+  el('results').textContent=offset?offset+' video'+(offset===1?'':'s')+' shown':el('libraries').value?'No matching videos.':'No libraries available.';
+}
+const facets=[['genres','Genre','genreId'],['categories','Category','categoryId'],['tags','Tag','tagId'],['studios','Studio','studioId'],['people','Person','personId'],['sources','Source','sourceId']];
+async function loadFacets(base,generation){
+  await Promise.all(facets.map(async([kind,label,key])=>{
+    const select=document.createElement('select');
+    select.name=key;
+    select.add(new Option('Any '+label.toLowerCase(),''));
+    for(let start=0;;start+=500){
+      const rows=await api(base+'/records/'+kind+'?limit=500&offset='+start);
+      if(generation!==libraryGeneration)return;
+      for(const row of rows)select.add(new Option(row.name,row.id));
+      if(rows.length<500)break;
+    }
+    if(select.length===1)return;
+    const field=document.createElement('label');
+    field.append(label,select);
+    el('metadata').append(field);
+  }));
+}
+function clearFilters(){
+  const library=el('libraries').value;
+  filters.reset();
+  el('libraries').value=library;
+}
+async function changeLibrary(){
+  const generation=++libraryGeneration;
+  ++listGeneration;
+  clearGrid();
+  el('more').hidden=true;
+  progress=new Map();
+  el('metadata').replaceChildren();
+  clearFilters();
+  if(el('libraries').value)loadFacets(prefix(),generation).catch(error=>{
+    if(generation===libraryGeneration)status.textContent=error.message;
+  });
+  await refreshProgress();
+  if(generation===libraryGeneration)await list();
+}
+filters.onsubmit=action(()=>list());
+filters.onchange=event=>{
+  if(event.target!==filters.elements.search){
+    action(()=>event.target===el('libraries')?changeLibrary():list())(event);
+  }
+};
+filters.elements.search.oninput=()=>{
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>list(),200);
+};
+el('clear-filters').onclick=action(()=>{clearFilters();return list();});
+el('more').onclick=action(()=>list(true));

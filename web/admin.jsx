@@ -137,10 +137,14 @@ function Console(){
 
   if(loading)return <main className="signin-page" ref={main} tabIndex="-1"><p>Loading administration …</p></main>;
   if(!state)return <main className="signin-page" ref={main} tabIndex="-1"><div className="signin-card">
-    <Brand/><h1>Sign in to the admin console</h1><Notice notice={notice}/>
+    <Brand/>
+    {demo&&<section className="demo-entry" aria-labelledby="demo-heading">
+      <h2 id="demo-heading">Explore the demo</h2>
+      <Button primary icon="next" label="Open demo player" href="/player.html#demo"/>
+      {demo.adminPreview&&<Button type="button" label="Explore read-only demo" disabled={busy} onClick={()=>run(()=>api('login','POST',{username:demo.username,password:demo.password}),'')}/>}
+    </section>}
+    <h1>Sign in to the admin console</h1><Notice notice={notice}/>
     <form onSubmit={submit(data=>api('login','POST',data),'')}><Fields/><Button primary icon="login" label="Sign in" disabled={busy}/></form>
-    {demo&&<Button primary icon="next" label="Open demo player" href="/player.html#demo"/>}
-    {demo?.adminPreview&&<Button type="button" label="Explore read-only demo" disabled={busy} onClick={()=>run(()=>api('login','POST',{username:demo.username,password:demo.password}),'')}/>}
     <p className="aside-link">Forgot your password? <a href="/recover.html">Recover account</a></p>
   </div></main>;
 

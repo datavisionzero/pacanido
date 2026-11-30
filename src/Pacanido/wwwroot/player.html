@@ -1,5 +1,45 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>pacanido · Player</title><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css">
-<main><a href="/#libraries">Open administration</a><h1>Library player</h1><button type="button" data-open-drawer>Open sign-in form</button><dialog class="editor" aria-labelledby="drawer-title"><header class="drawer-heading"><h2 id="drawer-title">Sign in to the player</h2><button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><button id="demo-login" type="button" hidden>Open demo player</button><form id="login"><label>Username<input required autocomplete="username" name="username"></label><label>Password<input required type="password" name="password" autocomplete="current-password"></label><button><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h7v16h-7M3 12h12m-5-5 5 5-5 5"/></svg><span>Sign in</span></button></form>
-<section id="library" hidden><label>Library<select id="libraries"></select></label><label>Video<select id="videos"></select></label><label>Version<select id="versions"></select></label><div class="actions"><button id="play"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3l14 9-14 9z"/></svg><span>Play</span></button><button id="logout" class="quiet"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></svg><span>Sign out</span></button></div></section>
-<p role="status"></p></dialog><video controls playsinline hidden></video></main><script type="module" src="/drawer.js"></script><script type="module" src="/player.js"></script></html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pacanido · Video library</title>
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/player.css">
+<header class="mast"><strong class="brand"><i aria-hidden="true">▶</i> pacanido</strong><nav><a href="/#libraries">Administration</a><button id="logout" class="quiet" hidden>Sign out</button></nav></header>
+<main>
+  <h1>Video library</h1>
+  <button type="button" data-open-drawer>Open sign-in form</button>
+  <dialog class="editor" aria-labelledby="drawer-title"><header class="drawer-heading"><h2 id="drawer-title">Sign in to the player</h2><button type="button" class="quiet" data-close-drawer aria-label="Close" title="Close"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><button id="demo-login" type="button" hidden>Open demo player</button><form id="login"><label>Username<input required autocomplete="username" name="username"></label><label>Password<input required type="password" name="password" autocomplete="current-password"></label><button><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h7v16h-7M3 12h12m-5-5 5 5-5 5"/></svg><span>Sign in</span></button></form>
+<p role="status"></p></dialog>
+  <section id="library" hidden aria-label="Video catalog">
+    <div id="watch" hidden>
+      <button class="quiet" id="back">← Back to videos</button>
+      <video controls playsinline></video>
+      <h2 id="watch-title"></h2>
+      <p id="description"></p>
+      <div class="version-bar"><label>Version<select id="versions"></select></label><button id="play">Play</button><button id="favorite" class="quiet" aria-pressed="false">Favorite</button></div>
+    </div>
+    <div id="browse">
+      <form id="filters">
+        <div class="toolbar">
+          <label>Library<select id="libraries"></select></label>
+          <label class="search">Search videos<input name="search" type="search" placeholder="Search by title…" autocomplete="off"></label>
+          <label>Sort by<select name="order"><option value="createdAt:desc">Recently added</option><option value="title:asc">Title A–Z</option><option value="title:desc">Title Z–A</option><option value="lastPlayback:desc">Recently played</option><option value="playCount:desc">Most played</option><option value="publishedOn:desc">Publication date</option><option value="recordedOn:desc">Recording date</option></select></label>
+        </div>
+        <details><summary>Filters</summary><div class="facets">
+          <label>Watch status<select name="watched"><option value="">All videos</option><option value="false">Unwatched</option><option value="true">Watched</option></select></label>
+          <label>Availability<select name="playable"><option value="">Any availability</option><option value="true">Playable now</option></select></label>
+          <label>Favorites<select name="favorite"><option value="">All videos</option><option value="true">Favorites only</option></select></label>
+          <label>Reaction<select name="reaction"><option value="">Any reaction</option><option value="like">Liked</option><option value="dislike">Disliked</option></select></label>
+          <label>Rating<select name="rating"><option value="">Any rating</option><option value="null">Unrated</option></select></label>
+          <div id="metadata"></div>
+        </div></details>
+        <button id="clear-filters" type="button" class="quiet" hidden>Clear filters</button>
+      </form>
+      <p id="results" aria-live="polite"></p><div id="grid"></div>
+      <button id="more" class="quiet" hidden>Load more videos</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="/drawer.js"></script><script type="module" src="/player.js"></script>
+</html>

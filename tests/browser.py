@@ -26,6 +26,20 @@ with sync_playwright() as p:
         page.get_by_label("Username",exact=True).fill(os.environ["PACANIDO_USERNAME"])
         page.get_by_label("Password",exact=True).fill(os.environ["PACANIDO_PASSWORD"])
         page.get_by_role("button",name="Sign in",exact=True).click()
+        if device==0:
+            page.set_viewport_size({"width":375,"height":812})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        search=page.get_by_label("Search videos")
+        search.fill("no matching title xyz")
+        expect(page.locator("#results")).to_have_text("No matching videos.")
+        page.get_by_role("button",name="Clear filters").click()
+        tile=page.locator("#grid .tile").first
+        expect(tile.locator("img")).to_be_visible()
+        tile.click()
+        favorite=page.get_by_role("button",name="Favorite",exact=True)
+        if device==0:
+            favorite.click()
+        expect(favorite).to_have_attribute("aria-pressed","true")
         page.wait_for_function("document.querySelector('#versions').options.length === 2")
         page.locator("#versions").select_option(value=page.locator("#versions option").filter(has_text="480 px").get_attribute("value"))
         page.get_by_role("button",name="Play",exact=True).click()
