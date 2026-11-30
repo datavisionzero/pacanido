@@ -12,7 +12,8 @@ with sync_playwright() as p:
     admin.get_by_label("Password",exact=True).fill(os.environ["PACANIDO_TEST_PASSWORD"])
     admin.get_by_role("button",name="Sign in",exact=True).click()
     admin.get_by_role("heading",name="Libraries",exact=True).wait_for()
-    assert admin.get_by_text("2 files · 2 assigned · 1 playable videos",exact=True).count()==1
+    admin.get_by_role("link",name="Signals",exact=True).click()
+    admin.get_by_text("1 playable video · 2 of 2 files assigned",exact=True).wait_for()
     admin.close()
     sessions=[]
     for device in range(2):
