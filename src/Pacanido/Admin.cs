@@ -1,0 +1,78 @@
+static class Admin
+{
+    static bool Executable(string tool) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Any(p => File.Exists(Path.Combine(p, tool)));
+    static bool Writable()
+    {
+        var probe = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", Guid.NewGuid() + ".check");
+        try { using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); return true; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+    public static void Map(WebApplication app, Database store)
+    {
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/admin") && ctx.Request.Cookies.TryGetValue("pacanido", out var token)
+                && !ctx.Request.Headers.ContainsKey("Authorization"))
+            {
+                if (ctx.Request.Method != "GET" && ctx.Request.Headers["X-Pacanido-Request"] != "admin")
+                    throw Access.Forbidden();
+                ctx.Request.Headers.Authorization = "Bearer " + token;
+            }
+            await next();
+        });
+        app.MapPost("/admin/login", (HttpContext ctx, Login input) =>
+        {
+            if (ctx.Request.Headers["X-Pacanido-Request"] != "admin") throw Access.Forbidden();
+            using var db = store.Open();
+            var token = Access.Login(db, input, ctx);
+            ctx.Response.Cookies.Append("pacanido", token, new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Strict,
+                Path = "/admin",
+                IsEssential = true,
+                Secure = (Environment.GetEnvironmentVariable("PACANIDO_BASE_URL") ?? "").StartsWith("https://") || ctx.Request.IsHttps
+            });
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/logout", (HttpContext ctx) =>
+        {
+            using var db = store.Open();
+            db.Run("DELETE FROM sessions WHERE token=$token", ("token", Access.Credential(ctx)));
+            ctx.Response.Cookies.Delete("pacanido", new CookieOptions { Path = "/admin" });
+            return Results.NoContent();
+        });
+        app.MapGet("/admin/status", (HttpContext ctx) =>
+        {
+            using var db = store.Open();
+            Access.User(ctx, db, true);
+            return new
+            {
+                libraries = db.Rows("""
+                    SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
+                    (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.video IS NOT NULL) AS assigned,
+                    (SELECT count(DISTINCT f.video) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.analysis IS NOT NULL AND NOT f.missing AND d.reachable) AS playable
+                    FROM libraries l ORDER BY l.name
+                    """),
+                users = db.Rows("SELECT id,name,admin,active FROM users ORDER BY name"),
+                grants = db.Rows("SELECT a.library,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
+                providers = db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers ORDER BY name"),
+                folders = db.Rows("SELECT id,library,path,reachable,lastScan,lastSuccessfulScan,removed,exclusions,activeScan,(SELECT count(*) FROM files f WHERE f.folder=folders.id AND f.seen=folders.activeScan) AS scanFiles FROM folders ORDER BY path"),
+                pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],
+                errors = db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
+                worker = db.Rows("SELECT paused,concurrency FROM worker")[0],
+                setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
+                baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"),
+                version = "0.1.0-rc.1"
+            };
+        });
+        app.MapPost("/admin/libraries/{id}/scan", (HttpContext ctx, string id) =>
+        {
+            using var db = store.Open();
+            Access.User(ctx, db, true);
+            db.Run("UPDATE folders SET lastScan=NULL WHERE library=$id", ("id", id));
+            return Results.Accepted();
+        });
+    }
+}

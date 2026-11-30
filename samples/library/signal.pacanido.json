@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1",
+  "providerProfileId": "org.pacanido.signal",
+  "providerProfileRevision": 1,
+  "video": {
+    "id": "v1",
+    "title": "Signal study",
+    "description": "An original moving test pattern.",
+    "primaryPreviewImageId": "cover"
+  },
+  "people": [
+    {
+      "id": "p1",
+      "name": "Signal operator",
+      "portrait": "artwork/operator.png"
+    }
+  ],
+  "credits": [
+    {
+      "videoId": "v1",
+      "personId": "p1",
+      "role": "Director"
+    }
+  ],
+  "previewImages": [
+    {
+      "id": "cover",
+      "path": "artwork/signal.jpg"
+    }
+  ],
+  "versions": [
+    {
+      "fileName": "signal-320.mp4",
+      "relativeDirectory": "",
+      "versionLabel": "320 px",
+      "hashes": {
+        "oshash": "e1cd9aff5da0dca5",
+        "sha256": "1afa36c6abe7e4bf1924b6602cb9ce2090e9b7b02837c4710818f56ce4e3dbde"
+      }
+    },
+    {
+      "fileName": "signal-480.webm",
+      "relativeDirectory": "",
+      "versionLabel": "480 px",
+      "hashes": {
+        "oshash": "875f31b11a0ff60a",
+        "sha256": "5fa2c58e55769f410bde442c836c4c73e8fec5c33e4da61baf60ca99153e0d18"
+      }
+    }
+  ]
+}

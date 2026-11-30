@@ -1,0 +1,134 @@
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+static class History
+{
+    public static void Report(HttpContext ctx, SqliteConnection db, string id, ProgressInput body)
+    {
+        using var tx = db.BeginTransaction();
+        var row = db.Rows("""
+            SELECT s.user,p.file,f.video,f.size,json_extract(f.analysis,'$.durationMs') AS duration FROM playback p
+            JOIN sessions s ON s.token=p.session JOIN files f ON f.id=p.file JOIN folders d ON d.id=f.folder
+            JOIN userAccess a ON a.user=s.user AND a.library=d.library WHERE p.id=$id AND s.token=$token
+            """, ("id", id), ("token", Access.Credential(ctx))).FirstOrDefault() ?? throw Access.Forbidden();
+        var time = body.ActionAt?.ToUnixTimeMilliseconds() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (time > DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds()) throw new ApiError(400, "invalid_time", "Playback action time is in the future.", "actionAt");
+        var duration = (long?)row["duration"];
+        if (body.PositionMs < 0 || (duration.HasValue && body.PositionMs > duration)) throw new ApiError(400, "invalid_position", "Position is outside the file timeline.", "positionMs");
+        var intervals = body.Intervals ?? [];
+        if (intervals.Length != 0 && string.IsNullOrEmpty(body.ReportId)) throw new ApiError(400, "report_id_required", "Supply an ID when reporting played intervals.", "reportId");
+        foreach (var interval in intervals)
+            if (interval.StartMs < 0 || interval.EndMs <= interval.StartMs || (duration.HasValue && interval.EndMs > duration))
+                throw new ApiError(400, "invalid_interval", "Interval is outside the file timeline.", "intervals");
+        if (body.ReportId != null && db.Run("INSERT OR IGNORE INTO reports VALUES($session,$id)", ("session", id), ("id", body.ReportId)) == 0) return;
+        foreach (var interval in intervals)
+            db.Run("INSERT INTO intervals VALUES($user,$file,$session,$start,$end,$at)",
+                ("user", row["user"]), ("file", row["file"]), ("session", id), ("start", interval.StartMs), ("end", interval.EndMs), ("at", time));
+        db.Run("""
+            INSERT INTO progress(user,file,positionMs,actionAt,hidden) VALUES($user,$file,$position,$time,0)
+            ON CONFLICT(user,file) DO UPDATE SET positionMs=$position,actionAt=$time,hidden=0 WHERE actionAt<=$time
+            """, ("user", row["user"]), ("file", row["file"]), ("position", body.PositionMs), ("time", time));
+        tx.Commit();
+    }
+    public static bool Watched(SqliteConnection db, string user, string video, Dictionary<string, object?>? feedback)
+    {
+        if (feedback?["watched"] is long w && w != 0) return true;
+        var versions = db.Rows("""
+            SELECT f.id,i.startMs,i.endMs,json_extract(f.analysis,'$.durationMs') AS duration
+            FROM intervals i JOIN files f ON f.id=i.file WHERE f.video=$video AND i.user=$user AND i.actionAt>$after
+            ORDER BY f.id,i.startMs
+            """, ("video", video), ("user", user), ("after", feedback?["watchedAt"] ?? 0));
+        foreach (var group in versions.GroupBy(r => r["id"]))
+        {
+            long end = 0, coverage = 0;
+            foreach (var r in group)
+            {
+                long next = (long)r["endMs"]!, start = (long)r["startMs"]!;
+                coverage += Math.Max(0, next - Math.Max(end, start));
+                end = Math.Max(end, next);
+            }
+            if (group.First()["duration"] is long duration && duration > 0 && coverage >= duration * .9) return true;
+        }
+        return false;
+    }
+    public static void Map(WebApplication app, Database store)
+    {
+        const string root = "/api/media/libraries/{library}";
+        app.MapGet(root + "/continue-watching", (HttpContext ctx, string library, int? offset, int? limit) =>
+        {
+            using var db = store.Open();
+            var user = Access.Library(ctx, db, library);
+            return db.Rows("""
+                SELECT f.id AS mediaFileId,v.id AS videoId,v.title,f.label AS versionLabel,p.positionMs,
+                json_extract(f.analysis,'$.durationMs') AS durationMs,p.actionAt AS lastPlayback,
+                coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS previewImageId
+                FROM progress p JOIN files f ON f.id=p.file JOIN videos v ON v.id=f.video
+                WHERE v.library=$lib AND p.user=$user AND NOT p.hidden AND positionMs>0 AND positionMs<json_extract(f.analysis,'$.durationMs')
+                ORDER BY actionAt DESC,f.id LIMIT $limit OFFSET $offset
+                """, ("lib", library), ("user", user), ("limit", Math.Clamp(limit ?? 100, 1, 500)), ("offset", Math.Max(0, offset ?? 0)));
+        });
+        app.MapDelete(root + "/continue-watching/{id}", (HttpContext ctx, string library, string id) =>
+        {
+            using var db = store.Open();
+            var user = Access.Library(ctx, db, library);
+            db.Run("UPDATE progress SET hidden=1 WHERE user=$user AND file=$id AND file IN(SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE d.library=$lib)", ("user", user), ("id", id), ("lib", library));
+            return Results.NoContent();
+        });
+        app.MapDelete(root + "/videos/{id}/history", (HttpContext ctx, string library, string id) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var user = Access.Library(ctx, db, library);
+            const string files = "(SELECT f.id FROM files f JOIN videos v ON f.video=v.id WHERE v.id=$id AND v.library=$lib)";
+            db.Run("DELETE FROM playback WHERE session IN(SELECT token FROM sessions WHERE user=$user) AND file IN " + files +
+                "; DELETE FROM progress WHERE user=$user AND file IN " + files + "; DELETE FROM intervals WHERE user=$user AND file IN " + files, ("user", user), ("id", id), ("lib", library));
+            tx.Commit();
+            return Results.NoContent();
+        });
+        app.MapMethods(root + "/{kind}/{id}/feedback", ["GET", "PATCH"], (HttpContext ctx, string library, string kind, string id, [Microsoft.AspNetCore.Mvc.FromBody] JsonObject? patch) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var user = Access.Library(ctx, db, library);
+            bool video = kind == "videos";
+            if ((!video && kind != "people") || db.Rows(video ? "SELECT id FROM videos WHERE library=$lib AND id=$id" : "SELECT id FROM records WHERE kind='people' AND library=$lib AND id=$id", ("lib", library), ("id", id)).Count == 0)
+                throw new ApiError(404, "unknown_target", "Feedback target was not found.");
+            if (ctx.Request.Method == "PATCH")
+            {
+                db.Run("INSERT OR IGNORE INTO feedback(user,subject) VALUES($user,$id)", ("user", user), ("id", id));
+                foreach (var (field, node) in patch ?? new JsonObject())
+                {
+                    if (!(field is "favorite" or "reaction" or "rating" || (video && field == "watched")))
+                        throw new ApiError(400, "invalid_field", "Unknown feedback field.", field);
+                    object? value = null;
+                    if (node != null)
+                    {
+                        if (node is not JsonValue scalar) throw new ApiError(400, "invalid_field", "Expected a scalar.", field);
+                        if (field is "watched" or "favorite" && scalar.TryGetValue<bool>(out var flag)) value = flag;
+                        else if (field == "rating" && scalar.TryGetValue<int>(out var stars) && stars is >= 0 and <= 5) value = stars;
+                        else if (field == "reaction" && scalar.TryGetValue<string>(out var reaction) && reaction is "like" or "dislike") value = reaction;
+                        else throw new ApiError(400, "invalid_field", "Invalid feedback value.", field);
+                    }
+                    db.Run("UPDATE feedback SET " + field + "=$value," + field + "At=$now WHERE subject=$id AND user=$user", ("value", value), ("id", id), ("user", user), ("now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                }
+            }
+            var feedback = db.Rows("SELECT * FROM feedback WHERE user=$user AND subject=$id", ("user", user), ("id", id)).FirstOrDefault();
+            var stats = video ? db.Rows("""
+                SELECT coalesce(sum(duration),0) AS totalViewingMs,count(CASE WHEN duration>10000 THEN 1 END) AS playCount FROM
+                (SELECT sum(i.endMs-i.startMs) AS duration FROM intervals i JOIN files f ON i.file=f.id WHERE i.user=$user AND f.video=$id GROUP BY i.session)
+                """, ("user", user), ("id", id))[0] : null;
+            var result = new
+            {
+                favorite = feedback?["favorite"] is long f && f != 0,
+                reaction = feedback?["reaction"],
+                rating = feedback?["rating"],
+                watched = video ? (bool?)Watched(db, user, id, feedback) : null,
+                playCount = stats?["playCount"],
+                totalViewingMs = stats?["totalViewingMs"]
+            };
+            tx.Commit();
+            return result;
+        });
+    }
+}
+record PlayedInterval(long StartMs, long EndMs);

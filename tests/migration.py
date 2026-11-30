@@ -1,0 +1,40 @@
+"""Verify pre-migration SQLite backup and refusal to write to a newer database."""
+import os
+import secrets
+import sqlite3
+import subprocess
+import tempfile
+from pathlib import Path
+
+root=Path(__file__).resolve().parents[1]
+subprocess.run(["dotnet","build","src/Pacanido","--no-restore"],cwd=root,check=True,stdout=subprocess.DEVNULL)
+with tempfile.TemporaryDirectory() as temp:
+    env={**os.environ,"PACANIDO_DATA":temp}
+    command=["dotnet",str(root/"src/Pacanido/bin/Debug/net10.0/Pacanido.dll")]
+    def cli(operation):
+        return subprocess.run(command+[operation,"operator"],env=env,cwd=temp,input=secrets.token_urlsafe(24)+"\n",
+                              text=True,capture_output=True)
+    assert cli("create-admin").returncode==0
+    database=Path(temp)/"pacanido.sqlite"
+    with sqlite3.connect(database) as db:
+        current=db.execute("PRAGMA user_version").fetchone()[0]
+        server=db.execute("SELECT id FROM installation").fetchone()[0]
+        db.execute("ALTER TABLE sprites DROP COLUMN format")
+        db.execute(f"PRAGMA user_version={current-1}")
+    result=cli("reset-admin")
+    assert result.returncode==0,result.stderr
+    backups=list(Path(temp).glob("before-schema-*.sqlite"))
+    assert len(backups)==1
+    with sqlite3.connect(backups[0]) as copy:
+        assert copy.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+        assert copy.execute("PRAGMA user_version").fetchone()[0]==current-1
+        assert all(row[1]!="format" for row in copy.execute("PRAGMA table_info(sprites)"))
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT id FROM installation").fetchone()[0]==server
+        assert db.execute("PRAGMA user_version").fetchone()[0]==current
+        assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))
+        db.execute(f"PRAGMA user_version={current+1}")
+        original=db.execute("SELECT password FROM users").fetchone()[0]
+    assert cli("reset-admin").returncode!=0
+    with sqlite3.connect(database) as db: assert db.execute("SELECT password FROM users").fetchone()[0]==original
+print("Migration backup integrity, preserved installation identity, column migration and newer-schema write refusal passed.")

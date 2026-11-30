@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>pacanido · Recover account</title><link rel="stylesheet" href="/style.css"><main><h1>Recover your account</h1><form><label>Recovery code from your administrator<input name="code" required autocomplete="one-time-code"></label><label>New passphrase<input type="password" name="password" minlength="15" required autocomplete="new-password"></label><button>Set password</button></form><p role="status"></p><a href="/">Sign in</a></main><script type="module">
+document.querySelector('form').onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.target, status=document.querySelector('[role=status]');
+  try{
+    const response=await fetch('/api/recover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+    if(!response.ok) throw new Error((await response.json()).message);
+    form.reset();form.hidden=true;status.textContent='Password updated. Sign in with your new passphrase.';
+  }catch(error){status.textContent=error.message;}
+};
+</script></html>

@@ -1,0 +1,83 @@
+using Microsoft.AspNetCore.Identity;
+
+static class Accounts
+{
+    public static void Map(WebApplication app, Database store)
+    {
+        app.MapGet("/api/media/sessions", (HttpContext ctx) =>
+        {
+            using var db = store.Open();
+            return db.Page(ctx, "SELECT id,createdAt,device,token=$current AS current FROM sessions WHERE user=$user ORDER BY createdAt DESC",
+                ("user", Access.User(ctx, db)), ("current", Access.Credential(ctx)));
+        });
+        app.MapDelete("/api/media/sessions/{id}", (HttpContext ctx, string id) =>
+        {
+            using var db = store.Open();
+            db.Run("DELETE FROM sessions WHERE user=$user AND id=$id", ("user", Access.User(ctx, db)), ("id", id));
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/users/{id}/recovery", (HttpContext ctx, string id, Confirm input) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var admin = Access.User(ctx, db, true);
+            var account = db.Rows("SELECT name,password FROM users WHERE id=$id", ("id", admin))[0];
+            if (Access.Passwords.VerifyHashedPassword((string)account["name"]!, (string)account["password"]!, input.Password) == PasswordVerificationResult.Failed)
+                throw Access.Forbidden();
+            var code = Access.Token()[..20];
+            db.Run("INSERT INTO recovery VALUES($id,$code,$expires) ON CONFLICT(user) DO UPDATE SET code=excluded.code,expires=excluded.expires",
+                ("id", id), ("code", Access.Digest(code)), ("expires", Scanner.Now + 600));
+            tx.Commit();
+            return new { code, expiresAt = Scanner.Now + 600 };
+        });
+        app.MapPost("/api/recover", (RecoveryInput input) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var row = db.Rows("""
+                SELECT u.id,u.name FROM users u JOIN recovery r ON u.id=r.user WHERE r.code=$code AND r.expires>$now
+                AND u.active AND NOT EXISTS(SELECT 1 FROM demo WHERE user=u.id)
+                """, ("code", Access.Digest(input.Code)), ("now", Scanner.Now)).FirstOrDefault() ?? throw Access.Forbidden();
+            Access.SetPassword(db, (string)row["id"]!, (string)row["name"]!, input.Password);
+            tx.Commit();
+            return Results.NoContent();
+        });
+        app.MapPatch("/admin/users/{id}", (HttpContext ctx, string id, AccountEdit edit) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            Access.User(ctx, db, true);
+            var row = db.Rows("SELECT admin,active FROM users WHERE id=$id AND id NOT IN (SELECT user FROM demo)", ("id", id)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_user", "User was not found.");
+            bool active = edit.Active ?? ((long)row["active"]! != 0), admin = edit.Administrator ?? ((long)row["admin"]! != 0);
+            if ((!active || !admin || edit.ConfirmDelete) && db.Rows("SELECT id FROM users WHERE id<>$id AND active AND admin", ("id", id)).Count == 0)
+                throw new ApiError(409, "last_administrator", "Keep at least one active administrator.");
+            if (!active || edit.ConfirmDelete)
+                db.Run("DELETE FROM sessions WHERE user=$id; DELETE FROM recovery WHERE user=$id; DELETE FROM pairing WHERE user=$id", ("id", id));
+            if (edit.ConfirmDelete)
+                db.Run("DELETE FROM progress WHERE user=$id; DELETE FROM playlists WHERE user=$id; DELETE FROM userAccess WHERE user=$id; DELETE FROM users WHERE id=$id", ("id", id));
+            else db.Run("UPDATE users SET active=$active,admin=$admin WHERE id=$id", ("id", id), ("active", active), ("admin", admin));
+            tx.Commit();
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/providers/{id}/rotate", (HttpContext ctx, string id) =>
+        {
+            using var db = store.Open();
+            Access.User(ctx, db, true);
+            var token = Access.Token();
+            if (db.Run("UPDATE providers SET token=$token WHERE id=$id", ("id", id), ("token", Access.Digest(token))) == 0)
+                throw new ApiError(404, "unknown_provider", "Provider was not found.");
+            return new { id, token };
+        });
+        app.MapPut("/admin/providers/{id}/enabled", (HttpContext ctx, string id, Grant body) =>
+        {
+            using var db = store.Open();
+            Access.User(ctx, db, true);
+            db.Run("UPDATE providers SET active=$active WHERE id=$id", ("active", body.Enabled), ("id", id));
+            return Results.NoContent();
+        });
+    }
+}
+record Confirm(string Password);
+record RecoveryInput(string Code, string Password);
+record AccountEdit(bool? Active, bool? Administrator, bool ConfirmDelete = false);

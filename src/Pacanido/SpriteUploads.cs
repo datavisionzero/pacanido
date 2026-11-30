@@ -1,0 +1,59 @@
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+static class SpriteUploads
+{
+    public static string Attach(SqliteConnection db, string library, string provider, string file, JsonObject sheet)
+    {
+        var pages = sheet["images"] as JsonArray ?? throw new ApiError(400, "invalid_images", "List staged sheet images.", "images");
+        var tiles = sheet["tiles"] as JsonArray ?? throw new ApiError(400, "invalid_map", "Supply the sheet time map.", "tiles");
+        if (pages.Count == 0 || tiles.Count == 0) throw new ApiError(400, "empty_sheet", "A sheet needs images and tiles.");
+        var group = Guid.NewGuid().ToString();
+        var byPage = new Dictionary<string, (string Asset, long Width, long Height, JsonArray Tiles)>();
+        foreach (var page in pages)
+        {
+            var key = (string?)page?["id"] ?? throw new ApiError(400, "missing_id", "Supply an image ID.", "images.id");
+            var asset = (string?)page?["stagedId"];
+            var row = db.Rows("SELECT width,height FROM staged WHERE id=$id AND owner=$owner AND library=$lib AND expires>$now",
+                ("id", asset), ("owner", provider), ("lib", library), ("now", Scanner.Now)).SingleOrDefault() ?? throw new ApiError(409, "invalid_staged_asset", "Stage the image in this library.", "images.stagedId");
+            if (!byPage.TryAdd(key, (asset!, (long)row["width"]!, (long)row["height"]!, new JsonArray())))
+                throw new ApiError(400, "duplicate_id", "Sheet image IDs must be unique.", "images.id");
+        }
+        long end = 0;
+        foreach (var tile in tiles)
+        {
+            string? key = (string?)tile?["imageId"];
+            if (key == null || !byPage.TryGetValue(key, out var page)) throw new ApiError(400, "invalid_tile", "Unknown sheet image.", "tiles.imageId");
+            long start = (long?)tile?["startMs"] ?? -1, next = (long?)tile?["endMs"] ?? -1;
+            int x = (int?)tile?["x"] ?? -1, y = (int?)tile?["y"] ?? -1, w = (int?)tile?["width"] ?? 0, h = (int?)tile?["height"] ?? 0;
+            if (start < end || next <= start || x < 0 || y < 0 || w < 1 || h < 1 || (long)x + w > page.Width || (long)y + h > page.Height)
+                throw new ApiError(400, "invalid_tile", "Check tile bounds and interval order.", "tiles");
+            end = next;
+            var copy = tile!.DeepClone().AsObject(); copy["imageId"] = page.Asset; page.Tiles.Add(copy);
+        }
+        foreach (var page in byPage.Values)
+        {
+            db.Run("""
+                INSERT INTO sprites(id,file,map,sheet,origin,format) SELECT id,$file,$map,$sheet,'uploaded',format FROM staged WHERE id=$asset;
+                DELETE FROM staged WHERE id=$asset
+                """, ("file", file), ("map", page.Tiles.ToJsonString()), ("sheet", group), ("asset", page.Asset));
+        }
+        return group;
+    }
+    public static void Map(WebApplication app, Database store)
+    {
+        app.MapPost("/api/provider/libraries/{library}/files/{id}/sprites", (HttpContext ctx, string library, string id, string providerProfileId, JsonObject sheet) =>
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var provider = Access.Library(ctx, db, library, true, true);
+            Metadata.RequireProfile(db, library, providerProfileId);
+            if (db.Rows("SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$file AND d.library=$lib", ("file", id), ("lib", library)).Count == 0)
+                throw new ApiError(404, "unknown_file", "Media file was not found.");
+            var result = Attach(db, library, provider, id, sheet);
+            db.Run("UPDATE files SET revision=revision+1 WHERE id=$file; UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("file", id), ("lib", library));
+            tx.Commit();
+            return new { id = result };
+        });
+    }
+}
