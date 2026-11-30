@@ -4,10 +4,12 @@ plugins {
     `maven-publish`
 }
 group = "io.github.datavisionzero"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 repositories { mavenCentral() }
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    testImplementation(kotlin("test-junit"))
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 java {

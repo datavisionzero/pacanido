@@ -14,7 +14,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - run: gradle -p sdk/kotlin publish installDist
+      - run: gradle -p sdk/kotlin test publish installDist
       - run: cd sdk/kotlin/build/repository && zip -qr "$RUNNER_TEMP/kotlin-maven.zip" .
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
