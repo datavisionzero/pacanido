@@ -1,0 +1,7 @@
+1
+00:00:01,000 --> 00:00:06,000
+Signal study. The pattern is moving.
+
+2
+00:00:12,000 --> 00:00:18,000
+The second half of the study begins.

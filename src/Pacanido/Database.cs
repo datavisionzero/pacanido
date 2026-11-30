@@ -1,0 +1,160 @@
+using Microsoft.Data.Sqlite;
+
+sealed class Database
+{
+    readonly string connectionString;
+    public Database(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(directory, "pacanido.sqlite"),
+            ForeignKeys = true
+        }.ToString();
+        using var db = Open();
+        var version = (long)db.Rows("PRAGMA user_version")[0]["user_version"]!;
+        if (version > 10) throw new InvalidOperationException("The database requires a newer server.");
+        var legacy = version < 10 && db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='installation'").Count > 0;
+        if (legacy)
+        {
+            var backupPath = Path.Combine(directory, "before-schema-10-" + Guid.NewGuid().ToString("N") + ".sqlite");
+            using var backup = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath }.ToString());
+            backup.Open();
+            db.BackupDatabase(backup);
+        }
+        db.Run("PRAGMA journal_mode=WAL");
+        using var tx = db.BeginTransaction();
+        if (legacy)
+        {
+            void AddColumn(string table, string column, string definition)
+            {
+                if (!db.Rows("PRAGMA table_info(" + table + ")").Any(r => (string?)r["name"] == column))
+                    db.Run("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+            }
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='previews'").Count != 0)
+            {
+                AddColumn("previews", "sourceFile", "TEXT");
+                AddColumn("previews", "origin", "TEXT NOT NULL DEFAULT 'uploaded'");
+            }
+            AddColumn("folders", "lastSuccessfulScan", "INTEGER");
+            AddColumn("folders", "activeScan", "TEXT");
+            AddColumn("folders", "generation", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("folders", "exclusions", "TEXT NOT NULL DEFAULT '[]'");
+            AddColumn("folders", "removed", "INTEGER NOT NULL DEFAULT 0");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='sprites'").Count > 0)
+            {
+                AddColumn("sprites", "sheet", "TEXT");
+                AddColumn("sprites", "origin", "TEXT NOT NULL DEFAULT 'generated'");
+                AddColumn("sprites", "format", "TEXT NOT NULL DEFAULT 'jpeg'");
+            }
+            AddColumn("profiles", "revision", "INTEGER NOT NULL DEFAULT 1");
+            AddColumn("libraries", "scanInterval", "INTEGER NOT NULL DEFAULT 3600");
+            AddColumn("libraries", "previewEnabled", "INTEGER NOT NULL DEFAULT 1");
+            AddColumn("libraries", "spritesEnabled", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("progress", "actionAt", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("progress", "hidden", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("videos", "data", "TEXT NOT NULL DEFAULT '{}'");
+            AddColumn("libraries", "profileLocked", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("providers", "lastUsed", "INTEGER");
+            AddColumn("users", "active", "INTEGER NOT NULL DEFAULT 1");
+            AddColumn("providers", "active", "INTEGER NOT NULL DEFAULT 1");
+            AddColumn("sessions", "id", "TEXT");
+            AddColumn("sessions", "createdAt", "INTEGER NOT NULL DEFAULT 0");
+            AddColumn("sessions", "device", "TEXT");
+            db.Run("UPDATE sessions SET id=lower(hex(randomblob(16))) WHERE id IS NULL");
+            AddColumn("files", "shaError", "TEXT");
+            AddColumn("files", "missingSince", "INTEGER");
+        }
+        db.Run("""
+            PRAGMA user_version=10;
+            CREATE TABLE IF NOT EXISTS installation(id TEXT PRIMARY KEY);
+            INSERT INTO installation SELECT $id WHERE NOT EXISTS (SELECT 1 FROM installation);
+            CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                sha256 INTEGER NOT NULL DEFAULT 0, profile TEXT,profileLocked INTEGER NOT NULL DEFAULT 0,scanInterval INTEGER NOT NULL DEFAULT 3600,previewEnabled INTEGER NOT NULL DEFAULT 1,spritesEnabled INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries,
+                path TEXT NOT NULL, lastScan INTEGER, reachable INTEGER NOT NULL DEFAULT 0,exclusions TEXT NOT NULL DEFAULT '[]',removed INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 0,lastSuccessfulScan INTEGER,activeScan TEXT, UNIQUE(library,path));
+            CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,library TEXT NOT NULL REFERENCES libraries,kind TEXT NOT NULL,data TEXT NOT NULL,revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS retries(provider TEXT,library TEXT,operation TEXT,key TEXT,payload TEXT NOT NULL,result TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(provider,library,operation,key));
+            CREATE TABLE IF NOT EXISTS videos(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries,
+                title TEXT NOT NULL, createdAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,data TEXT NOT NULL DEFAULT '{}');
+            CREATE TABLE IF NOT EXISTS associations(video TEXT NOT NULL REFERENCES videos ON DELETE CASCADE,record TEXT NOT NULL REFERENCES records ON DELETE CASCADE,role TEXT NOT NULL DEFAULT '',sortOrder INTEGER,PRIMARY KEY(video,record,role));
+            CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, folder TEXT NOT NULL REFERENCES folders, rel TEXT NOT NULL,
+                size INTEGER NOT NULL, modified INTEGER NOT NULL, observed INTEGER NOT NULL, seen TEXT,
+                missing INTEGER NOT NULL DEFAULT 0, analysis TEXT, analysisError TEXT, oshash TEXT, hashError TEXT,
+                sha256 TEXT, video TEXT REFERENCES videos, label TEXT, revision INTEGER NOT NULL DEFAULT 1, missingSince INTEGER,shaError TEXT);
+            CREATE UNIQUE INDEX IF NOT EXISTS current_path ON files(folder,rel) WHERE missing=0;
+            CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY,count INTEGER NOT NULL,retryAfter INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,paused INTEGER NOT NULL,concurrency INTEGER NOT NULL);
+            INSERT OR IGNORE INTO worker VALUES(1,0,1);
+            CREATE TABLE IF NOT EXISTS pairing(device TEXT PRIMARY KEY,code TEXT UNIQUE NOT NULL,name TEXT NOT NULL,expires INTEGER NOT NULL,user TEXT REFERENCES users ON DELETE CASCADE,lastPoll INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users,id TEXT UNIQUE NOT NULL,createdAt INTEGER NOT NULL,device TEXT);
+            CREATE TABLE IF NOT EXISTS recovery(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,code TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL,active INTEGER NOT NULL DEFAULT 1,lastUsed INTEGER);
+            CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, owner TEXT REFERENCES providers, definition TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS userAccess(user TEXT REFERENCES users, library TEXT REFERENCES libraries, PRIMARY KEY(user,library));
+            CREATE TABLE IF NOT EXISTS providerAccess(provider TEXT REFERENCES providers, library TEXT REFERENCES libraries, writable INTEGER NOT NULL, PRIMARY KEY(provider,library));
+            CREATE TABLE IF NOT EXISTS playback(id TEXT PRIMARY KEY, session TEXT REFERENCES sessions ON DELETE CASCADE, file TEXT REFERENCES files, expires INTEGER NOT NULL, ticket TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS subtitles(id TEXT PRIMARY KEY,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,rel TEXT NOT NULL,format TEXT NOT NULL,language TEXT,forced INTEGER NOT NULL,valid INTEGER NOT NULL,seen TEXT NOT NULL,UNIQUE(file,rel));
+            CREATE TABLE IF NOT EXISTS previews(id TEXT PRIMARY KEY, video TEXT NOT NULL REFERENCES videos, format TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL,origin TEXT NOT NULL DEFAULT 'uploaded',sourceFile TEXT);
+            CREATE TABLE IF NOT EXISTS covers(video TEXT PRIMARY KEY REFERENCES videos ON DELETE CASCADE,preview TEXT REFERENCES previews ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS staged(id TEXT PRIMARY KEY,library TEXT NOT NULL REFERENCES libraries,owner TEXT NOT NULL REFERENCES providers,format TEXT NOT NULL,width INTEGER,height INTEGER,size INTEGER,expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS portraits(id TEXT PRIMARY KEY,person TEXT UNIQUE REFERENCES records ON DELETE CASCADE,format TEXT NOT NULL,width INTEGER,height INTEGER,size INTEGER);
+            CREATE TABLE IF NOT EXISTS sprites(id TEXT PRIMARY KEY,file TEXT REFERENCES files ON DELETE CASCADE,map TEXT NOT NULL,sheet TEXT,origin TEXT NOT NULL DEFAULT 'generated',format TEXT NOT NULL DEFAULT 'jpeg');
+            CREATE TABLE IF NOT EXISTS imageErrors(file TEXT REFERENCES files ON DELETE CASCADE,step TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(file,step));
+            CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,user TEXT NOT NULL REFERENCES users,library TEXT NOT NULL REFERENCES libraries,name TEXT NOT NULL,revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,playlist TEXT NOT NULL REFERENCES playlists ON DELETE CASCADE,video TEXT NOT NULL REFERENCES videos,position INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS playlistRetries(playlist TEXT NOT NULL REFERENCES playlists ON DELETE CASCADE,key TEXT NOT NULL,payload TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(playlist,key));
+            CREATE TABLE IF NOT EXISTS demo(user TEXT PRIMARY KEY REFERENCES users,password TEXT NOT NULL,interval INTEGER NOT NULL,nextReset INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,audioLanguage TEXT,subtitleLanguage TEXT,subtitleMode TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS trackChoices(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files ON DELETE CASCADE,audio TEXT,subtitle TEXT,PRIMARY KEY(user,file));
+            CREATE TABLE IF NOT EXISTS subtitleTickets(ticket TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES playback ON DELETE CASCADE,subtitle TEXT NOT NULL REFERENCES subtitles ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS reports(session TEXT REFERENCES playback ON DELETE CASCADE,id TEXT NOT NULL,PRIMARY KEY(session,id));
+            CREATE TABLE IF NOT EXISTS intervals(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files,session TEXT NOT NULL,startMs INTEGER NOT NULL,endMs INTEGER NOT NULL,actionAt INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
+            CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
+            """, ("id", Guid.NewGuid().ToString()));
+        if (legacy) db.Run("REINDEX NOCASE");
+        Sync.Initialize(db);
+        tx.Commit();
+    }
+    public SqliteConnection Open()
+    {
+        var db = new SqliteConnection(connectionString);
+        db.Open();
+        db.CreateCollation("NOCASE", (a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
+        db.CreateFunction<string?, string?>("lower", value => value?.ToLowerInvariant(), isDeterministic: true);
+        return db;
+    }
+}
+
+static class Queries
+{
+    static SqliteCommand Command(SqliteConnection db, string sql, (string, object?)[] args)
+    {
+        var command = db.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in args) command.Parameters.AddWithValue("$" + name, value ?? DBNull.Value);
+        return command;
+    }
+    public static List<Dictionary<string, object?>> Page(this SqliteConnection db, HttpContext ctx, string query, params (string, object?)[] parameters)
+    {
+        int size = Math.Clamp(int.TryParse(ctx.Request.Query["limit"], out var limit) ? limit : 100, 1, 500);
+        int skip = Math.Max(0, int.TryParse(ctx.Request.Query["offset"], out var offset) ? offset : 0);
+        return db.Rows(query + " LIMIT $pageSize OFFSET $pageOffset", [.. parameters, ("pageSize", size), ("pageOffset", skip)]);
+    }
+    public static int Run(this SqliteConnection db, string sql, params (string, object?)[] args)
+    {
+        using var command = Command(db, sql, args);
+        return command.ExecuteNonQuery();
+    }
+    public static List<Dictionary<string, object?>> Rows(this SqliteConnection db, string sql, params (string, object?)[] args)
+    {
+        using var command = Command(db, sql, args);
+        using var reader = command.ExecuteReader();
+        var rows = new List<Dictionary<string, object?>>();
+        while (reader.Read()) rows.Add(Enumerable.Range(0, reader.FieldCount)
+            .ToDictionary(reader.GetName, i => reader.IsDBNull(i) ? null : reader.GetValue(i)));
+        return rows;
+    }
+}

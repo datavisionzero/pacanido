@@ -1,1 +1,60 @@
 # pacanido
+
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.1 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+
+## Install the pilot candidate
+
+From the repository root, run:
+
+```sh
+docker compose up --build -d
+docker compose exec pacanido dotnet Pacanido.dll create-admin operator
+```
+
+Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. Create a viewer account and a provider. Copy the provider key when it appears. Under access, give the viewer read access and the provider read and write access to Signals. The administrator has separate library grants.
+
+The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. The Compose port is bound to loopback. For access from other devices configure the port binding and set `PACANIDO_BASE_URL` to the address those devices can reach.
+
+## Import the sample and play it
+
+Set `PACANIDO_PROVIDER_KEY` in your shell to the key you copied. Use the library UUID shown in the console. On a newly created library run:
+
+```sh
+python3 examples/provider.py http://localhost:8080 LIBRARY_UUID
+```
+
+The example registers its profile, waits for the scanner's 60-second stability check, looks up both OSHashes, creates the video, assigns both files and uploads a preview. Open **Open library player**, sign in as the viewer, select a version and play it. Pause and open the same version in another signed-in browser to resume.
+
+The original sample clips, artwork, subtitles and sidecar are freely redistributable under the repository's MIT license. [The sample manifest](samples/manifest.json) lists sizes and SHA-256 values, with OSHash for both clips. The candidate image includes FFmpeg and FFprobe. After installation the running server and browser use local assets.
+
+## Automated verification
+
+```sh
+docker build -t pacanido:0.1.0-rc.1 .
+sh tests/docker-playback.sh
+```
+
+This creates an isolated container with a temporary writable layer and the sample media mounted read-only. It tests access grants, the sample provider, two versions, a byte-range request, resume from another login, logout revocation, demo playback, the scheduled demo reset, isolation from the regular user's playlist and disabling demo mode. Allow about two minutes. Test passwords are generated for each run.
+
+## Backup and restore
+
+Stop the service with `docker compose stop`. Copy the entire contents of the named volume mounted at `/data` before restarting. The SQLite database, server ID and uploaded artwork are stored there. Back up the source video and subtitle folders separately. To restore, stop the destination service, restore the data volume and mount the media at the same paths inside the container. Set the destination client-facing URL before starting the service.
+
+## Developer interfaces
+
+The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
+
+Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. Use `examples/import-sidecar.py` to stage the assets, match the files by OSHash and validate an import. Pass `--bindings` for explicit reuse or update decisions and `--commit` to apply a plan. The destination library must already have the matching profile.
+
+## Reverse proxy
+
+[The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
+
+## Package and test a candidate
+The [pilot acceptance record](ACCEPTANCE.md) describes the tested scenarios and the release artifacts.
+
+On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh`. It builds the server and browser-test images, runs the installation, Chromium, demo, restore, proxy and SDK checks, verifies sample hashes and the JSON Schema, and writes an image archive and a developer kit with checksums to `dist/pilot`. Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install that image locally. Compose can then start it with `docker compose up --no-build -d`.
+
+Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64. Public image and package publication use separately chosen destinations.
+
+Password screening runs locally. The embedded SHA-256 denylist contains entries at least 15 characters long from the [NCSC common breached password list distributed by SecLists](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). Its coverage is limited to that corpus.

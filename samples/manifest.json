@@ -1,0 +1,28 @@
+{
+  "artwork/operator.png": {
+    "sizeBytes": 576,
+    "sha256": "704fddd23615a049eff859903e30fdbc75bd2219f9c60c5f15c2d9497f9b58a2"
+  },
+  "artwork/signal.jpg": {
+    "sizeBytes": 12775,
+    "sha256": "919da305a3b2cfb436c2507a67e0116c9c459333f8921ba366e60762aca0e57d"
+  },
+  "signal-320.mp4": {
+    "sizeBytes": 672100,
+    "sha256": "1afa36c6abe7e4bf1924b6602cb9ce2090e9b7b02837c4710818f56ce4e3dbde",
+    "oshash": "e1cd9aff5da0dca5"
+  },
+  "signal-480.en.srt": {
+    "sizeBytes": 139,
+    "sha256": "5c53ede8ff86ab1c617b7bde83bb526c4ad70a2de302ac80a7cbf9d894650716"
+  },
+  "signal-480.webm": {
+    "sizeBytes": 1267803,
+    "sha256": "5fa2c58e55769f410bde442c836c4c73e8fec5c33e4da61baf60ca99153e0d18",
+    "oshash": "875f31b11a0ff60a"
+  },
+  "signal.pacanido.json": {
+    "sizeBytes": 1124,
+    "sha256": "578be2797413175e6cdb335605ae34d926b4c16f778ec6d6b63dc7765bdd428b"
+  }
+}

@@ -1,0 +1,30 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct APIError: Error, Decodable { public let code, message: String; public let field: String? }
+public actor Client {
+    public static let apiMajor = 1
+    let base: URL
+    var credential: String?
+    public init(base: URL, token: String? = nil) { self.base = base; credential = token }
+    public func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
+        guard path.hasPrefix("/api/"), let url = URL(string:path,relativeTo:base) else { throw URLError(.badURL) }
+        var req = URLRequest(url:url)
+        req.httpMethod = method
+        req.httpBody = body
+        req.setValue("application/json", forHTTPHeaderField:"Content-Type")
+        if let credential { req.setValue("Bearer "+credential, forHTTPHeaderField:"Authorization") }
+        let (data,response) = try await URLSession.shared.data(for:req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw try JSONDecoder().decode(APIError.self,from:data)
+        }
+        return data
+    }
+    public func login(username:String,password:String) async throws {
+        let body = try JSONEncoder().encode(["username":username,"password":password])
+        let data = try await request("POST","/api/login",body:body)
+        credential = try JSONDecoder().decode([String:String].self,from:data)["token"]
+    }
+}

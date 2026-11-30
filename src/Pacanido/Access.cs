@@ -1,0 +1,108 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
+
+sealed class ApiError(int status, string code, string message, string? fieldPath = null) : Exception(message)
+{
+    public int Status => status;
+    public string Code => code;
+    public string? Field => fieldPath;
+}
+static class Access
+{
+    public static readonly PasswordHasher<string> Passwords = new();
+    public static string Token() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+    public static string Digest(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    public static string Credential(HttpContext context)
+    {
+        var header = context.Request.Headers.Authorization.ToString();
+        if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            throw new ApiError(401, "authentication_required", "Sign in to continue.");
+        return Digest(header[7..]);
+    }
+    public static string User(HttpContext ctx, SqliteConnection db, bool admin = false)
+    {
+        var row = db.Rows("SELECT u.id,u.admin FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=$token", ("token", Credential(ctx))).FirstOrDefault()
+            ?? throw new ApiError(401, "invalid_session", "Please sign in again.");
+        if (admin && (long)row["admin"]! == 0) throw Forbidden();
+        return (string)row["id"]!;
+    }
+    public static string Library(HttpContext ctx, SqliteConnection db, string library, bool provider = false, bool write = false)
+    {
+        if (provider)
+        {
+            var row = db.Rows("""
+                SELECT p.id FROM providers p JOIN providerAccess a ON a.provider=p.id
+                WHERE p.active AND p.token=$token AND a.library=$library AND (a.writable OR NOT $write)
+                """, ("token", Credential(ctx)), ("library", library), ("write", write)).FirstOrDefault() ?? throw Forbidden();
+            db.Run("UPDATE providers SET lastUsed=$now WHERE id=$id AND lastUsed IS NOT $now", ("now", Scanner.Now), ("id", row["id"]));
+            return (string)row["id"]!;
+        }
+        var user = User(ctx, db);
+        if (db.Rows("SELECT 1 FROM userAccess WHERE library=$library AND user=$user", ("library", library), ("user", user)).Count == 0) throw Forbidden();
+        return user;
+    }
+    public static ApiError Forbidden() => new(403, "access_denied", "Access denied.");
+    public static string Name(string? name, string field)
+    {
+        name = name?.Trim();
+        if (name is not { Length: >= 1 and <= 255 }) throw new ApiError(400, "invalid_field", "Use 1 to 255 characters.", field);
+        return name;
+    }
+    public static string Login(SqliteConnection db, Login input, HttpContext ctx)
+    {
+        var source = ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
+        var name = input.Username?.ToUpperInvariant() ?? "";
+        using var tx = db.BeginTransaction();
+        var keys = new[] { "name:" + name, "ip:" + source };
+        foreach (var key in keys)
+            if (db.Rows("SELECT 1 FROM attempts WHERE id=$id AND retryAfter>$now", ("id", key), ("now", Scanner.Now)).Count > 0)
+                throw new ApiError(429, "sign_in_throttled", "Wait before trying again.");
+        var row = db.Rows("SELECT * FROM users WHERE active AND name=$name", ("name", input.Username)).FirstOrDefault();
+        var result = Passwords.VerifyHashedPassword(name, (string?)row?["password"] ?? DummyHash, input.Password ?? "");
+        if (row == null || result == PasswordVerificationResult.Failed)
+        {
+            foreach (var key in keys)
+                db.Run("""
+                    INSERT INTO attempts VALUES($id,1,$now+1) ON CONFLICT(id) DO UPDATE SET
+                    count=CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(count+1,6) END,
+                    retryAfter=$now+CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(60,1<<count) END
+                    """, ("id", key), ("now", Scanner.Now));
+            tx.Commit();
+            throw new ApiError(401, "invalid_credentials", "Invalid username or password.");
+        }
+        foreach (var key in keys) db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
+        var token = Token();
+        db.Run("INSERT INTO sessions VALUES($token,$user,$id,$now,$device)", ("token", Digest(token)), ("user", row["id"]), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", input.DeviceName));
+        tx.Commit();
+        return token;
+    }
+    static readonly string DummyHash = Passwords.HashPassword("", Token());
+    public static void SetPassword(SqliteConnection db, string id, string name, string password)
+    {
+        ValidatePassword(password);
+        db.Run("UPDATE users SET password=$password WHERE id=$id; DELETE FROM sessions WHERE user=$id; DELETE FROM recovery WHERE user=$id; DELETE FROM pairing WHERE user=$id",
+            ("password", Passwords.HashPassword(name, password)), ("id", id));
+    }
+    static readonly Lazy<HashSet<string>> BlockedPasswords = new(() =>
+    {
+        using var input = typeof(Access).Assembly.GetManifestResourceStream("Pacanido.blocked-passwords.sha256")!;
+        using var text = new StreamReader(input);
+        return text.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    });
+    static void ValidatePassword(string password)
+    {
+        if (password is not { Length: >= 15 } || BlockedPasswords.Value.Contains(Digest(password)) || password.Distinct().Count() < 4 ||
+            new[] { "passwordpassword", "password123456789", "123456789012345", "qwertyuiopasdfgh" }.Contains(password, StringComparer.OrdinalIgnoreCase))
+            throw new ApiError(400, "weak_password", "Choose a longer, uncommon passphrase of at least 15 characters.", "password");
+    }
+    public static string CreateUser(SqliteConnection db, string name, string password, bool admin)
+    {
+        name = Name(name, "username");
+        ValidatePassword(password);
+        var id = Guid.NewGuid().ToString();
+        db.Run("INSERT INTO users(id,name,password,admin) VALUES($id,$name,$hash,$admin)", ("id", id), ("name", name), ("hash", Passwords.HashPassword(name, password)), ("admin", admin));
+        return id;
+    }
+}

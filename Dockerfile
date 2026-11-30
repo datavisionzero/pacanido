@@ -1,0 +1,21 @@
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS web
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci
+COPY web/*.jsx ./
+RUN npm run build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
+WORKDIR /source
+COPY src/Pacanido/*.csproj src/Pacanido/packages.lock.json ./
+RUN dotnet restore --locked-mode
+COPY src/Pacanido/ ./
+COPY --from=web /web/dist/ ./wwwroot/
+RUN dotnet publish -c Release --no-restore -o /out
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg=7:6.1.1-3ubuntu5 && rm -rf /var/lib/apt/lists/* && mkdir /data && chown app:app /data
+WORKDIR /app
+COPY --from=build /out ./
+ENV PACANIDO_DATA=/data PACANIDO_MEDIA=/media
+USER app
+EXPOSE 8080
+ENTRYPOINT ["dotnet","Pacanido.dll"]

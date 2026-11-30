@@ -1,0 +1,13 @@
+services:
+  pacanido:
+    image: pacanido:0.1.0-rc.1
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-http://localhost:8080}
+    volumes:
+      - data:/data
+      - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro
+volumes:
+  data:

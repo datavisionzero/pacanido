@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+/data/
+node_modules/
+
+__pycache__/
+
+.build/
+.gradle/
+.kotlin/
+/sdk/kotlin/build/
+
+/dist/
