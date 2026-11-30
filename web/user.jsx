@@ -8,7 +8,6 @@ export function UserAccount({user,section,api,run}){
   const role=user.admin?'Administrator':'Member';
 
   if(section==='permissions') return <>
-    <h2>Edit role</h2>
     <form onSubmit={event=>{
       event.preventDefault();
       const administrator=new FormData(event.currentTarget).get('role')==='Administrator';
@@ -19,12 +18,11 @@ export function UserAccount({user,section,api,run}){
       },'');
     }}>
       <label>Account role<select name="role" defaultValue={role}><option>Member</option><option>Administrator</option></select></label>
-      <div className="actions"><Action primary icon="save" label="Save role"/><Action icon="close" href={account} label="Cancel"/></div>
+      <div className="actions"><Action primary icon="save" label="Save role"/></div>
     </form>
   </>;
 
   if(section==='recovery') return <>
-    <h2>Recover account</h2>
     {recovery?<section>
       <h2>One-time recovery code</h2><p className="key"><code>{recovery.code}</code></p>
       <p>Expires at {new Date(recovery.expiresAt*1000).toLocaleTimeString('en')}.</p>
@@ -40,17 +38,17 @@ export function UserAccount({user,section,api,run}){
       },'');
     }}>
       <label>Your administrator password<input type="password" name="password" autoComplete="current-password" required/></label>
-      <div className="actions"><Action primary icon="key" label="Issue recovery code"/><Action icon="close" href={account} label="Cancel"/></div>
+      <div className="actions"><Action primary icon="key" label="Issue recovery code"/></div>
     </form>}
   </>;
 
-  return <><h2>Account actions</h2><p>{role} · {user.active?'Active':'Disabled'}</p><div className="actions">
+  return <><p>{role} · {user.active?'Active':'Disabled'}</p><div className="actions">
       <Action icon="power" label={user.active?'Deactivate account':'Activate account'} onClick={()=>run(()=>api(path,'PATCH',{active:!user.active}))}/>
       <Action danger icon="trash" label="Delete account" onClick={()=>{
         if(confirm('Permanently delete '+user.name+' and their personal data?')){
           run(async()=>{await api(path,'PATCH',{confirmDelete:true});location.hash='users';},'');
         }
       }}/>
-    <Action icon="close" href={account} label="Close"/></div>
+    </div>
   </>;
 }

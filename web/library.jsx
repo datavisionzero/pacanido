@@ -1,9 +1,9 @@
 import {Action} from './actions.jsx';
 import React,{useState} from 'react';
 
-export function Setup({first,create}) {
+export function Setup({create}) {
   const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState('/media');
-  return <><h1>{first?'Create your first library':'Add library'}</h1>
+  return <>
     <p className="steps">Step {step} of 3 · {step===1?'Name your library':'Choose a media folder'}</p>
     <form onSubmit={e=>{e.preventDefault(); if(step===1)setStep(2); else create(name,folder);}}>
       {step===1?<label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>:

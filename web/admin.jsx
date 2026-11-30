@@ -30,11 +30,20 @@ function Icon({name}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="n
 function Brand(){return <span className="brand"><i aria-hidden="true"/>pacanido</span>;}
 function Fields({password=false}){return <><label>Username<input required name="username" autoComplete="username"/></label>
   <label>{password?'Passphrase (at least 15 characters)':'Password'}<input required name="password" type="password" minLength={password?15:1} autoComplete={password?'new-password':'current-password'}/></label></>;}
-function focusEditor(node){node?.focus({preventScroll:true});}
+function showDrawer(node){if(node&&!node.open)node.showModal();}
+function Drawer({title,busy,close,message,children}){
+  return <dialog className="editor" aria-labelledby="editor-title" ref={showDrawer}
+    onCancel={event=>{event.preventDefault();if(!busy)close();}}>
+    <header className="drawer-heading"><h2 id="editor-title">{title}</h2>
+      <Action type="button" icon="close" label="Close" disabled={busy} onClick={close}/></header>
+    <p className="notice" role="status">{message}</p>{children}
+  </dialog>;
+}
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
   const [message,report]=useState(''),[busy,setBusy]=useState(false),[menuOpen,setMenuOpen]=useState(false);
   const returnTo=useRef(null);
+  const [signInOpen,setSignInOpen]=useState(true);
   const lock=useRef(false), generation=useRef(0), main=useRef(null),menuButton=useRef(null);
   async function refresh(){
     const seq=++generation.current;
@@ -43,17 +52,23 @@ function Console(){
   }
   useEffect(()=>{
     refresh().catch(e=>{if(![401,403].includes(e.status))report(e.message);}).finally(()=>setLoading(false));
-    function change(event){setRoute(location.hash.slice(1));report('');setMenuOpen(false);const previous=new URL(event.oldURL).hash;
-      if(location.hash.startsWith('#users/')&&previous==='#users') returnTo.current={href:location.hash,scroll:window.scrollY};
-      if(location.hash==='#users'&&previous.startsWith('#users/')){
+    function change(event){
+      const next=location.hash||'#libraries',previous=new URL(event.oldURL).hash||'#libraries';
+      setRoute(location.hash.slice(1));report('');setMenuOpen(false);
+      const base=next.split('/')[0];
+      if(next.startsWith(base+'/')&&previous===base){
+        returnTo.current={href:next,scroll:window.scrollY};
+      }else if(next===base&&previous.startsWith(base+'/')){
         const target=returnTo.current||{href:previous,scroll:0};
         requestAnimationFrame(()=>{
           const link=main.current?.querySelector('a[href="'+CSS.escape(target.href)+'"]')||main.current?.querySelector('.directory a');
           link?.focus({preventScroll:true});window.scrollTo(0,target.scroll);
         });
         returnTo.current=null;
-      }else{main.current?.focus();window.scrollTo(0,0);}
-}
+      }else if(!previous.startsWith(base+'/')){
+        returnTo.current=null;main.current?.focus();window.scrollTo(0,0);
+      }
+    }
     window.addEventListener('hashchange',change);return ()=>window.removeEventListener('hashchange',change);
   },[]);
   const [page='libraries',id,child,...extra]=route.split('/').filter(Boolean);
@@ -64,7 +79,7 @@ function Console(){
   const sections=lib?librarySections:user?userSections:provider?providerSections:page==='system'?systemSections:{};
   const tab=page==='system'?(id||'server'):(child||Object.keys(sections)[0]);
   const first=state?.libraries.length===0;
-  const creating=(page!=='system'&&id==='new')||(page==='libraries'&&!id&&first);
+  const creating=(page!=='system'&&id==='new')||(page==='libraries'&&!route&&first);
   const valid=Object.hasOwn(pages,page)&&!extra.length&&(page==='system'?
     !child&&Object.hasOwn(sections,tab):creating?!child:!id||entity&&(Object.hasOwn(sections,tab)||lib&&tab==='setup'));
   const createTitle={libraries:first?'Create your first library':'Add library',users:'Add user',providers:'Add provider'}[page];
@@ -75,9 +90,7 @@ function Console(){
     const timer=setInterval(()=>{if(!document.hidden&&!lock.current)refresh().catch(e=>report(e.message));},4000);
     return ()=>clearInterval(timer);
   },[lib?.id,tab]);
-  const contextName=entity?.name||pages[page];
-  const mobilePath=contextName&&contextName!==subtitle?contextName+' › '+subtitle:subtitle;
-  const title=state?[entity?.name,subtitle].filter(Boolean).join(' · '):'Administration';
+  const title=state?[entity?.name,id||creating?subtitle:pages[page]||subtitle].filter(Boolean).join(' · '):'Administration';
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -93,49 +106,45 @@ function Console(){
   const settings=area=><Settings key={route} {...{state,api,refresh,report,area,lib}}/>;
   const access=lib&&<AccessList {...{lib,state}} save={(kind,account,value)=>run(()=>api('libraries/'+id+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'}),'Access updated.')}/>;
   const demo=state?.demoSettings;
-  async function logout(){try{await api('logout','POST');generation.current++;setState(null);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message);}}
+  async function logout(){try{await api('logout','POST');generation.current++;setState(null);setSignInOpen(true);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message);}}
   function closeMenu(){
     setMenuOpen(false);
     menuButton.current?.focus();
   }
   return <div className="shell"><aside data-open={menuOpen} onKeyDown={e=>{if(e.key==='Escape'&&menuOpen)closeMenu();}}>
-    <header><Brand/><span className="mobile-path">{state?mobilePath:'Administration'}</span>
+    <header><Brand/><span className="mobile-path">{state?(pages[page]||'Administration'):'Administration'}</span>
       <button className="menu-toggle" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}>Menu</button></header>
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
       <nav aria-label="Main navigation">{Object.entries(pages).map(([key,label])=><div key={key}>
-        <a href={'#'+key} className={page===key?'current-group':undefined} aria-current={page===key&&key==='users'&&(entity||creating)?'location':page===key&&!entity&&!creating&&page!=='system'?'page':undefined}><Icon name={key}/>{label}</a>
-        {state&&page===key&&key!=='users'&&(entity||key==='system'||creating)&&<div className="subnav">
-          {key!=='system'&&<a href={'#'+key}>All {label.toLowerCase()}</a>}
-          {entity&&<strong>{entity.name}</strong>}
-          {creating&&<a href={'#'+key+'/new'} aria-current="page">{createTitle}</a>}
-          {Object.entries(sections).map(([slug,text])=><a key={slug} href={prefix+'/'+slug} aria-current={tab===slug?'page':undefined}>{text}</a>)}
-        </div>}
+        <a href={'#'+key} className={page===key?'current-group':undefined} aria-current={page===key&&(id||creating)?'location':page===key&&!entity&&!creating?'page':undefined}><Icon name={key}/>{label}</a>
       </div>)}</nav>
       <footer><a href="/player.html"><Icon name="player"/>Open player</a>{state&&<button onClick={logout}><Icon name="logout"/>Sign out</button>}</footer>
     </div></aside>
-    <main ref={main} tabIndex="-1">{loading?<p>Loading administration …</p>:!state?<div className="signin"><h1>Sign in to the admin console</h1><form onSubmit={submit(data=>api('login','POST',data),'')}><Fields/><Action primary icon="login" label="Sign in" disabled={busy}/></form><a href="/recover.html">Recover account</a><p role="status">{message}</p></div>:<><p className="notice" role="status">{message}</p><fieldset disabled={busy}>
-    {!valid?<><h1>Page not found</h1><a href="#libraries">Go to libraries</a></>:page==='libraries'&&creating?<Setup first={first} create={(name,folder)=>run(async()=>{const res=await api('libraries','POST',{name,folders:[folder]});await refresh();location.hash='libraries/'+res.id+'/setup';},'')}/>:
-    page==='libraries'&&!id?<Directory page={page} state={state}/>:
-    lib?<><p className="context">{lib.name}</p><h1>{subtitle}</h1>
-      {tab==='setup'?<><p className="steps">Step 3 of 3 · Choose access</p><p>The first scan is scheduled. Choose who can access this library.</p>{access}<a className="primary" href={prefix+'/inventory'}>Finish setup</a></>:
-      tab==='inventory'?<Inventory {...{state,lib}} scan={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/>:tab==='access'?access:settings(tab)}</>:
-    page==='users'?<div className={'user-workspace'+(id?' editing':'')}>
-      <Directory page="users" state={state} selected={id}/>
-      {id&&<section className="editor" aria-label={creating?'Add user':user.name} key={route} tabIndex="-1"
-        ref={focusEditor}>
-        <p className="context">{creating?'Users':user.name}</p>
-        {creating?<><h2>Add user</h2><form onSubmit={submit(async data=>{
+    <main ref={main} tabIndex="-1">{loading?<p>Loading administration …</p>:!state?<>
+      <div className="heading"><h1>Administration</h1><Action icon="login" label="Open sign-in form" onClick={()=>setSignInOpen(true)}/></div>
+      {signInOpen&&<Drawer title="Sign in to the admin console" busy={busy} close={()=>setSignInOpen(false)} message={message}>
+        <form onSubmit={submit(data=>api('login','POST',data),'')}><Fields/><Action primary icon="login" label="Sign in" disabled={busy}/></form>
+        <a href="/recover.html">Recover account</a></Drawer>}</>:
+      !valid?<><h1>Page not found</h1><a href="#libraries">Go to libraries</a></>:
+      <><fieldset disabled={busy}>{page==='system'?<div className="directory"><h1>System</h1><nav className="system-list" aria-label="System settings">
+        {Object.entries(systemSections).map(([slug,label])=><a key={slug} href={'#system/'+slug}>{label}</a>)}
+      </nav></div>:<Directory page={page} state={state} selected={id}/>}
+      {(id||creating)&&<Drawer key={route} title={creating?createTitle:((user&&tab==='details'?'Account actions':subtitle)+(entity?' · '+entity.name:''))}
+        busy={busy} close={()=>{location.hash=page;}} message={message}>
+        {entity&&!user&&tab!=='setup'&&<nav className="drawer-sections" aria-label="Sections">
+          {Object.entries(sections).map(([slug,label])=><a key={slug} href={prefix+'/'+slug} aria-current={tab===slug?'page':undefined}>{label}</a>)}</nav>}
+        {page==='libraries'?creating?<Setup create={(name,folder)=>run(async()=>{
+          const res=await api('libraries','POST',{name,folders:[folder]});await refresh();location.hash='libraries/'+res.id+'/setup';
+        },'')}/>:tab==='setup'?<><p>Step 3 of 3 · Choose access</p>{access}<a className="primary" href={prefix+'/inventory'}>Finish setup</a></>:
+          tab==='inventory'?<Inventory {...{state,lib}} scan={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/>:tab==='access'?access:settings(tab):
+        page==='users'?creating?<form onSubmit={submit(async data=>{
           await api('users','POST',data);if(location.hash==='#users/new')location.hash='users';
-        },'')}><Fields password/><div className="actions"><Action primary icon="add" label="Create account"/><Action icon="close" href="#users" label="Cancel"/></div></form></>:
-        <UserAccount {...{user,api,run}} section={tab}/>}
-      </section>}
-    </div>:
-    provider?<><p className="context">{provider.name}</p><h1>{subtitle}</h1><Provider key={route} {...{provider,api,run}} section={tab}/></>:
-    page==='providers'?creating?<><h1>{createTitle}</h1><Provider key={route} {...{api,run}}/></>:<Directory page={page} state={state}/>:
-    <><h1>{subtitle}</h1>{tab==='server'?<section><h2>Server address</h2><p>{state.baseUrl}</p>
+        },'')}><Fields password/><Action primary icon="add" label="Create account"/></form>:<UserAccount {...{user,api,run}} section={tab}/>:
+        page==='providers'?<Provider {...{provider,api,run}} section={tab}/>:
+        tab==='server'?<section><h2>Server address</h2><p>{state.baseUrl}</p>
       {state.baseUrl&&<QRCodeSVG value={state.baseUrl} size={96} marginSize={4} title="Server address"/>}<p>Version · {state.version}</p></section>:
       tab==='demo'?<form key={demo?.user||'off'} onSubmit={submit((data,fields)=>api('demo','PUT',{enabled:fields.has('enabled'),libraries:fields.getAll('libraries'),intervalSeconds:Number(data.interval)}))}><label><input type="checkbox" name="enabled" defaultChecked={!!demo}/> Enable demo</label>
-    <h3>Showcase libraries</h3>{state.libraries.map(l=><label key={l.id}><input name="libraries" type="checkbox" value={l.id} defaultChecked={state.userGrants.some(g=>g.id===demo?.user&&g.library===l.id)}/> {l.name}</label>)}<label>Reset interval in seconds<input type="number" required min="1" name="interval" defaultValue={demo?.interval||86400}/></label><Action primary icon="save" label="Save demo settings"/></form>:settings(tab)}</>}
-    </fieldset></>}</main></div>;
+    <h3>Showcase libraries</h3>{state.libraries.map(l=><label key={l.id}><input name="libraries" type="checkbox" value={l.id} defaultChecked={state.userGrants.some(g=>g.id===demo?.user&&g.library===l.id)}/> {l.name}</label>)}<label>Reset interval in seconds<input type="number" required min="1" name="interval" defaultValue={demo?.interval||86400}/></label><Action primary icon="save" label="Save demo settings"/></form>:settings(tab)}</Drawer>}
+      </fieldset></>}</main></div>;
 }
 createRoot(document.getElementById('root')).render(<Console/>);

@@ -62,6 +62,8 @@ el('login').onsubmit = action(async event => {
   event.target.reset();
   el('login').hidden = true;
   el('library').hidden = false;
+  document.querySelector('[data-open-drawer]').textContent='Choose video';
+  el('drawer-title').textContent='Choose video';
   options('libraries', await api('/api/media/libraries'), row=>row.name);
   await videos();
 });
@@ -100,6 +102,7 @@ el('play').onclick = action(async () => {
   }
   video.src = current.url;
   video.hidden = false;
+  document.querySelector('dialog.editor').close();
   video.onloadedmetadata = action(async () => {
     const audio=Array.from(video.audioTracks||[]);
     const chosen=audio.find(t=>t.id===choice.audio)||audio.find(t=>t.language===preferences.audioLanguage && t.enabled)||

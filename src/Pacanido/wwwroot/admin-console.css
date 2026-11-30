@@ -28,9 +28,6 @@ article p { margin: .3rem 0 .75rem }
 .signin { max-width: 30rem }
 .mobile-path, aside .menu-toggle { display: none }
 .current-group { color: var(--text); font-weight: 650 }
-.subnav { margin: .25rem 0 .85rem 1.25rem; padding-left: .65rem; border-left: 1px solid var(--line); overflow-wrap: anywhere }
-.subnav a { padding: .5rem .7rem }
-.subnav strong { display: block; margin: .55rem .7rem .35rem }
 .context { color: var(--muted); margin: 0 0 .4rem }
 @media (max-width: 700px) {
   .shell { display: block }
@@ -60,17 +57,8 @@ article p { margin: .3rem 0 .75rem }
 .row-actions { text-align: right; width: 1% }
 .row-actions div { display: flex; justify-content: end; gap: .25rem }
 .directory tr.selected { background: var(--selected) }
-.user-workspace.editing { display: grid; grid-template-columns: minmax(0,1fr) minmax(17rem,22.5rem); align-items: start; gap: 1.5rem }
-.editor { padding: 1.1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0 }
-.editor .context { font-weight: 600 }
-@media (min-width: 701px) and (max-width: 1100px) {
-  .user-workspace.editing { grid-template-columns: 1fr }
-  .editor { grid-row: 1 }
-}
 @media (max-width: 700px) {
-  .user-workspace.editing { display: block }
-  .user-workspace.editing .directory { display: none }
-  .editor { padding: 0; border: none; background: var(--canvas); min-height: 75dvh }
+
   .directory thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .directory tbody, .directory table { display: block }
   .directory tr { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .8rem; border-bottom: 1px solid var(--line); padding: .5rem 0 }
@@ -84,3 +72,9 @@ article p { margin: .3rem 0 .75rem }
   width: max-content; max-width: 16rem; padding: .3rem .55rem; border-radius: 4px;
   background: var(--rail); color: var(--text); font: 500 .85rem/1.4 system-ui;
 }
+
+.system-list { display: grid; max-width: 40rem }
+.system-list a { padding: .85rem .5rem; border-bottom: 1px solid var(--line) }
+.drawer-sections { display:flex; flex-wrap:wrap; gap: .25rem .75rem; margin-bottom: 1rem }
+.drawer-sections a { padding: .5rem 0 }
+.drawer-sections [aria-current] { color:var(--text); font-weight:650 }
