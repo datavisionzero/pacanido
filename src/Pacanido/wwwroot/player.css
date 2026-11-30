@@ -2,8 +2,6 @@
 body { min-height: 100vh; background: linear-gradient(155deg,#272832,#17181d 65%); }
 .mast, main { width: min(82rem,94%); margin: auto }
 .mast { min-height: 4.75rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line) }
-.brand { display: flex; align-items: center; gap: .55rem; font-size: 1.35rem; letter-spacing: -.06em }
-.brand i { display: grid; place-items: center; border-radius: .5rem; background: var(--accent); color: var(--on-accent); width: 1.8rem; height: 1.8rem; font: .85rem system-ui }
 .mast nav,.version-bar { display: flex; gap: 1rem; align-items: center }
 main { padding: clamp(2rem,5vw,4.5rem) 0 }
 h1 { font-size: clamp(2.25rem,5vw,4.25rem); letter-spacing: -.065em }

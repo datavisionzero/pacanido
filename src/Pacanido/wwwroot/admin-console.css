@@ -2,9 +2,6 @@
 .shell { display: grid; grid-template-columns: clamp(200px, 20vw, 250px) minmax(0, 1fr); min-height: 100vh }
 aside { background: var(--rail); padding: 1.5rem 1rem; position: sticky; top: 0; height: 100dvh; overflow-y: auto }
 aside header { padding: .2rem .75rem 2rem }
-.brand { font-size: 1.3rem; font-weight: 750; letter-spacing: -.04em; display: inline-flex; align-items: center; gap: .6rem; color: var(--text) }
-.brand i { position: relative; width: .8rem; height: 1.05rem; color: var(--accent); border: 2px solid; border-radius: 3px; transform: rotate(8deg) }
-.brand i::before { content: ''; position: absolute; inset: 2px 2px -5px -5px; border: solid; border-width: 0 0 2px 2px; border-radius: 2px }
 aside nav, aside footer { display: grid; gap: .25rem }
 aside footer { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line) }
 aside :is(a, button) { display: flex; align-items: center; justify-content: flex-start; gap: .75rem; min-height: 44px; background: transparent; color: var(--muted); text-decoration: none; font-weight: 500; padding: .6rem .9rem; border: 0; border-radius: 6px }
@@ -152,7 +149,7 @@ main > fieldset:disabled { opacity: 1 }
   .shell { display: block }
   aside { height: auto; max-height: 100dvh; z-index: 1; padding: 0 .85rem; border-bottom: 1px solid var(--line) }
   aside header { display: flex; align-items: center; gap: .75rem; padding: .4rem 0 }
-  aside .brand { font-size: 0; gap: 0; padding: .25rem }
+  aside .brand { width: 2rem }
   .mobile-path { display: block; flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600 }
   aside .menu-toggle { display: inline-flex; padding: .45rem .8rem }
   aside[data-open="false"] #menu { display: none }

@@ -1,4 +1,4 @@
-# pacanido
+<h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
 A self-hosted video catalog and Direct Play server. The 0.1.0-rc.1 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 

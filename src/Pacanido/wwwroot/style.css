@@ -5,3 +5,5 @@ form, section { padding: .25rem 0 1rem }
 .editor .button, .editor form > button { margin-top: .25rem }
 video { width: 100%; background: #000; border-radius: 6px }
 button[hidden] { display: none }
+
+.account > .brand { margin-bottom: 1.5rem }

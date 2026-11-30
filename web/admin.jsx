@@ -29,7 +29,12 @@ const icons={
   player:'M6 3l14 9-14 9z',logout:'M10 3H4v18h6m4-14 5 5-5 5m-6-5h11'
 };
 function Icon({name}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>;}
-function Brand(){return <span className="brand"><i aria-hidden="true"/>pacanido</span>;}
+function Brand({ compact = false }) {
+  return <picture className="brand">
+    {compact && <source media="(max-width: 700px)" srcSet="/brand/bildfenster.svg"/>}
+    <img src="/brand/pacanido.svg" alt="pacanido"/>
+  </picture>;
+}
 function Fields({password=false}){return <><label>Username<input required name="username" autoComplete="username"/></label>
   <label>{password?'Passphrase':'Password'}<input required name="password" type="password" minLength={password?15:1} autoComplete={password?'new-password':'current-password'}/>
     {password&&<small>At least 15 characters.</small>}</label></>;}
@@ -180,7 +185,7 @@ function Console(){
       <fieldset disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
   }
   return <div className="shell"><aside data-open={menuOpen} onKeyDown={e=>{if(e.key==='Escape'&&menuOpen)closeMenu();}}>
-    <header><Brand/><span className="mobile-path">{pages[page]||'Administration'}</span>
+    <header><Brand compact/><span className="mobile-path">{pages[page]||'Administration'}</span>
       <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}>Menu</button></header>
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
       <nav aria-label="Main navigation">{Object.entries(pages).map(([key,label])=>
