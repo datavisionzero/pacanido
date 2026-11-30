@@ -26,6 +26,9 @@ pair = api(base, "/api/device/authorize", "POST", {"name": "Android test"})
 api(base, "/api/device/confirm", "POST", {"userCode": pair["user_code"]}, viewer)
 device = api(base, "/api/device/token", "POST", {"deviceCode": pair["device_code"]})["access_token"]
 
+if os.environ.get("GITHUB_ACTIONS"):
+    print("::add-mask::" + device, flush=True)
+
 subprocess.run(["adb", "reverse", f"tcp:{urlsplit(base).port}", f"tcp:{urlsplit(base).port}"], check=True)
 try:
     subprocess.run(["gradle", "-p", "sdk/kotlin/android-test", "connectedDebugAndroidTest",

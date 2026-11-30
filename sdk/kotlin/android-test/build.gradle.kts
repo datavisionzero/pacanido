@@ -11,6 +11,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 }
+kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8) }
 dependencies {
     implementation("io.github.datavisionzero:pacanido-client:0.1.0-rc.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
