@@ -2,7 +2,8 @@ FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f2
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
-COPY web/*.jsx ./
+COPY web/*.jsx web/version-assets.mjs ./
+COPY src/Pacanido/wwwroot/ /src/Pacanido/wwwroot/
 RUN npm run build
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
 WORKDIR /source

@@ -1,0 +1,24 @@
+:root{font:16px/1.5 system-ui,sans-serif;color:#1d302a;background:#f8f9f5;--ink:#103e33;--line:#cdd6ce;--muted:#4e6259;accent-color:var(--ink);caret-color:var(--ink);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{margin:0}a{color:var(--ink);text-underline-offset:.22em}a:hover{text-decoration:underline}button,input,select,textarea{font:inherit}button,.primary{display:inline-block;border:1px solid var(--ink);background:var(--ink);color:white;border-radius:5px;padding:.6rem 1rem;cursor:pointer;font-weight:600;text-decoration:none}
+button:hover,.primary:hover{filter:brightness(1.2)}button:disabled{opacity:.6}button+button{margin-left:.45rem}button.quiet{background:transparent;color:var(--ink);border-color:#99aba0}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #ba7528;outline-offset:3px}
+.shell{display:grid;grid-template-columns:clamp(195px,20vw,265px) minmax(0,1fr);min-height:100vh}aside{background:#183c32;color:#edf4e9;padding:2rem 1.15rem;position:sticky;top:0;height:100vh}aside header{padding:.2rem .75rem 2.7rem}.brand{font-size:1.7rem;font-weight:750;letter-spacing:-.04em;display:inline-flex;align-items:center;gap:.65rem}.brand i{width:1.05rem;height:1.35rem;border:2px solid currentColor;border-radius:3px;box-shadow:-4px 3px 0 -1px #86ae92;transform:rotate(8deg)}
+aside nav,aside footer{display:grid;gap:.25rem}aside a,aside button{color:inherit;text-decoration:none;padding:.7rem .9rem;border-radius:5px}aside nav a[aria-current]{background:#dcebd2;color:#183c32;font-weight:650}aside footer{margin-top:2rem;padding-top:1rem;border-top:1px solid #426254}aside footer button{background:none;border:0;text-align:left;font-weight:400}.toggle{display:none}
+main{width:min(100%,64rem);padding:clamp(2rem,5vw,5rem);outline:none;overflow-wrap:anywhere}fieldset{margin:0;padding:0;border:0;min-width:0}h1{font-size:clamp(2rem,4vw,3.1rem);line-height:1.1;letter-spacing:-.04em;margin:.3rem 0 1.7rem}h2{font-size:1.25rem;letter-spacing:-.02em;margin:0 0 .9rem}h3{font-size:1rem}.heading{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:1.5rem}.heading :is(h1,h2){margin:0}.listhead,.steps,small,.back{color:var(--muted)}.listhead{margin-top:2.8rem;padding-bottom:.65rem;font-size:.86rem;font-weight:600}.library{display:flex;align-items:center;gap:1rem;padding:1.25rem .35rem;border-block-start:1px solid var(--line);color:inherit;text-decoration:none}.library:hover{background:#eff3ea}.library div{flex:1}.library strong{font-size:1.3rem}.library small{display:block}.library b{font-size:1.6rem}.tabs{display:flex;gap:1.5rem;border-bottom:1px solid var(--line);margin-bottom:1.8rem}.tabs a{padding:.7rem 0;text-decoration:none}.tabs [aria-current]{box-shadow:inset 0 -3px var(--ink);font-weight:650}.back{display:inline-block;margin-bottom:1rem}.summary{font-size:1.15rem;margin:1.5rem 0 2.5rem}
+form,section,article,details{padding:1.2rem 0;border-top:1px solid var(--line)}form label,section>label{display:block;font-weight:600;margin:0 0 1rem}label small{display:block;font-weight:400;margin-top:.4rem}input:not([type=checkbox]),select,textarea{display:block;width:min(100%,30rem);padding:.6rem .7rem;border:1px solid #899c90;border-radius:4px;background:white;color:inherit;margin-top:.3rem}input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle}textarea{min-height:5rem}.accessrow{display:flex;align-items:end;gap:1rem}.accessrow label{margin:0;flex:1}.notice:not(:empty),.key{background:#e3eddf;border-radius:5px;padding:.8rem 1rem}.notice:empty{margin:0}summary{cursor:pointer;font-weight:650}article p{margin:.25rem 0}.login{max-width:32rem;margin:5vh auto}.login .brand{margin-bottom:2rem}::selection{color:#163c31;background:#d4e7c8}
+
+aside {overflow-y:auto}
+aside nav a,aside footer a,aside footer button{display:flex;gap:.75rem;align-items:center}
+aside svg{width:20px;height:20px;flex:none}
+.signin{max-width:30rem}
+@media(max-width:700px){
+  .shell{grid-template-columns:78px minmax(0,1fr)}
+  aside{padding:.9rem .25rem}
+  aside header{padding:.35rem 0 1.35rem;text-align:center}
+  aside .brand{display:inline-grid;justify-items:center;gap:.25rem;font-size:.8rem}
+  aside nav a,aside footer a,aside footer button{flex-direction:column;gap:.25rem;text-align:center;font-size:.7rem;line-height:1.25;padding:.65rem .1rem}
+  aside footer{margin-top:.85rem}
+  main{padding:1.7rem .85rem}
+  .heading,.library,.accessrow{flex-wrap:wrap}
+  .tabs{gap:.8rem}
+  .accessrow label{min-width:min(100%,12rem)}
+}

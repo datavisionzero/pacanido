@@ -56,7 +56,9 @@ static class Admin
                     FROM libraries l ORDER BY l.name
                     """),
                 users = db.Rows("SELECT id,name,admin,active FROM users ORDER BY name"),
-                grants = db.Rows("SELECT a.library,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
+                grants = db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
+                userGrants = db.Rows("SELECT library,user AS id FROM userAccess"),
+                demoSettings = db.Rows("SELECT user,interval,nextReset FROM demo").FirstOrDefault(),
                 providers = db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers ORDER BY name"),
                 folders = db.Rows("SELECT id,library,path,reachable,lastScan,lastSuccessfulScan,removed,exclusions,activeScan,(SELECT count(*) FROM files f WHERE f.folder=folders.id AND f.seen=folders.activeScan) AS scanFiles FROM folders ORDER BY path"),
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],

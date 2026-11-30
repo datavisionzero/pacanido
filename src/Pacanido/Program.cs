@@ -46,7 +46,15 @@ app.Use(async (ctx, next) =>
 });
 Demo.Map(app, store);
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = file =>
+    {
+        file.Context.Response.Headers.CacheControl = file.Context.Request.Path.StartsWithSegments("/assets")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache";
+    }
+});
 app.MapGet("/api/discovery", () =>
 {
     using var db = store.Open();
