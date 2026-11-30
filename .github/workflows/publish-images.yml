@@ -1,0 +1,48 @@
+name: Publish release images
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published pacanido release tag
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: publish-images-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the accepted images
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$ ]]
+          version=${RELEASE_TAG#v}
+          image="ghcr.io/${GH_REPO,,}"
+          gh release download "$RELEASE_TAG" -p 'pacanido-*.tar.gz' -p 'SHA256SUMS*' -p 'openapi-v1.json'
+          sha256sum -c SHA256SUMS
+          sha256sum -c SHA256SUMS.arm64
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          refs=()
+          for arch in amd64 arm64; do
+            archive=pacanido-image.tar.gz
+            if [[ "$arch" == arm64 ]]; then archive=pacanido-arm64.tar.gz; fi
+            docker load -i "$archive"
+            source="pacanido:$version"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$source")" = "linux/$arch"
+            target="$image:$version-$arch"
+            docker tag "$source" "$target"
+            docker push --platform "linux/$arch" "$target"
+            refs+=("$target")
+            docker image rm "$source" "$target"
+          done
+          docker buildx imagetools create -t "$image:$version" "${refs[@]}"
+          docker buildx imagetools inspect "$image:$version" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
