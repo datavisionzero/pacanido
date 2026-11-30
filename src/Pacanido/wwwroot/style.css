@@ -1,5 +1,6 @@
 main { width: min(46rem, calc(100% - 2rem)); margin: clamp(2rem, 8vw, 6rem) auto; overflow-wrap: anywhere }
 main.account { max-width: 30rem }
 main > a:first-child { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: .8rem }
-form, section { padding: 1.5rem 0; border-top: 1px solid var(--line) }
+form, section { padding: .25rem 0 1rem }
+.editor .button, .editor form > button { margin-top: .25rem }
 video { width: 100%; background: #000; border-radius: 6px }

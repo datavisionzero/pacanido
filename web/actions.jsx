@@ -1,4 +1,4 @@
-import React from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 
 const paths={
   login:'M13 4h7v16h-7M3 12h12m-5-5 5 5-5 5', add:'M12 5v14M5 12h14', role:'M4 16v4h4L20 8l-4-4zM13 7l4 4',
@@ -8,13 +8,77 @@ const paths={
   settings:'M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
   trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   power:'M12 2v10M7 5a8 8 0 1 0 10 0', scan:'M4 11a8 8 0 1 1 2 7M4 4v7h7',
-  next:'m9 5 7 7-7 7', back:'m15 5-7 7 7 7', menu:'M3 6h18M3 12h18M3 18h18'
+  next:'m9 5 7 7-7 7', back:'m15 5-7 7 7 7', menu:'M3 6h18M3 12h18M3 18h18', edit:'M4 16v4h4L20 8l-4-4z', copy:'M9 9h11v11H9zM5 15H4V4h11v1'
 };
 
+export function Glyph({icon}){
+  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]}/></svg>;
+}
+
+/** Icon-only control, reserved for closing and repeated row affordances. */
 export function Action({icon,label,href,primary=false,danger=false,...props}){
   const Tag=href?'a':'button';
   return <Tag {...props} href={href} aria-label={label} title={label}
-    className={'icon-action '+(primary?'primary':danger?'danger':'quiet')}>
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]}/></svg>
-  </Tag>;
+    className={'icon-action '+(primary?'primary':danger?'danger':'quiet')}><Glyph icon={icon}/></Tag>;
+}
+
+/** Labelled control for form submissions, navigation steps and destructive actions. */
+export function Button({icon,label,href,primary=false,danger=false,className='',...props}){
+  const Tag=href?'a':'button';
+  return <Tag {...props} href={href} className={['button',primary?'primary':danger?'danger':'quiet',className].filter(Boolean).join(' ')}>
+    {icon&&<Glyph icon={icon}/>}<span>{label}</span></Tag>;
+}
+
+export function Badge({tone='neutral',children}){
+  return <span className={'badge '+tone}>{children}</span>;
+}
+
+function revealCurrent(nav){
+  const link=nav?.querySelector('[aria-current]');
+  if(link&&(link.offsetLeft<nav.scrollLeft||link.offsetLeft+link.offsetWidth>nav.scrollLeft+nav.clientWidth))
+    nav.scrollLeft=link.offsetLeft-(nav.clientWidth-link.offsetWidth)/2;
+}
+export function Tabs({label,items,current}){
+  const nav=useRef(null);
+  useEffect(()=>revealCurrent(nav.current),[current]);
+  return <nav className="tabs" aria-label={label} ref={nav}>{items.map(([href,name,key])=>
+    <a key={key} href={href} aria-current={current===key?'page':undefined}>{name}</a>)}</nav>;
+}
+
+/** Disclosure menu of labelled links for a table row. */
+export function RowMenu({label,items}){
+  const [open,setOpen]=useState(false), root=useRef(null), toggle=useRef(null);
+  useEffect(()=>{
+    if(!open)return;
+    function outside(event){if(!root.current?.contains(event.target))setOpen(false);}
+    document.addEventListener('pointerdown',outside);
+    return ()=>document.removeEventListener('pointerdown',outside);
+  },[open]);
+  return <div className="row-menu" ref={root} onKeyDown={event=>{
+    if(event.key==='Escape'&&open){event.stopPropagation();setOpen(false);toggle.current?.focus();}
+  }}>
+    <button type="button" ref={toggle} className="icon-action quiet" aria-label={label} title={label} aria-expanded={open}
+      onClick={()=>setOpen(!open)}><Glyph icon="more"/></button>
+    {open&&<ul>{items.map(([href,name,icon])=><li key={href}><a href={href} onClick={()=>{setOpen(false);toggle.current?.focus();}}><Glyph icon={icon}/>{name}</a></li>)}</ul>}
+  </div>;
+}
+
+const units=[['days',86400],['hours',3600],['minutes',60],['seconds',1]];
+/** Number and unit inputs that submit the total as seconds under `name`. */
+export function Duration({label,name,seconds}){
+  const initial=units.find(([,size])=>seconds%size===0)||units[3];
+  const [value,setValue]=useState(String(seconds/initial[1])),[unit,setUnit]=useState(initial[1]);
+  const total=Math.round(Number(value)*unit);
+  return <fieldset className="duration"><legend>{label}</legend>
+    <input type="number" min="1" step="1" required aria-label={label+' value'} value={value} onChange={e=>setValue(e.target.value)}/>
+    <select aria-label={label+' unit'} value={unit} onChange={e=>setUnit(Number(e.target.value))}>
+      {units.map(([unitName,size])=><option key={size} value={size}>{unitName}</option>)}
+    </select>
+    <input type="hidden" name={name} value={Number.isFinite(total)?total:''}/>
+  </fieldset>;
+}
+
+export function formatDate(seconds,withTime=true){
+  const date=new Date(seconds*1000);
+  return withTime?date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):date.toLocaleDateString(undefined,{dateStyle:'medium'});
 }
