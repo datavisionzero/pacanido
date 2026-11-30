@@ -29,7 +29,10 @@ function action(fn) {
   };
 }
 function options(id, rows, label) {
-  el(id).replaceChildren(...rows.map(row => new Option(label(row), row.id)));
+  const empty = {libraries: 'No libraries available', videos: 'No videos in this library', versions: 'No versions available'};
+  const select = el(id);
+  select.disabled = rows.length === 0;
+  select.replaceChildren(...(rows.length ? rows.map(row => new Option(label(row), row.id)) : [new Option(empty[id], '')]));
 }
 function prefix() { return '/api/media/libraries/'+el('libraries').value; }
 async function versions() {

@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  --canvas: #20222a;
+  --rail: #15161c;
+  --surface: #292b35;
+  --field: #191b22;
+  --text: #f4eee5;
+  --muted: #bebbc0;
+  --line: #464750;
+  --edge: #797984;
+  --accent: #f2be70;
+  --selected: #40372e;
+  --on-accent: #231b12;
+  --danger: #ffb6ad;
+  background: var(--canvas);
+  color: var(--text);
+  font: 16px/1.55 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+::selection { background: var(--accent); color: var(--on-accent) }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+a { color: var(--accent); text-underline-offset: .22em }
+a:hover { text-decoration-thickness: 2px }
+h1, h2, h3 { text-wrap: balance; line-height: 1.16 }
+h1 { margin: 0 0 1.6rem; font-size: 1.5rem; letter-spacing: -.04em }
+h2 { margin: 0 0 1rem; font-size: 1.125rem; letter-spacing: -.02em }
+h3 { font-size: 1rem }
+button, input, select, textarea { font: inherit }
+button, .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: .55rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+:is(button, .primary):hover { background: #ffd298 }
+button:disabled { opacity: .6; cursor: not-allowed }
+.quiet, .danger { background: transparent; color: var(--text); border-color: var(--edge) }
+.danger { color: var(--danger); border-color: #95675f }
+button.quiet:hover { background: var(--surface) }
+button.danger:hover { background: #483035 }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem }
+label { display: block; font-weight: 600; margin-bottom: 1rem }
+input:not([type=checkbox]), select, textarea {
+  display: block;
+  width: min(100%, 30rem);
+  min-height: 44px;
+  margin-top: .35rem;
+  padding: .6rem .75rem;
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  color: var(--text);
+}
+textarea { min-height: 6rem; resize: vertical }
+label:has(input[type=checkbox]) { display: flex; align-items: center; gap: .65rem; min-height: 44px; margin: 0 }
+input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: 0; order: -1; flex: none }
+label:has(input[type=checkbox]) + :is(button, label:not(:has(input[type=checkbox]))) { margin-top: .8rem }
+small { color: var(--muted); font-size: .875rem }
+[role=status]:not(:empty), .key { background: var(--selected); padding: .8rem 1rem; border-radius: 6px; overflow-wrap: anywhere }
+[role=status]:empty { margin: 0 }
