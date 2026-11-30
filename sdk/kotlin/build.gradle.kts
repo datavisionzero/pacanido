@@ -1,9 +1,25 @@
 plugins {
     kotlin("jvm") version "2.2.21"
-    application
+    `java-library`
+    `maven-publish`
 }
-version = "0.1.0-rc.1"
+group = "io.github.datavisionzero"
+version = "0.1.0-rc.2"
 repositories { mavenCentral() }
-dependencies { implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0") }
-kotlin { jvmToolchain(21) }
-application { mainClass.set("pacanido.ExamplesKt") }
+dependencies {
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+    withSourcesJar()
+}
+kotlin {
+    jvmToolchain(21)
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+}
+publishing {
+    publications.create<MavenPublication>("sdk") { from(components["java"]) }
+    repositories.maven { url = layout.buildDirectory.dir("repository").get().asFile.toURI() }
+}

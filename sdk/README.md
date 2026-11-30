@@ -3,7 +3,7 @@
 | Server candidate | HTTP contract | Sidecar schema | SDK | SDK version | Example runtime |
 | --- | --- | --- | --- | --- | --- |
 | 0.1.0-rc.1 | 1.0.0 | 1 | Swift | 0.1.0-rc.1 | Swift 6.2 |
-| 0.1.0-rc.1 | 1.0.0 | 1 | Kotlin | 0.1.0-rc.1 | JVM 21 |
+| 0.1.0-rc.1 | 1.0.0 | 1 | Kotlin | 0.1.0-rc.2 | JVM 21, Android API 30 |
 | 0.1.0-rc.1 | 1.0.0 | 1 | TypeScript | 0.1.0-rc.1 | Node 24 |
 | 0.1.0-rc.1 | 1.0.0 | 1 | .NET | 0.1.0-rc.1 | .NET 10 |
 
@@ -19,3 +19,37 @@ For a configured local test server, set `PACANIDO_BASE_URL`, `PACANIDO_LIBRARY`,
 | Kotlin | `gradle -p sdk/kotlin run --args=provider` | `gradle -p sdk/kotlin run --args=user` |
 | TypeScript | `node sdk/typescript/examples.ts provider` | `node sdk/typescript/examples.ts user` |
 | .NET | `dotnet run --project sdk/dotnet/examples -- provider` | `dotnet run --project sdk/dotnet/examples -- user` |
+
+## Android and Android TV
+
+Download [kotlin-maven.zip from the Kotlin SDK release](https://github.com/datavisionzero/pacanido/releases/download/kotlin-v0.1.0-rc.2/kotlin-maven.zip) and extract its contents into `vendor/pacanido-maven/` at the root of your Android project. Add the local Maven repository alongside your existing repositories in `settings.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        exclusiveContent {
+            forRepository { maven { url = uri("vendor/pacanido-maven") } }
+            filter { includeGroup("io.github.datavisionzero") }
+        }
+    }
+}
+```
+
+In the app module's `build.gradle.kts`, add `implementation("io.github.datavisionzero:pacanido-client:0.1.0-rc.2")` under `dependencies`. The repository includes the JAR, sources and Gradle/Maven dependency metadata. Gradle resolves OkHttp and Kotlin serialization transitively. The test consumer uses Kotlin 2.2.21.
+
+Declare `android.permission.INTERNET` in the app manifest. Pass the paired device's `access_token` to the client. Requests block, so call them from a worker thread or an IO coroutine:
+
+```kotlin
+val client = pacanido.Client(java.net.URI(serverUrl), deviceAccessToken)
+val libraries = client.request("GET", "/api/media/libraries")
+val playback = client.request("POST", "/api/media/libraries/$libraryId/files/$fileId/play")
+```
+
+The instrumented consumer in `sdk/kotlin/android-test` resolves the Maven publication, lists the viewer's granted library, reads a range from the returned playback URL and checks the server's authentication error code. To reproduce with Docker, Gradle 8.13, JDK 21, Android SDK 35 and a connected API 30 emulator, run:
+
+```sh
+gradle -p sdk/kotlin publish
+PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.1
+```

@@ -11,3 +11,7 @@ __pycache__/
 /sdk/kotlin/build/
 
 /dist/
+
+/sdk/kotlin/examples/build/
+/sdk/kotlin/android-test/build/
+/sdk/kotlin/android-test/local.properties
