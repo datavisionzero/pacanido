@@ -5,84 +5,131 @@ from playwright.sync_api import sync_playwright, expect
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page()
-    page.goto(os.environ["PACANIDO_BASE_URL"])
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    base = os.environ["PACANIDO_BASE_URL"]
+    page.goto(base)
     password = os.environ["PACANIDO_TEST_PASSWORD"]
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     link = lambda name: page.get_by_role("link", name=name, exact=True)
+    current = lambda name: expect(link(name)).to_have_attribute("aria-current", "page")
+    no_page_scroll = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    # Signed out: a standalone sign-in page without the navigation shell.
     page.set_viewport_size({"width": 375, "height": 812})
-    button("Close").click()
-    expect(link("Libraries")).to_be_hidden()
-    button("Menu").click()
-    expect(link("Libraries")).to_be_visible()
-    page.keyboard.press("Escape")
-    expect(button("Menu")).to_be_focused()
-    expect(link("Libraries")).to_be_hidden()
+    expect(page.get_by_role("heading", name="Sign in to the admin console")).to_be_visible()
+    expect(link("Libraries")).to_have_count(0)
     page.set_viewport_size({"width": 1200, "height": 812})
-    expect(link("Libraries")).to_be_visible()
-    button("Open sign-in form").click()
     page.get_by_label("Username").fill("operator")
     page.get_by_label("Password", exact=True).fill(password)
     button("Sign in").click()
+
+    # Library setup wizard in the drawer, then the library detail page.
     page.get_by_label("Library name").fill("UI pilot")
     button("Next").click()
     button("Back").click()
     expect(page.get_by_label("Library name")).to_have_value("UI pilot")
     button("Next").click()
     button("Create library").click()
+    expect(page.get_by_role("dialog", name="UI pilot")).to_contain_text("Step 3 of 3")
     link("Finish setup").click()
-    expect(page.get_by_role("heading", name="Media folders")).to_be_visible()
-    inventory = page.url
-    button("Start scan").click()
+    expect(page.get_by_role("heading", level=1, name="UI pilot")).to_be_visible()
+    current("Overview")
+    expect(page.locator(".stats")).to_contain_text("Playable videos")
+    library = page.url
+    button("Scan now").click()
     expect(page.get_by_role("status")).to_contain_text("Scan requested")
-    for name in ["Media folders", "Scan & previews", "General"]:
+    for name in ["Media folders", "Scan & previews", "Access", "Settings"]:
         link(name).click()
-        expect(page.get_by_role("dialog", name=name+" · UI pilot")).to_be_visible()
-    button("Close").click()
+        current(name)
+    expect(page.get_by_text("Library ID")).to_be_visible()
+
+    # Durations are entered with a unit and stored in seconds.
+    link("Scan & previews").click()
+    page.get_by_label("Scan every value").fill("2")
+    page.get_by_label("Scan every unit").select_option("hours")
+    with page.expect_response(lambda r: r.url.endswith("/processing") and r.request.method == "PATCH" and r.status == 204) as patched:
+        button("Save scan settings").click()
+    assert patched.value.request.post_data_json["scanIntervalSeconds"] == 7200
+    page.reload()
+    expect(page.get_by_label("Scan every value")).to_have_value("2")
+    expect(page.get_by_label("Scan every unit")).to_have_value("3600")
+
+    # Folder browser lists the media mount and can be dismissed.
+    link("Media folders").click()
+    button("Add folder").click()
+    expect(page.get_by_role("navigation", name="Folder location")).to_contain_text("/media")
+    button("Cancel").click()
+    expect(button("Edit")).to_be_visible()
+
+    # Users: overflow menu opens the drawer without moving the list.
     link("Users").click()
     link("Add user").click()
-    page.get_by_label("Username").fill("visitor")
     page.get_by_label("Passphrase", exact=False).fill(password)
+    page.get_by_label("Username").fill("visitor")
     button("Create account").click()
-    edit = link("Edit role · visitor")
-    # Exercise the overlay on a scrolled page even with this small account fixture.
+    actions = button("Actions · visitor")
     spacing = page.add_style_tag(content=".directory { padding-block: 80vh }")
-    edit.scroll_into_view_if_needed()
+    actions.scroll_into_view_if_needed()
     def geometry():
         return page.evaluate("""() => [scrollY, ...Array.from(document.querySelectorAll('.directory thead th'), cell => {
             const rect = cell.getBoundingClientRect(); return [rect.x, rect.y, rect.width];
         })]""")
     before = geometry()
     assert before[0] > 0
-    edit.click()
-    drawer = page.get_by_role("dialog", name="Edit role · visitor")
+    actions.click()
+    expect(actions).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(actions).to_be_focused()
+    expect(link("Edit role")).to_have_count(0)
+    actions.click()
+    link("Edit role").click()
+    drawer = page.get_by_role("dialog", name="visitor")
     expect(drawer).to_be_visible()
     assert drawer.evaluate("d => d.matches(':modal')")
-    assert drawer.bounding_box()["width"] == 360
+    assert drawer.bounding_box()["width"] == 416
+    current("Edit role")
     assert geometry() == before
     page.keyboard.press("Escape")
-    expect(edit).to_be_focused()
+    expect(actions).to_be_focused()
     assert geometry() == before
     spacing.evaluate("node => node.remove()")
+
     page.set_viewport_size({"width": 375, "height": 812})
-    edit.click()
+    page.get_by_role("row").filter(has_text="visitor").get_by_role("link", name="visitor").click()
+    current("Account")
     page.reload()
     assert drawer.bounding_box()["width"] == 375
+    assert no_page_scroll()
+    link("Edit role").click()
     expect(page.get_by_label("Account role")).to_have_value("Member")
     page.get_by_label("Account role").select_option("Administrator")
     button("Save role").click()
-    expect(page.get_by_role("row").filter(has=edit)).to_contain_text("Administrator")
-    link("Recover account · visitor").click()
+    expect(page.get_by_role("status")).to_contain_text("Role saved")
+    expect(page.get_by_role("row").filter(has=actions)).to_contain_text("Administrator")
+    link("Recover account").click()
     page.get_by_label("Your administrator password").fill(password)
     button("Issue recovery code").click()
     expect(page.locator(".key code")).to_be_visible()
     link("Done").click()
     expect(page.locator(".key code")).to_have_count(0)
-    link("More actions · visitor").click()
+    actions.click()
+    link("Account").click()
     button("Deactivate account").click()
     expect(page.locator(".editor")).to_contain_text("Disabled")
     button("Activate account").click()
-    expect(page.locator(".editor")).to_contain_text("Active")
+    expect(page.locator(".editor .facts")).to_contain_text("Active")
     button("Close").click()
+
+    # Mobile navigation menu.
+    expect(link("Libraries")).to_be_hidden()
+    button("Menu").click()
+    expect(link("Libraries")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(button("Menu")).to_be_focused()
+    expect(link("Libraries")).to_be_hidden()
+
+    # Providers: creation in the drawer, management on the detail page.
     page.set_viewport_size({"width": 1200, "height": 812})
     link("Providers").click()
     link("Add provider").click()
@@ -90,43 +137,51 @@ with sync_playwright() as playwright:
     button("Issue API key").click()
     expect(page.locator(".key code")).to_be_visible()
     assert len(page.locator(".key code").inner_text()) == 64
-    link("Open provider keys").click()
-    expect(page.get_by_role("heading", name="API keys · UI catalog")).to_be_visible()
+    link("Open provider").click()
+    expect(page.get_by_role("heading", level=1, name="UI catalog")).to_be_visible()
     expect(page.locator(".key code")).to_have_count(0)
-    link("Overview").click()
-    expect(button("Disable")).to_be_visible()
-    page.goto(inventory)
+    current("Overview")
+    expect(button("Disable provider")).to_be_visible()
+    link("API keys").click()
+    expect(button("Replace key…")).to_be_visible()
+
+    # Access changes save immediately per account.
+    page.goto(library)
     link("Access").click()
-    for name, permission in [("visitor", "read"), ("UI catalog", "write")]:
-        select = page.get_by_label(name, exact=True)
-        select.select_option(permission)
-        form = page.locator("form").filter(has=select)
+    for name, permission in [("visitor", "Read"), ("UI catalog", "Read and write")]:
         with page.expect_response(lambda r: "/grants/" in r.url and r.status == 204):
-            form.get_by_role("button").click()
+            page.get_by_role("group", name=name).get_by_label(permission, exact=True).check()
+    expect(page.get_by_role("status")).to_contain_text("Access updated")
     page.reload()
-    expect(page.get_by_label("UI catalog")).to_have_value("write")
-    expect(page.get_by_label("visitor")).to_have_value("read")
+    expect(page.get_by_role("group", name="UI catalog").get_by_label("Read and write", exact=True)).to_be_checked()
+    expect(page.get_by_role("group", name="visitor").get_by_label("Read", exact=True)).to_be_checked()
     page.set_viewport_size({"width": 375, "height": 812})
-    expect(link("Libraries")).to_be_hidden()
-    button("Close").click()
+    assert no_page_scroll()
+
+    # System settings are a page with sections, not a drawer.
     button("Menu").click()
     link("System").click()
     expect(page.get_by_role("heading", name="System", exact=True)).to_be_visible()
-    for name in ["Server", "Processing", "Error log", "Demo mode"]:
+    current("Server")
+    expect(page.get_by_text("Not configured")).to_be_visible()
+    for name in ["Processing", "Error log", "Demo mode"]:
         link(name).click()
-        expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-        expect(page.get_by_role("dialog",name=name)).to_be_visible()
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        button("Close").click()
-    page.go_back()
+        current(name)
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        assert no_page_scroll()
     page.reload()
-    expect(page.get_by_role("heading", name="Demo mode")).to_be_visible()
-    button("Close").click()
+    current("Demo mode")
+    expect(page.get_by_label("Reset every value")).to_be_disabled()
+    page.get_by_label("Enable demo").check()
+    expect(page.get_by_label("Reset every value")).to_be_enabled()
+    page.goto(base + "/#libraries/missing")
+    expect(page.get_by_role("heading", name="Page not found")).to_be_visible()
+
     button("Menu").click()
     button("Sign out").click()
     expect(page.get_by_role("heading", name="Sign in to the admin console")).to_be_visible()
     for path, trigger in [("pair.html", "Connect device"), ("recover.html", "Recover account"), ("player.html", "Open sign-in form")]:
-        page.goto(os.environ["PACANIDO_BASE_URL"] + "/" + path)
+        page.goto(base + "/" + path)
         dialog = page.get_by_role("dialog")
         expect(dialog).to_be_visible()
         assert dialog.bounding_box()["width"] == 375
@@ -134,5 +189,6 @@ with sync_playwright() as playwright:
         expect(button(trigger)).to_be_focused()
         button(trigger).click()
         expect(dialog).to_be_visible()
+    assert not errors, errors
     browser.close()
-print("Setup, scan, user and provider creation, library grants, deep links and mobile navigation passed.")
+print("Sign-in page, library setup and detail tabs, durations, folder browser, user drawer, providers, access grants, system pages and mobile navigation passed.")

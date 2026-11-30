@@ -1,6 +1,6 @@
 """Use two fresh Chromium contexts as separate viewer devices."""
 import os
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 base=os.environ["PACANIDO_BASE_URL"]
 with sync_playwright() as p:
@@ -13,7 +13,9 @@ with sync_playwright() as p:
     admin.get_by_role("button",name="Sign in",exact=True).click()
     admin.get_by_role("heading",name="Libraries",exact=True).wait_for()
     admin.get_by_role("link",name="Signals",exact=True).click()
-    admin.get_by_text("1 playable video · 2 of 2 files assigned",exact=True).wait_for()
+    stat=lambda name: admin.locator(".stats > div").filter(has_text=name).locator("dd")
+    expect(stat("Playable videos")).to_have_text("1",timeout=30000)
+    expect(stat("Files assigned")).to_have_text("2 of 2")
     admin.close()
     sessions=[]
     for device in range(2):

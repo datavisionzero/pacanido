@@ -3,15 +3,22 @@
   --canvas: #20222a;
   --rail: #15161c;
   --surface: #292b35;
+  --raised: #31333e;
   --field: #191b22;
   --text: #f4eee5;
   --muted: #bebbc0;
-  --line: #464750;
+  --line: #3b3c45;
   --edge: #797984;
   --accent: #f2be70;
+  --accent-soft: #4a3d2c;
   --selected: #40372e;
   --on-accent: #231b12;
+  --ok: #a9d9a0;
+  --ok-soft: #2c3a2d;
+  --warn: #ffcf8a;
+  --warn-soft: #463a26;
   --danger: #ffb6ad;
+  --danger-soft: #483035;
   background: var(--canvas);
   color: var(--text);
   font: 16px/1.55 system-ui, sans-serif;
@@ -26,14 +33,17 @@ body { margin: 0 }
 a { color: var(--accent); text-underline-offset: .22em }
 a:hover { text-decoration-thickness: 2px }
 h1, h2, h3 { text-wrap: balance; line-height: 1.16 }
-h1 { margin: 0 0 1.6rem; font-size: 1.5rem; letter-spacing: -.04em }
-h2 { margin: 0 0 1rem; font-size: 1.125rem; letter-spacing: -.02em }
-h3 { font-size: 1rem }
+h1 { margin: 0 0 1.5rem; font-size: 1.85rem; letter-spacing: -.035em }
+h2 { margin: 0 0 .75rem; font-size: 1.125rem; letter-spacing: -.02em }
+h3 { margin: 0 0 .5rem; font-size: 1rem }
+p { margin: 0 0 1rem }
+code { font-size: .92em; overflow-wrap: anywhere }
 button, input, select, textarea { font: inherit }
-button, .primary {
+button, .button, .primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: .5rem;
   min-height: 44px;
   max-width: 100%;
   padding: .55rem 1rem;
@@ -47,15 +57,16 @@ button, .primary {
   color: var(--on-accent);
   cursor: pointer;
 }
-:is(button, .primary):hover { background: #ffd298 }
-button:disabled { opacity: .6; cursor: not-allowed }
+:is(button, .button).primary:hover, button:not(.quiet, .danger, .link, .row-button):hover { background: #ffd298 }
+button:disabled, .button[aria-disabled=true] { opacity: .6; cursor: not-allowed }
 .quiet, .danger { background: transparent; color: var(--text); border-color: var(--edge) }
 .danger { color: var(--danger); border-color: #95675f }
-button.quiet:hover { background: var(--surface) }
-button.danger:hover { background: #483035 }
+:is(button, .button).quiet:hover { background: var(--raised) }
+:is(button, .button).danger:hover { background: var(--danger-soft) }
+.button svg { flex: none; margin-left: -.2rem }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem }
-label { display: block; font-weight: 600; margin-bottom: 1rem }
-input:not([type=checkbox]), select, textarea {
+label { display: block; font-weight: 600; margin-bottom: 1.1rem }
+input:not([type=checkbox], [type=radio]), select, textarea {
   display: block;
   width: min(100%, 30rem);
   min-height: 44px;
@@ -65,26 +76,33 @@ input:not([type=checkbox]), select, textarea {
   border: 1px solid var(--edge);
   border-radius: 5px;
   color: var(--text);
+  font-weight: 400;
 }
 textarea { min-height: 6rem; resize: vertical }
-label:has(input[type=checkbox]) { display: flex; align-items: center; gap: .65rem; min-height: 44px; margin: 0 }
-input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: 0; order: -1; flex: none }
-label:has(input[type=checkbox]) + :is(button, label:not(:has(input[type=checkbox]))) { margin-top: .8rem }
+label:has(> input[type=checkbox]) { display: flex; align-items: flex-start; gap: .75rem; min-height: 44px; margin: 0 0 .5rem; padding-top: .55rem }
+input[type=checkbox] { width: 1.15rem; height: 1.15rem; margin: .2rem 0 0; flex: none }
+label > span small, label > small { display: block; font-weight: 400; margin-top: .25rem }
 small { color: var(--muted); font-size: .875rem }
-[role=status]:not(:empty), .key { background: var(--selected); padding: .8rem 1rem; border-radius: 6px; overflow-wrap: anywhere }
-[role=status]:empty { margin: 0 }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+legend { padding: 0; font-weight: 600 }
+.notice:not(:empty), .key { background: var(--selected); padding: .8rem 1rem; border-radius: 6px; overflow-wrap: anywhere; border-left: 3px solid var(--accent) }
+.notice.error:not(:empty) { background: var(--danger-soft); border-left-color: var(--danger) }
+[role=status]:empty { display: none }
+.key code { display: block; margin: .25rem 0 .75rem; font-size: 1rem; word-break: break-all }
 
 html { scrollbar-gutter: stable }
 html:has(.editor[open]) { overflow: hidden }
 .editor {
-  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(100%, 22.5rem); height: 100dvh;
+  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(100%, 26rem); height: 100dvh;
   max-width: 100%; max-height: none; padding: 1.25rem; overflow-y: auto; overscroll-behavior: contain;
   border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--text);
 }
 .editor::backdrop { background: rgb(9 10 15 / 48%) }
 .drawer-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem }
-.drawer-heading h2 { margin: 0; overflow-wrap: anywhere }
+.drawer-heading h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere }
 .drawer-heading button { flex: none }
+.editor > .notice { margin-bottom: 1rem }
 @media (max-width: 700px) {
-  .editor { inset: 0 auto 0 0; width: 100vw; max-width: none; border: 0 }
+  html { scrollbar-gutter: auto }
+  .editor { inset: 0; width: auto; max-width: none; border: 0 }
 }

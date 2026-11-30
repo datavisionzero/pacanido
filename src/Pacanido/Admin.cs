@@ -66,6 +66,7 @@ static class Admin
                 worker = db.Rows("SELECT paused,concurrency FROM worker")[0],
                 setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
                 baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"),
+                mediaRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media")),
                 version = "0.1.0-rc.1"
             };
         });

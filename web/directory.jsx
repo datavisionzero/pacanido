@@ -1,28 +1,37 @@
 import React from 'react';
-import {Action} from './actions.jsx';
+import {Badge,Button,RowMenu,formatDate} from './actions.jsx';
 
 const lists={
-  libraries:{title:'Libraries',name:'Library',metric:'Playable videos',add:'Add library',actions:[['folders','folder','Media folders'],['access','access','Access'],['general','settings','General']]},
-  providers:{title:'Providers',name:'Provider',metric:'Status',add:'Add provider',actions:[['keys','key','API keys'],['overview','settings','Provider settings']]},
-  users:{title:'Users',name:'User',metric:'Role',add:'Add user',actions:[['permissions','role','Edit role'],['recovery','key','Recover account'],['details','more','More actions']]}
+  libraries:{title:'Libraries',name:'Library',add:'Add library',empty:'No libraries yet.',
+    columns:[['Playable videos',(row)=>row.playable],['Files assigned',row=>row.assigned+' of '+row.discovered]],
+    menu:[['','Overview','next'],['/folders','Media folders','folder'],['/scan','Scan & previews','scan'],['/access','Access','access'],['/general','Settings','settings']]},
+  users:{title:'Users',name:'User',add:'Add user',empty:'No users yet.',
+    columns:[['Role',row=>row.admin?<Badge tone="accent">Administrator</Badge>:<Badge>Member</Badge>],
+      ['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>]],
+    menu:[['/details','Account','settings'],['/permissions','Edit role','role'],['/recovery','Recover account','key']]},
+  providers:{title:'Providers',name:'Provider',add:'Add provider',empty:'No providers yet.',
+    columns:[['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>],
+      ['Last used',row=>row.lastUsed?formatDate(row.lastUsed,false):'Never']],
+    menu:[['','Overview','next'],['/keys','API keys','key']]}
 };
 
 export function Directory({page,state,selected}){
   const config=lists[page];
-  const users=page==='users', libraries=page==='libraries';
+  const href=row=>'#'+page+'/'+row.id+(page==='users'?'/details':'');
   return <div className="directory"><header className="heading"><h1>{config.title}</h1>
-    <Action primary icon="add" label={config.add} href={'#'+page+'/new'}/></header>
-    <table><thead><tr><th>{config.name}</th><th>{config.metric}</th>{users&&<th>Status</th>}<th className="row-actions">Actions</th></tr></thead>
+    <Button primary icon="add" label={config.add} href={'#'+page+'/new'}/></header>
+    {state[page].length?<table><thead><tr><th scope="col">{config.name}</th>{config.columns.map(([name])=><th scope="col" key={name}>{name}</th>)}
+      <th scope="col" className="row-actions"><span className="visually-hidden">Actions</span></th></tr></thead>
       <tbody>{state[page].map(row=>{
-        const path='#'+page+'/'+row.id+'/';
-        return <tr key={row.id} className={row.id===selected?'selected':undefined}>
-          <th scope="row">{users?row.name:<a href={path+(libraries?'inventory':'overview')}>{row.name}</a>}
-            {libraries&&<small>{state.folders.filter(f=>f.library===row.id&&!f.removed).map(f=>f.path).join(' · ')||'No media folder'}</small>}</th>
-          <td>{libraries?row.playable:users?(row.admin?'Administrator':'Member'):(row.active?'Active':'Disabled')}</td>
-          {users&&<td>{row.active?'Active':'Disabled'}</td>}
-          <td className="row-actions"><div>{config.actions.map(([section,icon,name])=><Action key={section} href={path+section} icon={icon} label={name+' · '+row.name}/>)}</div></td>
+        const base='#'+page+'/'+row.id;
+        return <tr key={row.id} className={row.id===selected?'selected':undefined} onClick={event=>{
+          if(!event.target.closest('a, button, .row-menu'))location.hash=href(row);
+        }}>
+          <th scope="row"><a href={href(row)}>{row.name}</a>
+            {page==='libraries'&&<small>{state.folders.filter(f=>f.library===row.id&&!f.removed).map(f=>f.path).join(' · ')||'No media folder'}</small>}</th>
+          {config.columns.map(([name,value])=><td key={name} data-label={name}>{value(row)}</td>)}
+          <td className="row-actions"><RowMenu label={'Actions · '+row.name} items={config.menu.map(([suffix,name,icon])=>[base+(suffix||(page==='users'?'/details':'')),name,icon])}/></td>
         </tr>;
-      })}</tbody></table>
-    {!state[page].length&&<p>No {page} yet.</p>}
+      })}</tbody></table>:<p className="empty">{config.empty}</p>}
   </div>;
 }
