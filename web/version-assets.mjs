@@ -1,0 +1,24 @@
+// Generate immutable asset URLs in the published HTML, keeping legacy URLs available.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const source = fileURLToPath(new URL('../src/Pacanido/wwwroot/', import.meta.url));
+const output = fileURLToPath(new URL('dist/', import.meta.url));
+mkdirSync(join(output, 'assets'), { recursive: true });
+
+function versionAsset(attribute, name) {
+  const bytes = readFileSync(join(name === 'admin.js' ? output : source, name));
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 24);
+  const ext = extname(name);
+  const path = 'assets/' + basename(name, ext) + '.' + hash + ext;
+  writeFileSync(join(output, path), bytes);
+  return attribute.replace('/' + name, '/' + path);
+}
+
+for (const page of readdirSync(source).filter(name => name.endsWith('.html'))) {
+  const html = readFileSync(join(source, page), 'utf8');
+  const published = html.replace(/(?:href|src)="\/([\w.-]+\.(?:js|css))"/g, versionAsset);
+  writeFileSync(join(output, page), published);
+}
