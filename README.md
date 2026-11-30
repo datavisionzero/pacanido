@@ -4,7 +4,16 @@ A self-hosted video catalog and Direct Play server. The 0.1.0-rc.1 pilot candida
 
 ## Install the pilot candidate
 
-From the repository root, run:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.1) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+
+```sh
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.1
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.1 pacanido:0.1.0-rc.1
+docker compose up --no-build -d
+docker compose exec pacanido dotnet Pacanido.dll create-admin operator
+```
+
+To build the image locally from the repository root:
 
 ```sh
 docker compose up --build -d
@@ -55,6 +64,6 @@ The [pilot acceptance record](ACCEPTANCE.md) describes the tested scenarios and 
 
 On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh`. It builds the server and browser-test images, runs the installation, Chromium, demo, restore, proxy and SDK checks, verifies sample hashes and the JSON Schema, and writes an image archive and a developer kit with checksums to `dist/pilot`. Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install that image locally. Compose can then start it with `docker compose up --no-build -d`.
 
-Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64. Public image and package publication use separately chosen destinations.
+Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
 
 Password screening runs locally. The embedded SHA-256 denylist contains entries at least 15 characters long from the [NCSC common breached password list distributed by SecLists](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). Its coverage is limited to that corpus.
