@@ -7,7 +7,7 @@ static class GeneratedImages
     public static async Task RunOne(SqliteConnection db, CancellationToken cancel)
     {
         var row = db.Rows("""
-            SELECT f.*,d.path,CASE WHEN l.previewEnabled AND NOT EXISTS(SELECT 1 FROM previews WHERE video=f.video)
+            SELECT f.*,d.path,d.library AS libraryId,CASE WHEN l.previewEnabled AND NOT EXISTS(SELECT 1 FROM previews WHERE video=f.video)
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='preview') THEN 'preview' ELSE 'sprites' END AS step
             FROM files f JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library WHERE NOT f.missing
             AND d.reachable AND f.analysis IS NOT NULL AND f.video IS NOT NULL AND
@@ -18,6 +18,7 @@ static class GeneratedImages
             ORDER BY f.id LIMIT 1
             """).FirstOrDefault();
         if (row == null) return;
+        using var activity = Scanner.TrackProcessing((string)row["id"]!, (string)row["libraryId"]!);
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
         var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
         var id = Guid.NewGuid().ToString();

@@ -333,6 +333,72 @@
         ]
       }
     },
+    "/api/provider/libraries": {
+      "get": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "Lists only libraries granted to this provider, with stable UUID id, name and writable. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AnonymousTypeOfstringAndstringAndboolean"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Provider authentication required or key invalid/revoked."
+          }
+        },
+        "security": [
+          {
+            "providerKey": [ ]
+          }
+        ]
+      }
+    },
+    "/api/provider/libraries/{library}/scan-status": {
+      "get": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "Library scan and processing summary without file names or paths. Timestamps are Unix seconds. lastSuccessfulScan is the oldest successful scan of active folders, or null until all have succeeded. File availability counts are disjoint; hash counts include missing and offline files. See contracts/README.md for field semantics.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndObjectAndObjectAndbooleanAndAnonymousTypeOfstringAndbooleanAndintAndlongAndAnonymousTypeOfObjectAndObjectAndObjectAndDictionaryOfstringAndObject"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "providerKey": [ ]
+          }
+        ]
+      }
+    },
     "/api/media/libraries": {
       "get": {
         "tags": [
@@ -1005,6 +1071,30 @@
               ],
               "format": "int32"
             }
+          },
+          {
+            "name": "externalId1",
+            "in": "query",
+            "description": "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "maxLength": 36,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "externalId2",
+            "in": "query",
+            "description": "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "maxLength": 36,
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -1295,6 +1385,30 @@
                 "string"
               ],
               "format": "int32"
+            }
+          },
+          {
+            "name": "externalId1",
+            "in": "query",
+            "description": "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "maxLength": 36,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "externalId2",
+            "in": "query",
+            "description": "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "maxLength": 36,
+                "type": "string"
+              }
             }
           }
         ],
@@ -2526,6 +2640,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
         "parameters": [
           {
             "name": "library",
@@ -2584,6 +2699,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2592,7 +2714,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndIEnumerableOfObject"
+                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndObject[]"
                 }
               }
             }
@@ -2610,6 +2732,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
         "parameters": [
           {
             "name": "library",
@@ -2653,6 +2776,13 @@
           },
           {
             "name": "hash",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
             "in": "query",
             "schema": {
               "type": "string"
@@ -2741,6 +2871,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2749,7 +2886,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndIEnumerableOfObject"
+                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndObject[]"
                 }
               }
             }
@@ -2810,6 +2947,13 @@
           },
           {
             "name": "hash",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
             "in": "query",
             "schema": {
               "type": "string"
@@ -3399,7 +3543,7 @@
           }
         }
       },
-      "AnonymousTypeOflongAndintAndIEnumerableOfObject": {
+      "AnonymousTypeOflongAndintAndObject[]": {
         "required": [
           "cursor",
           "nextOffset",
@@ -3454,6 +3598,19 @@
           "definition": {
             "$ref": "#/components/schemas/JsonNode"
           }
+        }
+      },
+      "AnonymousTypeOfObjectAndObjectAndObject": {
+        "required": [
+          "total",
+          "reachable",
+          "unreachable"
+        ],
+        "type": "object",
+        "properties": {
+          "total": { },
+          "reachable": { },
+          "unreachable": { }
         }
       },
       "AnonymousTypeOfObjectAndObjectAndObjectAndJsonElementAndstring": {
@@ -3521,6 +3678,42 @@
           }
         }
       },
+      "AnonymousTypeOfstringAndbooleanAndintAndlong": {
+        "required": [
+          "state",
+          "paused",
+          "activeFiles",
+          "pendingFiles"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "activeFiles": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "pendingFiles": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "AnonymousTypeOfstringAndint": {
         "required": [
           "id",
@@ -3544,6 +3737,43 @@
           }
         }
       },
+      "AnonymousTypeOfstringAndObjectAndObjectAndbooleanAndAnonymousTypeOfstringAndbooleanAndintAndlongAndAnonymousTypeOfObjectAndObjectAndObjectAndDictionaryOfstringAndObject": {
+        "required": [
+          "libraryId",
+          "lastScan",
+          "lastSuccessfulScan",
+          "scanning",
+          "processing",
+          "folders",
+          "files"
+        ],
+        "type": "object",
+        "properties": {
+          "libraryId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastScan": { },
+          "lastSuccessfulScan": { },
+          "scanning": {
+            "type": "boolean"
+          },
+          "processing": {
+            "$ref": "#/components/schemas/AnonymousTypeOfstringAndbooleanAndintAndlong"
+          },
+          "folders": {
+            "$ref": "#/components/schemas/AnonymousTypeOfObjectAndObjectAndObject"
+          },
+          "files": {
+            "type": [
+              "null",
+              "object"
+            ]
+          }
+        }
+      },
       "AnonymousTypeOfstringAndstring": {
         "required": [
           "access_token",
@@ -3562,6 +3792,31 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "AnonymousTypeOfstringAndstringAndboolean": {
+        "required": [
+          "id",
+          "name",
+          "writable"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "writable": {
+            "type": "boolean"
           }
         }
       },

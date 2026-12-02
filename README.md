@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.3 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.4 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.3) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.4) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.3
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.3 pacanido:0.1.0-rc.3
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.4
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.4 pacanido:0.1.0-rc.4
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -26,7 +26,7 @@ The default mount contains two versions of the same 24-second clip (H.264/AAC in
 
 ## Import the sample and play it
 
-Set `PACANIDO_PROVIDER_KEY` in your shell to the key you copied. Use the library UUID shown in the console. On a newly created library run:
+Set `PACANIDO_PROVIDER_KEY` in your shell to the key you copied. Request `GET /api/provider/libraries` with this key as a Bearer credential to select a library by name and obtain its UUID and `writable` grant. A valid key without grants returns an empty list. On a newly created writable library run:
 
 ```sh
 python3 examples/provider.py http://localhost:8080 LIBRARY_UUID
@@ -39,7 +39,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.3 .
+docker build -t pacanido:0.1.0-rc.4 .
 sh tests/docker-playback.sh
 ```
 
@@ -60,6 +60,8 @@ Stop the service with `docker compose stop`. Copy the entire contents of the nam
 ## Developer interfaces
 
 The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
+
+Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
 
 Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. Use `examples/import-sidecar.py` to stage the assets, match the files by OSHash and validate an import. Pass `--bindings` for explicit reuse or update decisions and `--commit` to apply a plan. The destination library must already have the matching profile.
 

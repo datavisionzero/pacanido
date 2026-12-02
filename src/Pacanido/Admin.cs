@@ -70,7 +70,7 @@ static class Admin
                 setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
                 baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"),
                 mediaRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media")),
-                version = "0.1.0-rc.3"
+                version = "0.1.0-rc.4"
             };
         });
         app.MapPost("/admin/libraries/{id}/scan", (HttpContext ctx, string id) =>

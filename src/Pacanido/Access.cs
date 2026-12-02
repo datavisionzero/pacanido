@@ -28,16 +28,21 @@ static class Access
         if (admin && (long)row["admin"]! == 0) throw Forbidden();
         return (string)row["id"]!;
     }
+    public static string Provider(HttpContext ctx, SqliteConnection db)
+    {
+        var row = db.Rows("SELECT id FROM providers WHERE active AND token=$token", ("token", Credential(ctx))).FirstOrDefault()
+            ?? throw new ApiError(401, "invalid_provider_key", "Supply an active provider key.");
+        db.Run("UPDATE providers SET lastUsed=$now WHERE id=$id AND lastUsed IS NOT $now", ("now", Scanner.Now), ("id", row["id"]));
+        return (string)row["id"]!;
+    }
     public static string Library(HttpContext ctx, SqliteConnection db, string library, bool provider = false, bool write = false)
     {
         if (provider)
         {
-            var row = db.Rows("""
-                SELECT p.id FROM providers p JOIN providerAccess a ON a.provider=p.id
-                WHERE p.active AND p.token=$token AND a.library=$library AND (a.writable OR NOT $write)
-                """, ("token", Credential(ctx)), ("library", library), ("write", write)).FirstOrDefault() ?? throw Forbidden();
-            db.Run("UPDATE providers SET lastUsed=$now WHERE id=$id AND lastUsed IS NOT $now", ("now", Scanner.Now), ("id", row["id"]));
-            return (string)row["id"]!;
+            var id = Provider(ctx, db);
+            if (db.Rows("SELECT 1 FROM providerAccess WHERE provider=$id AND library=$library AND (writable OR NOT $write)",
+                ("id", id), ("library", library), ("write", write)).Count == 0) throw Forbidden();
+            return id;
         }
         var user = User(ctx, db);
         if (db.Rows("SELECT 1 FROM userAccess WHERE library=$library AND user=$user", ("library", library), ("user", user)).Count == 0) throw Forbidden();

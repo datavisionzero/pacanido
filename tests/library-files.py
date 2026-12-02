@@ -90,6 +90,9 @@ def request(path, method="GET", body=None, token=None, status=200, headers=None,
 
 
 admin = request("/api/login", "POST", {"username": "operator", "password": os.environ["PACANIDO_TEST_PASSWORD"]})["token"]
+# Startup clears stale scan markers. Simulate a scan in progress after startup.
+with connect() as db:
+    db.execute("UPDATE folders SET activeScan='running' WHERE id='scanning'")
 root = "/admin/libraries/files-test"
 request(root + "/files", status=401)
 request("/admin/users", "POST", {"username": "viewer", "password": os.environ["PACANIDO_TEST_PASSWORD"]}, admin)

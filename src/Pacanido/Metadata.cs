@@ -103,6 +103,20 @@ static class Metadata
                 var args = new List<(string, object?)>{("lib",library),("kind",kind),("search",search??""),("user",owner),
                     ("limit",Math.Clamp(limit??100,1,500)),("offset",Math.Max(0,offset??0))};
                 var clauses = new List<string> { "r.library=$lib", "r.kind=$kind", "instr(lower(json_extract(r.data,'$.name')),lower($search))>0" };
+                foreach (var key in ctx.Request.Query.Keys.Where(k => k.StartsWith("externalId", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (!Slot(key, "externalId", 2) || kind is not ("people" or "studios" or "categories"))
+                        throw Invalid(key, "Unknown external ID field for this record type.");
+                    var values = new List<string>();
+                    foreach (var value in ctx.Request.Query[key])
+                    {
+                        if (value is null || value.Length > 36) throw Invalid(key, "External IDs contain at most 36 characters.");
+                        string n = "external" + args.Count;
+                        args.Add((n, value));
+                        values.Add("json_extract(r.data,'$." + key + "') COLLATE BINARY = $" + n);
+                    }
+                    clauses.Add("(" + string.Join(" OR ", values) + ")");
+                }
                 foreach (var key in ctx.Request.Query.Keys.Where(k => k.StartsWith("custom")))
                 {
                     if (!Slot(key, "customString", 5) && !Slot(key, "customBoolean", 5) && !Slot(key, "customInteger", kind == "people" ? 15 : 5))

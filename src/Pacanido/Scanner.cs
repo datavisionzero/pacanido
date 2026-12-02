@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -8,13 +9,26 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
 {
     public static readonly string[] Extensions = [".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".m2ts"];
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    static readonly ConcurrentDictionary<string, string> ProcessingFiles = new();
+    public static int ActiveProcessing(string library) => ProcessingFiles.Values.Count(value => value == library);
+    public static IDisposable TrackProcessing(string file, string library) => new ProcessingScope(file, library);
+    sealed class ProcessingScope : IDisposable
+    {
+        readonly string file;
+        public ProcessingScope(string file, string library) { this.file = file; ProcessingFiles[file] = library; }
+        public void Dispose() => ProcessingFiles.TryRemove(file, out _);
+    }
     public static bool SafePath(string path)
     {
         for (string? current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current))
             if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint)) return false;
         return true;
     }
-    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(DiscoverLoop(stop), ProcessLoop(stop));
+    protected override Task ExecuteAsync(CancellationToken stop)
+    {
+        using (var db = store.Open()) db.Run("UPDATE folders SET activeScan=NULL WHERE activeScan IS NOT NULL");
+        return Task.WhenAll(DiscoverLoop(stop), ProcessLoop(stop));
+    }
     async Task DiscoverLoop(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
@@ -41,13 +55,14 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 var worker = db.Rows("SELECT * FROM worker")[0];
                 if ((long)worker["paused"]! != 0) { await Task.Delay(1000, stop); continue; }
                 var jobs = db.Rows("""
-                    SELECT f.*, d.path, l.sha256 AS wantSha FROM files f JOIN folders d ON d.id=f.folder
+                    SELECT f.*, d.path, d.library AS libraryId, l.sha256 AS wantSha FROM files f JOIN folders d ON d.id=f.folder
                     JOIN libraries l ON l.id=d.library WHERE d.reachable AND NOT f.missing AND f.observed <= $before
                     AND ((analysis IS NULL AND analysisError IS NULL) OR (oshash IS NULL AND hashError IS NULL)
                     OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT 8
                     """, ("before", Now - 60));
                 await Parallel.ForEachAsync(jobs, new ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = (int)(long)worker["concurrency"]! }, async (file, token) =>
                 {
+                    using var activity = TrackProcessing((string)file["id"]!, (string)file["libraryId"]!);
                     using var connection = store.Open();
                     try { await ProcessFile(connection, file, token); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException)
@@ -108,6 +123,10 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             db.Run("UPDATE folders SET reachable=0,lastScan=$now,activeScan=NULL WHERE id=$folder AND generation=$generation", ("now", Now), ("folder", folder), ("generation", generation));
+        }
+        finally
+        {
+            db.Run("UPDATE folders SET activeScan=NULL WHERE id=$folder AND activeScan=$scan", ("folder", folder), ("scan", scan));
         }
     }
     public static string OsHash(Stream file)

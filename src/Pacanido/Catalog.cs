@@ -37,7 +37,8 @@ static class Catalog
             Access.Library(ctx, db, library, true);
             var rows = db.Rows("""
                 SELECT f.id,d.library AS libraryId,d.id AS folderId,f.rel,f.size AS sizeBytes,f.modified,f.video AS videoId,
-                f.label AS versionLabel,f.revision,f.missingSince,oshash,f.sha256,l.sha256 AS wantSha,analysis,analysisError,hashError,shaError,
+                f.label AS versionLabel,f.revision,f.missingSince,f.missing AS fileMissing,d.reachable AS folderReachable,
+                oshash,f.sha256,l.sha256 AS wantSha,analysis,analysisError,hashError,shaError,
                 CASE WHEN NOT d.reachable THEN 'folderUnavailable' WHEN f.missing THEN 'missing' ELSE 'available' END AS availability
                 FROM files f JOIN folders d ON f.folder=d.id JOIN libraries l ON l.id=d.library WHERE d.library=$lib AND ($hash IS NULL OR f.oshash=$hash)
                 AND ($sha IS NULL OR f.sha256=$sha) AND ($assigned IS NULL OR (video IS NOT NULL)=$assigned)
@@ -47,6 +48,8 @@ static class Catalog
                 """, ("lib", library), ("hash", oshash), ("sha", sha256), ("assigned", assigned), ("ready", readyHash), ("since", missingSince), ("availability", availability), ("offset", Math.Max(0, offset ?? 0)), ("limit", Math.Clamp(limit ?? 100, 1, 500)));
             foreach (var row in rows)
             {
+                row["fileMissing"] = (long)row["fileMissing"]! != 0;
+                row["folderReachable"] = (long)row["folderReachable"]! != 0;
                 var rel = (string)row["rel"]!;
                 row["fileName"] = Path.GetFileName(rel);
                 row["relativeDirectory"] = Path.GetDirectoryName(rel);

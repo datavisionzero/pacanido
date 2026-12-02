@@ -4,12 +4,41 @@ The v1 OpenAPI document lists HTTP operations and security schemes. A provider k
 
 ## Provider workflow
 
+Start with `GET /api/provider/libraries` using the provider key. The response is an array of `{"id":"LIBRARY_UUID","name":"Signals","writable":true}` objects, limited to this provider's grants. A valid key without grants returns `200 []`; a missing, invalid or revoked key returns `401`. A user session cannot authenticate as a provider. Read-only grants have `writable:false` and permit discovery, inventory, scan status and record lookup; write operations still require a writable grant.
+
 1. Register a profile using `PUT /api/provider/libraries/{library}/profiles/{id}`. A definition can contain `labels`, `externalIds` and `codes` objects. For example, `"codes":{"people.orientationId":{"2":{"meaning":"Production","deprecated":false}}}` assigns an integer code. The registering provider owns subsequent revisions.
 2. Select the profile through `PUT /api/provider/libraries/{library}/profile` with `{"providerProfileId":"org.example.library"}`. Use that same field for metadata writes. A populated library retains its selection.
 3. List files using `GET /api/provider/libraries/{library}/files`. Select candidates with `assigned=false`, `readyHash=oshash`, `oshash=VALUE` or `sha256=VALUE`. `availability` distinguishes available, missing and folderUnavailable. The optional `missingSince` filter accepts Unix seconds. Use each file's revision when associating it with a video.
 4. Create videos with `POST /api/provider/libraries/{library}/videos`. The object accepts shared descriptive fields, the profile ID, and an optional `files` array of objects containing `id`, `revision` and `versionLabel`. An `Idempotency-Key` header identifies a single intended creation for 24 hours.
 5. Use the `records/{kind}` endpoints for people, studios, sources, genres, tags and categories. Required names are trimmed. The custom field families are numbered from one, for example `customString1`, `customBoolean5` and `customInteger15` on a person. PATCH replaces supplied fields and clears optional fields explicitly set to null. GET returns an ETag. Pass it through unchanged as `If-Match` for conditional edits and deletion.
 6. The video associations route links records by ID. Person credits require `role=Actor` or `role=Director`. A video preview or portrait upload takes the raw JPEG, PNG or static WebP bytes with Content-Length. Use staged uploads when artwork must be committed with an entire import.
+
+### Scan status and file state
+
+`GET /api/provider/libraries/{library}/scan-status` returns aggregate status without file names, folder names or server paths:
+
+```json
+{
+  "libraryId": "LIBRARY_UUID",
+  "lastScan": 1796200000,
+  "lastSuccessfulScan": 1796200000,
+  "scanning": false,
+  "processing": {"state":"paused","paused":true,"activeFiles":0,"pendingFiles":0},
+  "folders": {"total":1,"reachable":1,"unreachable":0},
+  "files": {"total":14339,"available":155,"missing":14184,"folderUnavailable":0,
+            "readyOsHash":155,"withoutOsHash":14184,"availableWithOsHash":155}
+}
+```
+
+Timestamps are Unix seconds. `lastScan` is the latest attempt across active folders. `lastSuccessfulScan` is the oldest successful scan across active folders, and is null if any active folder has never completed a scan (also null for no active folders). A failed attempt does not advance this timestamp. `scanning` describes folder discovery independently of processing. Processing state is `running` while a job is active, otherwise `paused`, `pending` or `idle`; pausing takes effect between worker batches; a batch already in progress can finish. `pendingFiles` counts eligible unfinished analysis, hashing and image work, including files still waiting for stability; jobs with errors await an explicit retry. Counts can overlap with `activeFiles`.
+
+`available`, `missing` and `folderUnavailable` partition the file inventory: missing files count as missing even when their folder is offline. `readyOsHash` and `withoutOsHash` partition all files, including missing and offline entries. `availableWithOsHash` counts currently available files with a completed OSHash. Folder counts exclude removed folder roots; file counts include retained inventory entries.
+
+Provider file lists and newly journaled sync file records expose independent Boolean `fileMissing` and `folderReachable` fields. Existing `availability` precedence stays compatible: an offline folder still yields `folderUnavailable`, even for a missing file. Use `fileMissing` to exclude obsolete file versions from new imports; retain known hashes for an offline folder whose file is not missing. The flags describe the latest known scan state, not a live filesystem probe.
+
+### Exact external IDs
+
+Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `externalId2=VALUE` for people, studios and categories. For example, when the selected profile maps `people.externalId1` to PRDB, query `records/people?externalId1=001234` to find the same person after a name change. Matching is exact and case-sensitive, preserves leading zeros and whitespace, and treats `null` as a literal string. URL-encode values. Repeated values within a slot are alternatives; different slots and other filters are combined with AND. IDs are at most 36 characters, as on writes. Unsupported slots or record types return `400`. External IDs are not unique constraints; the paginated response can contain multiple matches.
 
 ## Browsing and playback
 
@@ -24,6 +53,10 @@ For playlist edits, send the current `revision` and one of append, remove, move,
 ## Synchronization and portability
 
 Fetch `snapshot` pages using the returned cursor and next offset. After the last snapshot page, request `changes?cursor=...`. Apply stable-ID upserts and deletions before saving the next cursor. The provider can use the same assignment and ready-hash predicates throughout a sync (`assigned=false&hash=oshash`). A record leaving a filtered result is delivered as a removal.
+
+For a compact provider inventory, use `snapshot?view=hashes` and continue with `changes?view=hashes&cursor=...`. These retain the existing envelopes and cursor semantics, but return only file items whose `data` contains `id`, `oshash`, `sizeBytes`, `revision`, `availability`, `fileMissing`, `folderReachable` and `videoId`. There are no names, paths, media analysis or unrelated records. Unfinished OSHash and unassigned video IDs are null. Missing and offline files remain in the inventory so their state and known hashes can be reconciled. Add `hash=oshash` only when intentionally excluding unfinished hashes. Keep `view`, `hash` and `assigned` unchanged across all snapshot pages and subsequent changes. A changes page can have no matching items and still have `hasMore:true`; continue with `nextCursor` until false.
+
+After upgrading to rc.4, begin compact synchronization with a fresh snapshot. The upgrade appends current file states with both flags without rewriting historical journal entries or changing file revisions. Historical snapshots remain frozen; compact requests for older entries without the separate flags return `409 snapshot_required`. Full responses default to the previous representation and may contain historical records without the new flags.
 
 A portable sidecar contains shared catalog data and file references. It excludes credentials, private feedback, playlists and playback positions. The schema and sample sidecar can be used for local validation. A provider can download each exported artwork file using the asset ID in its filename.
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-image=${1:-pacanido:0.1.0-rc.3}
+image=${1:-pacanido:0.1.0-rc.4}
 work=$(mktemp -d)
 network=$(docker network create "pacanido-test-$(basename "$work")")
 volume=$(docker volume create)

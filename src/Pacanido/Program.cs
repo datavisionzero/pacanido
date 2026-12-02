@@ -58,7 +58,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/api/discovery", () =>
 {
     using var db = store.Open();
-    return new { serverId = db.Rows("SELECT id FROM installation")[0]["id"], version = "0.1.0-rc.3", demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
+    return new { serverId = db.Rows("SELECT id FROM installation")[0]["id"], version = "0.1.0-rc.4", demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
 Folders.Map(app, store);
@@ -124,6 +124,7 @@ app.MapPut("/admin/libraries/{library}/grants/{kind}/{id}", (HttpContext ctx, st
     return Results.NoContent();
 });
 app.MapOpenApi();
+ProviderStatus.Map(app, store);
 Catalog.Map(app, store);
 Profiles.Map(app, store);
 Sidecars.Map(app, store);

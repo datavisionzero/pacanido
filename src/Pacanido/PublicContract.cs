@@ -19,6 +19,28 @@ static class PublicContract
                 };
                 foreach (var (path, item) in doc.Paths)
                 {
+                    if (path.EndsWith("/records/{kind}") && item.Operations!.TryGetValue(HttpMethod.Get, out var records))
+                    {
+                        records.Parameters ??= [];
+                        foreach (var slot in new[] { "externalId1", "externalId2" })
+                            records.Parameters.Add(new OpenApiParameter
+                            {
+                                Name = slot, In = ParameterLocation.Query,
+                                Description = "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
+                                Style = ParameterStyle.Form, Explode = true,
+                                Schema = new OpenApiSchema { Type = JsonSchemaType.Array, Items = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = 36 } }
+                            });
+                    }
+                    if (path == "/api/provider/libraries")
+                    {
+                        var operation = item.Operations![HttpMethod.Get];
+                        operation.Description = "Lists only libraries granted to this provider, with stable UUID id, name and writable. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.";
+                        operation.Responses!["401"] = new OpenApiResponse { Description = "Provider authentication required or key invalid/revoked." };
+                    }
+                    if (path.EndsWith("/scan-status"))
+                        item.Operations![HttpMethod.Get].Description = "Library scan and processing summary without file names or paths. Timestamps are Unix seconds. lastSuccessfulScan is the oldest successful scan of active folders, or null until all have succeeded. File availability counts are disjoint; hash counts include missing and offline files. See contracts/README.md for field semantics.";
+                    if (path.StartsWith("/api/provider/") && (path.EndsWith("/snapshot") || path.EndsWith("/changes")))
+                        item.Operations![HttpMethod.Get].Description = "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.";
                     var scheme = path.StartsWith("/api/provider/") ? "providerKey" : path.StartsWith("/api/media/") || path is "/api/logout" or "/api/device/inspect" or "/api/device/confirm" ? "userSession" : null;
                     if (scheme != null)
                         foreach (var operation in item.Operations!.Values)
