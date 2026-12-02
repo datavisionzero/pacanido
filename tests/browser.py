@@ -40,13 +40,13 @@ with sync_playwright() as p:
         if device==0:
             favorite.click()
         expect(favorite).to_have_attribute("aria-pressed","true")
-        page.wait_for_function("document.querySelector('#versions').options.length === 2")
+        page.wait_for_function("() => document.querySelector('#versions').options.length === 2")
         page.locator("#versions").select_option(value=page.locator("#versions option").filter(has_text="480 px").get_attribute("value"))
         page.get_by_role("button",name="Play",exact=True).click()
-        page.wait_for_function("!document.querySelector('video').paused && document.querySelector('video').currentTime>0")
+        page.wait_for_function("() => !document.querySelector('video').paused && document.querySelector('video').currentTime>0")
         if device==0:
             page.evaluate("document.querySelector('video').currentTime=8")
-            page.wait_for_function("document.querySelector('video').currentTime>=8.25")
+            page.wait_for_function("() => document.querySelector('video').currentTime>=8.25")
             with page.expect_response(lambda r:r.url.endswith("/progress") and r.request.method=="PUT" and r.status==204):
                 page.evaluate("document.querySelector('video').pause()")
         else:

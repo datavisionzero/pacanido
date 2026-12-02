@@ -60,7 +60,7 @@ if sys.argv[1:] == ["seed"]:
         file("unconfirmed", since=now + 100)
         db.execute("INSERT INTO progress(user,file,positionMs) VALUES(?, 'history',100)", (user,))
         db.execute("INSERT INTO intervals VALUES(?, 'interval','past-session',0,10,?)", (user, now))
-        db.execute("INSERT INTO sessions VALUES('fixture-session',?,'fixture-session',?,NULL)", (user, now))
+        db.execute("INSERT INTO sessions VALUES('fixture-session',?,'fixture-session',?,NULL,?)", (user, now, now))
         db.execute("INSERT INTO playback VALUES('fixture-play','fixture-session','session',?,'fixture-ticket')", (now + 3600,))
         db.execute("INSERT INTO sprites(id,file,map) VALUES('sprite-asset','sprite','[]')")
         db.execute("INSERT INTO previews(id,video,format,width,height,size,sourceFile) VALUES('preview-asset','video','jpeg',1,1,1,'preview')")

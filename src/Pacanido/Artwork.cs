@@ -4,10 +4,10 @@ using System.Text.Json;
 static class Artwork
 {
     const long MaxSize = 16 * 1024 * 1024;
-    public static async Task<string> Tool(string executable, string[] arguments, CancellationToken cancel)
+    public static async Task<string> Tool(string executable, string[] arguments, CancellationToken cancel, int timeoutSeconds = 30)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var start = new ProcessStartInfo(executable) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var value in arguments) start.ArgumentList.Add(value);
         using var process = Process.Start(start)!;
@@ -41,6 +41,8 @@ static class Artwork
     }
     public static void Cleanup(Microsoft.Data.Sqlite.SqliteConnection db)
     {
+        // Checked on every scanner pass, so only take the write lock when something expired.
+        if (db.Rows("SELECT 1 FROM staged WHERE expires<=$now LIMIT 1", ("now", Scanner.Now)).Count == 0) return;
         using var tx = db.BeginTransaction();
         var expired = db.Rows("SELECT id FROM staged WHERE expires<=$now", ("now", Scanner.Now));
         db.Run("DELETE FROM staged WHERE expires<=$now", ("now", Scanner.Now));
@@ -95,9 +97,15 @@ static class Artwork
                 var owner = Authorize();
                 var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400) };
                 if (video != null) db.Run("INSERT INTO previews(id,video,format,width,height,size) VALUES($id,$video,$format,$width,$height,$size); UPDATE videos SET revision=revision+1 WHERE id=$video", args);
-                else if (person != null) db.Run("INSERT OR REPLACE INTO portraits VALUES($id,$person,$format,$width,$height,$size); UPDATE records SET revision=revision+1 WHERE id=$person", args);
-                else db.Run("INSERT INTO staged VALUES($id,$lib,$owner,$format,$width,$height,$size,$expires)", args);
+                string? replaced = null;
+                if (person != null)
+                {
+                    replaced = (string?)db.Rows("SELECT id FROM portraits WHERE person=$person", ("person", person)).FirstOrDefault()?["id"];
+                    db.Run("INSERT OR REPLACE INTO portraits VALUES($id,$person,$format,$width,$height,$size); UPDATE records SET revision=revision+1 WHERE id=$person", args);
+                }
+                else if (video == null) db.Run("INSERT INTO staged VALUES($id,$lib,$owner,$format,$width,$height,$size,$expires)", args);
                 tx.Commit();
+                if (replaced != null) Delete(replaced);
                 return Results.Ok(new { id, width, height });
             }
             catch { File.Delete(path); throw; }

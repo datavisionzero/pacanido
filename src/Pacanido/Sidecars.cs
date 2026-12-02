@@ -111,11 +111,13 @@ static class Sidecars
             var videoLocal = (string)doc["video"]!["id"]!;
             var videoId = Resolve(videoLocal);
             var issues = new List<string>();
+            var replaced = new List<string>();
             string? Attach(string path, string target, bool portrait)
             {
                 var asset = (string?)plan["assets"]?[path];
                 if (asset == null) { issues.Add(path); return null; }
                 var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target) };
+                if (portrait && db.Rows("SELECT id FROM portraits WHERE person=$target AND id<>$id", args).FirstOrDefault() is { } old) replaced.Add((string)old["id"]!);
                 var sql = portrait ? "INSERT OR REPLACE INTO portraits(id,person,format,width,height,size)" : "INSERT INTO previews(id,video,format,width,height,size)";
                 if (db.Run(sql + " SELECT id,$target,format,width,height,size FROM staged WHERE id=$id AND library=$lib AND owner=$owner AND expires>$now", args) != 1)
                     throw new ApiError(409, "invalid_staged_asset", "Asset is unavailable for this import.", path);
@@ -205,6 +207,7 @@ static class Sidecars
             db.Run("UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("lib", library));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
             tx.Commit();
+            foreach (var asset in replaced) Artwork.Delete(asset);
             return result;
         });
     }

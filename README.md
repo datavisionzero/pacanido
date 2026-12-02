@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.4 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.5 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.4) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.5) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.4
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.4 pacanido:0.1.0-rc.4
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.5
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.5 pacanido:0.1.0-rc.5
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -39,7 +39,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.4 .
+docker build -t pacanido:0.1.0-rc.5 .
 sh tests/docker-playback.sh
 ```
 
@@ -67,7 +67,7 @@ Use `examples/export-sidecar.py` to write a video document and download its refe
 
 ## Reverse proxy
 
-[The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
+[The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Set `PACANIDO_TRUSTED_PROXIES` to the proxy's address or network (comma-separated addresses or CIDR ranges) so that the server reads the client address from `X-Forwarded-For`; without it every client shares the proxy's address and sign-in throttling applies to all of them together. Only list proxies that overwrite this header, and keep the backend port unreachable from other hosts. `compose.https.yaml` sets it for the bundled Caddy proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. A session ends after 90 days without use. The browser player keeps its session in the browser's local storage until sign-out, so reloading the page or receiving a new player version does not require signing in again. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
 
 For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the loopback Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
 

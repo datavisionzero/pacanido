@@ -5,18 +5,37 @@ static class Sync
 {
     // Project in SQLite so large analysis documents and private paths never enter
     // the compact result set. sha256 is retained internally for the hash predicate.
-    const string HashData = """
-        CASE WHEN data IS NULL THEN NULL ELSE json_object(
-        'id',json_extract(data,'$.id'),'oshash',json_extract(data,'$.oshash'),
-        'sha256',json_extract(data,'$.sha256'),'sizeBytes',json_extract(data,'$.sizeBytes'),
-        'revision',json_extract(data,'$.revision'),'availability',json_extract(data,'$.availability'),
-        'fileMissing',json(data -> '$.fileMissing'),'folderReachable',json(data -> '$.folderReachable'),
-        'videoId',json_extract(data,'$.videoId')) END
+    static string HashData(string data) => $"""
+        CASE WHEN {data} IS NULL THEN NULL ELSE json_object(
+        'id',json_extract({data},'$.id'),'oshash',json_extract({data},'$.oshash'),
+        'sha256',json_extract({data},'$.sha256'),'sizeBytes',json_extract({data},'$.sizeBytes'),
+        'revision',json_extract({data},'$.revision'),'availability',json_extract({data},'$.availability'),
+        'fileMissing',json({data} -> '$.fileMissing'),'folderReachable',json({data} -> '$.folderReachable'),
+        'videoId',json_extract({data},'$.videoId')) END
         """;
+    // Superseded journal entries older than this are compacted. A client that has been
+    // idle for longer receives snapshot_required and starts again from a snapshot.
+    public const long RetentionSeconds = 30 * 86400;
+    const string Clock = "CAST(strftime('%s','now') AS INTEGER)";
+    public static void Compact(SqliteConnection db)
+    {
+        using var tx = db.BeginTransaction();
+        // Everything at or below the horizon belongs to the compacted range. Within it only the
+        // latest state of each surviving item is kept, so cursors inside it are no longer usable.
+        db.Run("""
+            INSERT INTO journal(library,horizon) SELECT library,max(seq) FROM changes WHERE at<$cutoff GROUP BY library
+            ON CONFLICT(library) DO UPDATE SET horizon=max(horizon,excluded.horizon);
+            DELETE FROM changes WHERE at<$cutoff AND (data IS NULL OR EXISTS(SELECT 1 FROM changes n
+                WHERE n.library=changes.library AND n.kind=changes.kind AND n.id=changes.id AND n.seq>changes.seq AND n.at<$cutoff))
+            """, ("cutoff", Scanner.Now - RetentionSeconds));
+        tx.Commit();
+    }
     public static void Initialize(SqliteConnection db)
     {
         db.Run("""
-            CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT);
+            CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT,at INTEGER);
+            CREATE TABLE IF NOT EXISTS journal(library TEXT PRIMARY KEY,horizon INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS changes_at ON changes(at);
             CREATE INDEX IF NOT EXISTS changes_library_seq ON changes(library,seq);
             CREATE INDEX IF NOT EXISTS changes_history ON changes(library,kind,id,seq);
             CREATE INDEX IF NOT EXISTS changes_id_library ON changes(id,library);
@@ -29,12 +48,12 @@ static class Sync
                 string value = op == "DELETE" ? "NULL" : data;
                 string condition = op == "UPDATE" && when != null ? " WHEN " + when : "";
                 string expression = kind.StartsWith('@') ? kind : "'" + kind + "'";
-                string sql = $"CREATE TRIGGER IF NOT EXISTS sync_{table}_{op} AFTER {op} ON {table}{condition} BEGIN INSERT INTO changes(library,kind,id,data) VALUES({library},{expression},@.id,{value}); END";
+                string sql = $"CREATE TRIGGER IF NOT EXISTS sync_{table}_{op} AFTER {op} ON {table}{condition} BEGIN INSERT INTO changes(library,kind,id,data,at) VALUES({library},{expression},@.id,{value},{Clock}); END";
                 db.Run($"DROP TRIGGER IF EXISTS sync_{table}_{op}");
                 db.Run(sql.Replace("@.", alias + "."));
             }
             // Existing rows enter the journal when upgrading a pre-sync installation.
-            db.Run($"INSERT INTO changes(library,kind,id,data) SELECT {library},{(kind.StartsWith('@') ? kind : "'" + kind + "'")},@.id,{data} FROM {table} AS src WHERE NOT EXISTS(SELECT 1 FROM changes WHERE changes.id=src.id AND changes.library={library})".Replace("@.", "src."));
+            db.Run($"INSERT INTO changes(library,kind,id,data,at) SELECT {library},{(kind.StartsWith('@') ? kind : "'" + kind + "'")},@.id,{data},{Clock} FROM {table} AS src WHERE NOT EXISTS(SELECT 1 FROM changes WHERE changes.id=src.id AND changes.library={library})".Replace("@.", "src."));
         }
         Track("videos", "videos", "@.library", """
             json_set(@.data,'$.id',@.id,'$.title',@.title,'$.createdAt',@.createdAt,'$.revision',@.revision,
@@ -55,16 +74,17 @@ static class Sync
         // Publish the current state once on upgrade. Historical cursors stay immutable,
         // and existing incremental clients receive the newly independent state fields.
         db.Run("""
-            INSERT INTO changes(library,kind,id,data)
+            INSERT INTO changes(library,kind,id,data,at)
             SELECT d.library,'files',f.id,
-            """ + fileData.Replace("@.", "f.") + """
+            """ + fileData.Replace("@.", "f.") + "," + Clock + """
              FROM files f JOIN folders d ON d.id=f.folder
             WHERE json_type((SELECT data FROM changes WHERE library=d.library AND kind='files' AND id=f.id ORDER BY seq DESC LIMIT 1),'$.fileMissing') IS NULL
             """);
         db.Run("""
-            CREATE TRIGGER IF NOT EXISTS sync_profile_selection AFTER UPDATE OF profile ON libraries WHEN NEW.profile IS NOT NULL AND NEW.profile IS NOT OLD.profile BEGIN
-            INSERT INTO changes(library,kind,id,data) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'revision',p.revision,'definition',json(p.definition)) FROM profiles p WHERE p.id=NEW.profile;
-            INSERT INTO changes(library,kind,id,data) SELECT NEW.id,'profile',OLD.profile,NULL WHERE OLD.profile IS NOT NULL;
+            DROP TRIGGER IF EXISTS sync_profile_selection;
+            CREATE TRIGGER sync_profile_selection AFTER UPDATE OF profile ON libraries WHEN NEW.profile IS NOT NULL AND NEW.profile IS NOT OLD.profile BEGIN
+            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'revision',p.revision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
+            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',OLD.profile,NULL,CAST(strftime('%s','now') AS INTEGER) WHERE OLD.profile IS NOT NULL;
             END;
             CREATE TRIGGER IF NOT EXISTS sync_folder_state AFTER UPDATE OF reachable ON folders WHEN NEW.reachable<>OLD.reachable
             BEGIN UPDATE files SET revision=revision+1 WHERE folder=NEW.id; END;
@@ -126,14 +146,18 @@ static class Sync
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
                 var at = cursor ?? head;
-                var rows = db.Rows("SELECT kind,id," + (compact ? HashData : "data") + """
-                     AS data FROM (SELECT kind,id,data,row_number() OVER(PARTITION BY kind,id ORDER BY seq DESC) AS n
-                    FROM changes WHERE library=$lib AND seq<=$seq AND ($compact=0 OR kind='files')) WHERE n=1 AND data IS NOT NULL ORDER BY kind,id
-                    """, ("lib", library), ("seq", at), ("compact", compact));
                 var size = Math.Clamp(limit ?? 100, 1, 500);
                 int skip = Math.Max(0, offset ?? 0);
-                var page = rows.Where(r => Matches(r, assigned, hash, compact)).Skip(skip).Take(size + 1).ToArray();
-                return new { cursor = at, nextOffset = page.Length > size ? (int?)(skip + size) : null, items = page.Take(size).Select(r => Item(r, compact)).ToArray() };
+                // Filter and page in SQLite so that a page never materializes the whole inventory.
+                var filter = compact || assigned != null || hash != null ? " AND kind='files'" : "";
+                if (assigned != null) filter += " AND (json_extract(raw,'$.videoId') IS NOT NULL)=$assigned";
+                if (hash != null) filter += " AND json_extract(raw,'$." + hash + "') IS NOT NULL";
+                var page = db.Rows("SELECT kind,id," + (compact ? HashData("raw") : "raw") + """
+                     AS data FROM (SELECT kind,id,data AS raw,row_number() OVER(PARTITION BY kind,id ORDER BY seq DESC) AS n
+                    FROM changes WHERE library=$lib AND seq<=$seq AND ($compact=0 OR kind='files')) WHERE n=1 AND raw IS NOT NULL
+                    """ + filter + " ORDER BY kind,id LIMIT $limit OFFSET $offset",
+                    ("lib", library), ("seq", at), ("compact", compact), ("assigned", assigned), ("limit", size + 1), ("offset", skip));
+                return new { cursor = at, nextOffset = page.Count > size ? (int?)(skip + size) : null, items = page.Take(size).Select(r => Item(r, compact)).ToArray() };
             });
             app.MapGet(root + "/changes", (HttpContext ctx, string library, long cursor, int? limit, bool? assigned, string? hash, string? view) =>
             {
@@ -142,7 +166,7 @@ static class Sync
                 Access.Library(ctx, db, library, provider);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
-                var rows = db.Rows("SELECT seq,kind,id," + (compact ? HashData : "data") + " AS data FROM changes WHERE library=$lib AND seq>$cursor AND seq<=$head ORDER BY seq LIMIT $limit",
+                var rows = db.Rows("SELECT seq,kind,id," + (compact ? HashData("data") : "data") + " AS data FROM changes WHERE library=$lib AND seq>$cursor AND seq<=$head ORDER BY seq LIMIT $limit",
                     ("lib", library), ("cursor", cursor), ("head", head), ("limit", Math.Clamp(limit ?? 100, 1, 500)));
                 var items = new List<object>();
                 long next = cursor;
@@ -151,18 +175,21 @@ static class Sync
                     next = (long)row["seq"]!;
                     if (compact && (string?)row["kind"] != "files") continue;
                     if (Matches(row, assigned, hash, compact)) items.Add(Item(row, compact));
-                    else if (Matches(db.Rows("SELECT kind," + (compact ? HashData : "data") + " AS data FROM changes WHERE library=$lib AND kind=$kind AND id=$id AND seq<$seq ORDER BY seq DESC LIMIT 1",
+                    else if (Matches(db.Rows("SELECT kind," + (compact ? HashData("data") : "data") + " AS data FROM changes WHERE library=$lib AND kind=$kind AND id=$id AND seq<$seq ORDER BY seq DESC LIMIT 1",
                         ("lib", library), ("kind", row["kind"]), ("id", row["id"]), ("seq", next)).FirstOrDefault(), assigned, hash, compact)) items.Add(Item(row, compact, true));
                 }
                 return new { nextCursor = next, hasMore = next < head, items };
             });
         }
     }
-    static long Head(SqliteConnection db, string library, long? cursor, string? hash)
+    internal static long Head(SqliteConnection db, string library, long? cursor, string? hash)
     {
         if (hash is not (null or "oshash" or "sha256")) throw new ApiError(400, "unknown_hash", "Unknown hash algorithm.", "hash");
-        var head = (long)db.Rows("SELECT coalesce(max(seq),0) AS head FROM changes WHERE library=$lib", ("lib", library))[0]["head"]!;
-        if (cursor < 0 || cursor > head || cursor > 0 && db.Rows("SELECT 1 FROM changes WHERE library=$lib AND seq=$cursor", ("lib", library), ("cursor", cursor)).Count == 0)
+        var horizon = (long)db.Rows("SELECT coalesce((SELECT horizon FROM journal WHERE library=$lib),0) AS horizon", ("lib", library))[0]["horizon"]!;
+        // The newest entry may itself have been compacted, so the head never falls below the horizon.
+        var head = Math.Max(horizon, (long)db.Rows("SELECT coalesce(max(seq),0) AS head FROM changes WHERE library=$lib", ("lib", library))[0]["head"]!);
+        if (cursor < 0 || cursor > head || cursor > 0 && (cursor < horizon || cursor != horizon
+            && db.Rows("SELECT 1 FROM changes WHERE library=$lib AND seq=$cursor", ("lib", library), ("cursor", cursor)).Count == 0))
             throw new ApiError(409, "snapshot_required", "Fetch a fresh snapshot for this library.");
         return head;
     }

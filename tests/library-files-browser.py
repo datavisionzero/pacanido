@@ -90,7 +90,7 @@ with sync_playwright() as playwright:
     with page.expect_response(lambda response: "/content" in response.url and response.status in [200, 206]):
         dialog.get_by_role("button", name="Preview file", exact=False).click()
     expect(dialog.locator("video")).to_be_visible()
-    page.wait_for_function("document.querySelector('dialog video').readyState >= 2")
+    page.wait_for_function("() => document.querySelector('dialog video').readyState >= 2")
     page.screenshot(path=str(artifacts / "library-file-detail-desktop.png"), full_page=True)
     page.keyboard.press("Escape")
     expect(file_button).to_be_focused()

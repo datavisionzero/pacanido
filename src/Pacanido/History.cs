@@ -38,18 +38,36 @@ static class History
             FROM intervals i JOIN files f ON f.id=i.file WHERE f.video=$video AND i.user=$user AND i.actionAt>$after
             ORDER BY f.id,i.startMs
             """, ("video", video), ("user", user), ("after", feedback?["watchedAt"] ?? 0));
-        foreach (var group in versions.GroupBy(r => r["id"]))
+        return versions.GroupBy(r => r["id"]).Any(Covered);
+    }
+    // Intervals of one file version, ordered by start: watched once they cover 90% of its duration.
+    static bool Covered(IEnumerable<Dictionary<string, object?>> intervals)
+    {
+        long end = 0, coverage = 0;
+        object? length = null;
+        foreach (var r in intervals)
         {
-            long end = 0, coverage = 0;
-            foreach (var r in group)
-            {
-                long next = (long)r["endMs"]!, start = (long)r["startMs"]!;
-                coverage += Math.Max(0, next - Math.Max(end, start));
-                end = Math.Max(end, next);
-            }
-            if (group.First()["duration"] is long duration && duration > 0 && coverage >= duration * .9) return true;
+            long next = (long)r["endMs"]!, start = (long)r["startMs"]!;
+            coverage += Math.Max(0, next - Math.Max(end, start));
+            end = Math.Max(end, next);
+            length = r["duration"];
         }
-        return false;
+        return length is long duration && duration > 0 && coverage >= duration * .9;
+    }
+    // Same rule as Watched, evaluated for every video of a library at once.
+    public static HashSet<string> WatchedVideos(SqliteConnection db, string user, string library)
+    {
+        var watched = db.Rows("SELECT b.subject FROM feedback b JOIN videos v ON v.id=b.subject WHERE b.user=$user AND v.library=$lib AND b.watched",
+            ("user", user), ("lib", library)).Select(r => (string)r["subject"]!).ToHashSet();
+        var played = db.Rows("""
+            SELECT f.video,f.id,i.startMs,i.endMs,json_extract(f.analysis,'$.durationMs') AS duration
+            FROM intervals i JOIN files f ON f.id=i.file JOIN videos v ON v.id=f.video
+            LEFT JOIN feedback b ON b.user=i.user AND b.subject=v.id
+            WHERE v.library=$lib AND i.user=$user AND i.actionAt>coalesce(b.watchedAt,0) ORDER BY f.id,i.startMs
+            """, ("user", user), ("lib", library));
+        foreach (var version in played.GroupBy(r => r["id"]))
+            if (Covered(version)) watched.Add((string)version.First()["video"]!);
+        return watched;
     }
     public static void Map(WebApplication app, Database store)
     {

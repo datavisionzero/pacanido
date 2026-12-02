@@ -1,5 +1,8 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 
@@ -35,7 +38,42 @@ PublicContract.Add(builder.Services);
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+    options.OnRejected = async (rejected, cancel) => await rejected.HttpContext.Response.WriteAsJsonAsync(
+        new { code = "slow_down", message = "Wait before requesting another device code.", error = "slow_down", error_description = "Wait before requesting another device code." }, cancel);
+    // Device codes are requested without credentials, so bound them per client address.
+    options.AddPolicy(Server.PairingLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+});
 var app = builder.Build();
+// Behind a reverse proxy every request arrives from the proxy's address. Without this, sign-in
+// throttling by address would treat all clients as one and lock everyone out together.
+var proxies = (Environment.GetEnvironmentVariable("PACANIDO_TRUSTED_PROXIES") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+if (proxies.Length > 0)
+{
+    var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto, ForwardLimit = 1 };
+    forwarded.KnownIPNetworks.Clear();
+    forwarded.KnownProxies.Clear();
+    foreach (var proxy in proxies)
+        if (proxy.Contains('/')) forwarded.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(proxy));
+        else forwarded.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+    app.UseForwardedHeaders(forwarded);
+}
+var mediaOrigin = Uri.TryCreate(Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"), UriKind.Absolute, out var baseUri) ? " " + baseUri.GetLeftPart(UriPartial.Authority) : "";
+var contentPolicy = $"default-src 'self'; img-src 'self' data: blob:{mediaOrigin}; media-src 'self' blob:{mediaOrigin}; connect-src 'self'{mediaOrigin}; " +
+    "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+app.Use(async (ctx, next) =>
+{
+    var headers = ctx.Response.Headers;
+    headers.XContentTypeOptions = "nosniff";
+    headers.XFrameOptions = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers.ContentSecurityPolicy = contentPolicy;
+    await next();
+});
+app.UseRateLimiter();
 app.Use(async (ctx, next) =>
 {
     try { await next(); }
@@ -58,7 +96,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/api/discovery", () =>
 {
     using var db = store.Open();
-    return new { serverId = db.Rows("SELECT id FROM installation")[0]["id"], version = "0.1.0-rc.4", demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
+    return new { serverId = db.Rows("SELECT id FROM installation")[0]["id"], version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
 Folders.Map(app, store);
@@ -97,11 +135,11 @@ app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
 {
     using var db = store.Open();
     Access.User(ctx, db, true);
-    var root = Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media");
+    var root = Server.MediaRoot;
     var paths = (body.Folders ?? []).Select(Path.GetFullPath).Select(Path.TrimEndingDirectorySeparator).ToArray();
     if (paths.Length == 0 || paths.Distinct().Count() != paths.Length || paths.Any(p =>
-        !(p == root || p.StartsWith(root + "/", StringComparison.Ordinal)) || !Directory.Exists(p) || !Scanner.SafePath(p) ||
-        paths.Any(parent => p.StartsWith(parent + "/", StringComparison.Ordinal))))
+        !Server.Inside(p, root) || !Directory.Exists(p) || !Scanner.SafePath(p) ||
+        paths.Any(parent => p != parent && Server.Inside(p, parent))))
         throw new ApiError(400, "invalid_folders", "Select distinct, readable, non-overlapping media folders.", "folders");
     using var tx = db.BeginTransaction();
     var id = Guid.NewGuid().ToString();
@@ -144,6 +182,15 @@ GeneratedImages.Map(app, store);
 SpriteUploads.Map(app, store);
 app.Run();
 
+static class Server
+{
+    public const string PairingLimit = "pairing";
+    // The project file is the single source of the server version.
+    public static readonly string Version = (typeof(Server).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
+    public static string MediaRoot => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media"));
+    // True when path is root itself or lies below it, using the platform's separator.
+    public static bool Inside(string path, string root) => path == root || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+}
 record Login(string Username, string Password, string? DeviceName = null);
 record Named(string Name);
 record LibraryInput(string Name, string[] Folders, bool Sha256 = false);

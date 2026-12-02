@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 static class Subtitles
 {
     static readonly UTF8Encoding Utf8 = new(false, true);
-    static (string? Language, bool Forced)? Suffix(string stem, string prefix)
+    internal static (string? Language, bool Forced)? Suffix(string stem, string prefix)
     {
         if (stem.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return (null, false);
         if (!stem.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase)) return null;

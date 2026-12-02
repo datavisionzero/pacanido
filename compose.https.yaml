@@ -1,11 +1,13 @@
 # Use this standalone file, not as an override of compose.yaml (which publishes HTTP).
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.4
+    image: pacanido:0.1.0-rc.5
     build: .
     restart: unless-stopped
     environment:
       PACANIDO_BASE_URL: https://${PACANIDO_HOST:?Set PACANIDO_HOST in .env.https}
+      # The backend port is not published, so only the proxy on the Compose network reaches it.
+      PACANIDO_TRUSTED_PROXIES: ${PACANIDO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     volumes:
       - data:/data
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro

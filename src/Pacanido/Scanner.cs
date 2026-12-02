@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -9,7 +10,12 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
 {
     public static readonly string[] Extensions = [".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".m2ts"];
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    const int DiscoveryBatch = 500;
+    const long HousekeepingInterval = 6 * 3600, ReconcileInterval = 60;
     static readonly ConcurrentDictionary<string, string> ProcessingFiles = new();
+    // Set whenever the inventory changed in a way that can produce a moved-file match.
+    static int reconcileDue = 1;
+    public static void RequestReconcile() => Interlocked.Exchange(ref reconcileDue, 1);
     public static int ActiveProcessing(string library) => ProcessingFiles.Values.Count(value => value == library);
     public static IDisposable TrackProcessing(string file, string library) => new ProcessingScope(file, library);
     sealed class ProcessingScope : IDisposable
@@ -37,20 +43,36 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             {
                 using var db = store.Open();
                 foreach (var folder in db.Rows("SELECT d.* FROM folders d JOIN libraries l ON d.library=l.id WHERE NOT d.removed AND (lastScan IS NULL OR lastScan <= $now-l.scanInterval)", ("now", Now)))
+                {
                     Discover(db, (string)folder["id"]!, (string)folder["path"]!, JsonSerializer.Deserialize<string[]>((string)folder["exclusions"]!)!, (long)folder["generation"]!, stop);
+                    RequestReconcile();
+                }
             }
-            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError("Discovery failed ({Type})", ex.GetType().Name); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Discovery failed"); }
             await Task.Delay(1000, stop);
         }
     }
     async Task ProcessLoop(CancellationToken stop)
     {
+        long lastHousekeeping = 0, lastReconcile = 0;
         while (!stop.IsCancellationRequested)
         {
+            var idle = true;
             try
             {
                 using var db = store.Open();
-                Processing.Reconcile(db);
+                if (Now - lastHousekeeping >= HousekeepingInterval)
+                {
+                    lastHousekeeping = Now;
+                    // Housekeeping must never hold up file processing.
+                    try { Sync.Compact(db); Access.PurgeSessions(db); }
+                    catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Housekeeping failed"); }
+                }
+                if (Interlocked.Exchange(ref reconcileDue, 0) == 1 || Now - lastReconcile >= ReconcileInterval)
+                {
+                    lastReconcile = Now;
+                    Processing.Reconcile(db);
+                }
                 Artwork.Cleanup(db);
                 var worker = db.Rows("SELECT * FROM worker")[0];
                 if ((long)worker["paused"]! != 0) { await Task.Delay(1000, stop); continue; }
@@ -60,21 +82,27 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                     AND ((analysis IS NULL AND analysisError IS NULL) OR (oshash IS NULL AND hashError IS NULL)
                     OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT 8
                     """, ("before", Now - 60));
+                if (jobs.Count > 0) idle = false;
                 await Parallel.ForEachAsync(jobs, new ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = (int)(long)worker["concurrency"]! }, async (file, token) =>
                 {
                     using var activity = TrackProcessing((string)file["id"]!, (string)file["libraryId"]!);
                     using var connection = store.Open();
                     try { await ProcessFile(connection, file, token); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException)
+                    // Any failure is recorded against the file. Otherwise one unreadable or unusual
+                    // file would be retried forever and hold up everything queued behind it.
+                    catch (Exception ex) when (!token.IsCancellationRequested)
                     {
+                        log.LogWarning(ex, "Processing failed for file {File}", file["id"]);
                         connection.Run("UPDATE files SET analysisError=CASE WHEN analysis IS NULL THEN coalesce(analysisError,$reason) END,hashError=CASE WHEN oshash IS NULL THEN coalesce(hashError,$reason) END,shaError=CASE WHEN $wantSha AND sha256 IS NULL THEN coalesce(shaError,$reason) END WHERE id=$id",
                             ("reason", ex.GetType().Name), ("id", file["id"]), ("wantSha", file["wantSha"]));
                     }
                 });
-                await GeneratedImages.RunOne(db, stop);
+                if (jobs.Count > 0) RequestReconcile();
+                if (await GeneratedImages.RunOne(db, stop)) idle = false;
             }
-            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError("Scanner pass failed ({Type})", ex.GetType().Name); }
-            await Task.Delay(1000, stop);
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Scanner pass failed"); }
+            // Poll less often while there is nothing to do.
+            await Task.Delay(idle ? 5000 : 1000, stop);
         }
     }
     static void Discover(SqliteConnection db, string folder, string root, string[] exclusions, long generation, CancellationToken stop)
@@ -92,29 +120,45 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 while (pending.TryPop(out var dir))
                 {
                     foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
-                        if (!exclusions.Contains(Path.GetRelativePath(root, sub))) pending.Push(sub);
+                        if (!exclusions.Contains(Path.GetRelativePath(root, sub).Replace(Path.DirectorySeparatorChar, '/'))) pending.Push(sub);
                     foreach (var file in Directory.EnumerateFiles(dir, "*", options)) yield return file;
                 }
+            }
+            bool Current() => db.Rows("SELECT id FROM folders WHERE id=$folder AND generation=$generation AND NOT removed", ("folder", folder), ("generation", generation)).Count != 0;
+            // File metadata is read outside the transaction and written in batches, so a slow
+            // share does not hold the write lock and a large folder does not commit per file.
+            var batch = new List<(string Rel, long Size, long Modified)>();
+            bool Flush()
+            {
+                if (batch.Count == 0) return true;
+                using var tx = db.BeginTransaction();
+                if (!Current()) return false;
+                foreach (var (rel, size, modified) in batch)
+                    db.Run("""
+                        UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
+                        INSERT INTO files(id,folder,rel,size,modified,observed,seen) VALUES($id,$folder,$rel,$size,$modified,$now,$scan)
+                        ON CONFLICT(folder,rel) WHERE missing=0 DO UPDATE SET seen=$scan
+                        """, ("id", Guid.NewGuid().ToString()), ("folder", folder), ("rel", rel),
+                        ("size", size), ("modified", modified), ("scan", scan), ("now", Now));
+                tx.Commit();
+                batch.Clear();
+                return true;
             }
             foreach (var path in Walk())
             {
                 stop.ThrowIfCancellationRequested();
                 var extension = Path.GetExtension(path).ToLowerInvariant();
                 if (extension is ".srt" or ".vtt") { subtitles.Add(path); continue; }
-                if (!Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) continue;
+                if (!Extensions.Contains(extension)) continue;
                 var info = new FileInfo(path);
-                using var tx = db.BeginTransaction();
-                if (db.Rows("SELECT id FROM folders WHERE id=$folder AND generation=$generation AND NOT removed", ("folder", folder), ("generation", generation)).Count == 0) return;
-                db.Run("""
-                    UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
-                    INSERT INTO files(id,folder,rel,size,modified,observed,seen) VALUES($id,$folder,$rel,$size,$modified,$now,$scan)
-                    ON CONFLICT(folder,rel) WHERE missing=0 DO UPDATE SET seen=$scan
-                    """, ("id", Guid.NewGuid().ToString()), ("folder", folder), ("rel", Path.GetRelativePath(root, path)),
-                    ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("scan", scan), ("now", Now));
-                tx.Commit();
+                // A file removed while the folder is being listed is simply not part of this scan.
+                if (!info.Exists) continue;
+                batch.Add((Path.GetRelativePath(root, path), info.Length, info.LastWriteTimeUtc.Ticks));
+                if (batch.Count >= DiscoveryBatch && !Flush()) return;
             }
+            if (!Flush()) return;
             using var completion = db.BeginTransaction();
-            if (db.Rows("SELECT id FROM folders WHERE id=$folder AND generation=$generation AND NOT removed", ("folder", folder), ("generation", generation)).Count == 0) return;
+            if (!Current()) return;
             db.Run("UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=$now,activeScan=NULL WHERE id=$folder; UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen<>$scan AND NOT missing",
                 ("now", Now), ("folder", folder), ("scan", scan));
             Subtitles.Discover(db, folder, root, subtitles);
@@ -143,6 +187,41 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         }
         return sum.ToString("x16");
     }
+    // ffprobe omits optional fields in JSON output, for example codec_name on data tracks
+    // with an unknown codec, so every field except the stream index is read defensively.
+    static string? Text(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    static int? Number(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
+    static JsonElement Child(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
+    public static string? Analyze(string ffprobeJson, out string? error)
+    {
+        using var json = JsonDocument.Parse(ffprobeJson);
+        error = null;
+        var format = Child(json.RootElement, "format");
+        var streams = Child(json.RootElement, "streams") is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().ToList() : [];
+        if (!streams.Any(s => Text(s, "codec_type") == "video")) { error = "missing_video_track"; return null; }
+        return JsonSerializer.Serialize(new
+        {
+            container = Text(format, "format_name"),
+            durationMs = double.TryParse(Text(format, "duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                && double.IsFinite(seconds) ? (long?)(seconds * 1000) : null,
+            streams = streams.Select((s, position) => new
+            {
+                index = Number(s, "index") ?? position,
+                type = Text(s, "codec_type") ?? "unknown",
+                codec = Text(s, "codec_name") ?? "unknown",
+                origin = "embedded",
+                width = Number(s, "width"),
+                height = Number(s, "height"),
+                language = Text(Child(s, "tags"), "language"),
+                title = Text(Child(s, "tags"), "title"),
+                isDefault = (Number(Child(s, "disposition"), "default") ?? 0) != 0,
+                forced = (Number(Child(s, "disposition"), "forced") ?? 0) != 0
+            })
+        });
+    }
     static async Task ProcessFile(SqliteConnection db, Dictionary<string, object?> row, CancellationToken stop)
     {
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
@@ -168,28 +247,8 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             if (process.ExitCode != 0) error = "analysis_failed";
             else
             {
-                using var json = JsonDocument.Parse(output);
-                var streams = json.RootElement.GetProperty("streams").EnumerateArray().ToList();
-                if (!streams.Any(s => s.GetProperty("codec_type").GetString() == "video")) error = "missing_video_track";
-                else analysis = JsonSerializer.Serialize(new
-                {
-                    container = json.RootElement.GetProperty("format").GetProperty("format_name").GetString(),
-                    durationMs = json.RootElement.GetProperty("format").TryGetProperty("duration", out var d) ?
-                        (long?)(double.Parse(d.GetString()!, System.Globalization.CultureInfo.InvariantCulture) * 1000) : null,
-                    streams = streams.Select(s => new
-                    {
-                        index = s.GetProperty("index").GetInt32(),
-                        type = s.GetProperty("codec_type").GetString(),
-                        codec = s.GetProperty("codec_name").GetString(),
-                        origin = "embedded",
-                        width = s.TryGetProperty("width", out var width) ? (int?)width.GetInt32() : null,
-                        height = s.TryGetProperty("height", out var height) ? (int?)height.GetInt32() : null,
-                        language = s.TryGetProperty("tags", out var tags) && tags.TryGetProperty("language", out var language) ? language.GetString() : null,
-                        title = s.TryGetProperty("tags", out tags) && tags.TryGetProperty("title", out var title) ? title.GetString() : null,
-                        isDefault = s.TryGetProperty("disposition", out var flags) && flags.GetProperty("default").GetInt32() != 0,
-                        forced = s.TryGetProperty("disposition", out flags) && flags.GetProperty("forced").GetInt32() != 0
-                    })
-                });
+                try { analysis = Analyze(output, out var reason); error = reason; }
+                catch (JsonException) { error = "analysis_failed"; }
             }
         }
         using var stream = File.OpenRead(path);

@@ -18,8 +18,37 @@ function flush(){
 window.addEventListener('online',()=>flush().catch(error=>{status.textContent=error.message;}));
 async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, headers: {'Content-Type':'application/json', Authorization:'Bearer '+token}, body:JSON.stringify(body)});
-  if (!response.ok) throw new Error((await response.json()).message);
+  if (!response.ok) {
+    const problem = await response.json();
+    // The server ended this session (sign-out elsewhere, password change, demo reset or expiry).
+    if (response.status === 401 && problem.code === 'invalid_session' && token) {
+      const catalogOpen = el('login').hidden;
+      forget();
+      token = undefined;
+      // Return to the sign-in form; while a saved session is being resumed it is still shown.
+      if (catalogOpen) location.reload();
+    }
+    throw Object.assign(new Error(problem.message), {status: response.status, code: problem.code});
+  }
   return response.status === 204 ? null : response.json();
+}
+// The session is kept in this browser so that reloading the page, a discarded mobile tab or
+// a new player version does not require signing in again. Signing out removes it.
+const sessionKey = 'pacanido.session';
+function remember() { try { localStorage.setItem(sessionKey, JSON.stringify({token, username, serverId})); } catch { /* storage unavailable */ } }
+function forget() { try { localStorage.removeItem(sessionKey); } catch { /* storage unavailable */ } }
+async function resume() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(sessionKey)); } catch { return; }
+  if (!saved?.token) return;
+  const discovery = await api('/api/discovery');
+  if (discovery.serverId !== saved.serverId) { forget(); return; }
+  ({token, username, serverId} = saved);
+  try { await openCatalog(); }
+  catch (error) {
+    token = undefined;
+    if (error.code !== 'invalid_session') throw error;
+  }
 }
 function action(fn) {
   return async event => {
@@ -62,6 +91,10 @@ async function signIn(credentials, discovery) {
   serverId=discovery.serverId;
   username=credentials.username.toLowerCase();
   token=(await api('/api/login','POST',credentials)).token;
+  remember();
+  await openCatalog();
+}
+async function openCatalog() {
   preferences=await api('/api/media/preferences');
   options('libraries', await api('/api/media/libraries'), row=>row.name);
   await changeLibrary();
@@ -171,9 +204,10 @@ video.onerror = () => { status.textContent = 'Unable to play this version. Try a
 el('logout').onclick = action(async () => {
   await save();
   await api('/api/logout','POST');
+  forget();
   location.reload();
 });
-api('/api/discovery').then(({demo})=>{
+resume().catch(error=>{status.textContent=error.message;}).then(()=>api('/api/discovery')).then(({demo})=>{
   if(!demo || el('login').hidden)return;
   el('demo-login').hidden=false;
   if(location.hash==='#demo'){

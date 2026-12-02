@@ -28,8 +28,7 @@ static class VideoLifecycle
                 DELETE FROM videos WHERE id=$id
                 """, ("id", id));
             tx.Commit();
-            var assets = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
-            foreach (var row in previews) File.Delete(Path.Combine(assets, (string)row["id"]!));
+            foreach (var row in previews) Artwork.Delete((string)row["id"]!);
             return Results.NoContent();
         });
         app.MapPost(root + "/merge", (HttpContext ctx, string library, string id, MergeInput input) =>

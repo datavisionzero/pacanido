@@ -105,6 +105,8 @@ HTTPS-only Android app. Restore a working TLS proxy before reconnecting clients.
 `demo.pacanido.com.caddy` is the site fragment for the existing Caddy host. Its
 upstream is `pacanido-demo:8080` on that host's Docker network. Set the server's
 `PACANIDO_BASE_URL` to `https://demo.pacanido.com` and publish no backend port.
+Set `PACANIDO_TRUSTED_PROXIES` to the address or Docker network of that Caddy
+host, so that sign-in throttling applies per visitor and not to all of them at once.
 The HTTPS response carries HSTS. Plain HTTP API/admin/stream requests and all HTTP
 mutations return 400 without reaching the backend; browser GET/HEAD navigation
 outside those routes redirects to HTTPS. Clients must start with HTTPS: a server

@@ -23,7 +23,7 @@ static class Pairing
             tx.Commit();
             var url = (Environment.GetEnvironmentVariable("PACANIDO_BASE_URL") ?? (ctx.Request.Scheme + "://" + ctx.Request.Host)).TrimEnd('/') + "/pair.html";
             return new { device_code = secret, user_code = code, verification_uri = url, expires_in = 600, interval = 5 };
-        });
+        }).RequireRateLimiting(Server.PairingLimit);
         app.MapPost("/api/device/inspect", (HttpContext ctx, DeviceCode input) =>
         {
             using var db = store.Open();
@@ -66,7 +66,7 @@ static class Pairing
             }
             var token = Access.Token();
             db.Run("""
-                INSERT INTO sessions(token,user,id,createdAt,device) SELECT $token,id,$id,$now,$name FROM users WHERE id=$user AND active;
+                INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) SELECT $token,id,$id,$now,$name,$now FROM users WHERE id=$user AND active;
                 DELETE FROM pairing WHERE device=$key
                 """, ("user", row["user"]), ("token", Access.Digest(token)), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("name", row["name"]), ("key", key));
             tx.Commit();

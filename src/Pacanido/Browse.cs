@@ -51,6 +51,11 @@ static class Browse
         if (bool.TryParse(query["favorite"], out var favorite)) clauses.Add("coalesce(b.favorite,0)=" + Parameter(favorite));
         Filter("reaction", p => "b.reaction=" + p);
         Filter("rating", p => "(b.rating=cast(" + p + " AS INTEGER) AND " + p + "<>'null' OR b.rating IS NULL AND " + p + "='null')");
+        // The watched state is derived from played intervals. Resolve it for the library in two
+        // queries and filter in SQLite, so that paging does not load and test every video.
+        if (bool.TryParse(query["watched"], out var watched))
+            clauses.Add("v.id " + (watched ? "" : "NOT ") + "IN(SELECT value FROM json_each(" +
+                Parameter(System.Text.Json.JsonSerializer.Serialize(History.WatchedVideos(db, user, library))) + "))");
         string sort = query["sort"].ToString() switch
         {
             "" or "title" => "v.title COLLATE NOCASE",
@@ -71,15 +76,6 @@ static class Browse
             """ + " " + string.Join(" AND ", clauses) + " ORDER BY " + sort + (query["direction"] == "desc" ? " DESC" : " ASC") + ",v.id";
         var limit = Math.Clamp(int.TryParse(query["limit"], out var l) ? l : 100, 1, 500);
         var offset = Math.Max(0, int.TryParse(query["offset"], out var o) ? o : 0);
-        if (bool.TryParse(query["watched"], out var watched))
-        {
-            return db.Rows(sql, args.ToArray()).Where(r =>
-            {
-                var id = (string)r["id"]!;
-                var feedback = db.Rows("SELECT watched,watchedAt FROM feedback WHERE user=$user AND subject=$id", ("user", user), ("id", id)).FirstOrDefault();
-                return History.Watched(db, user, id, feedback) == watched;
-            }).Skip(offset).Take(limit).ToList();
-        }
         return db.Rows(sql + " LIMIT " + Parameter(limit) + " OFFSET " + Parameter(offset), args.ToArray());
     }
 }

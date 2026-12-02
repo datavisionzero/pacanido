@@ -37,9 +37,9 @@ static class Processing
         {
             using var db = store.Open();
             Access.User(ctx, db, true);
-            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media"));
+            var root = Server.MediaRoot;
             path = Path.GetFullPath(path ?? root);
-            if (!(path == root || path.StartsWith(root + "/", StringComparison.Ordinal)) || !Directory.Exists(path) || !Scanner.SafePath(path))
+            if (!Server.Inside(path, root) || !Directory.Exists(path) || !Scanner.SafePath(path))
                 throw new ApiError(400, "invalid_folder", "Select a mounted media folder.", "path");
             return Directory.EnumerateDirectories(path).Where(Scanner.SafePath).Order().Select(p => new { path = p, name = Path.GetFileName(p) }).ToArray();
         });

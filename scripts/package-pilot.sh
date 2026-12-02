@@ -1,9 +1,10 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.4}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.5}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 mkdir -p "$output"
+dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
 docker build -t "$image" .
 docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
 sh tests/provider-status.sh "$image" > "$output/provider-status-test.log"
@@ -12,6 +13,7 @@ PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$
 PACANIDO_BROWSER_TEST=1 sh tests/restore-proxy.sh "$image" > "$output/installation-test.log"
 sh tests/library-files.sh "$image" > "$output/library-files-test.log"
 sh tests/library-files-browser.sh "$image" > "$output/library-files-browser-test.log"
+sh tests/player-session.sh "$image" > "$output/player-session-test.log"
 sh tests/sdk-build.sh "$image" > "$output/sdk-test.log"
 python3 - <<'PY'
 from pathlib import Path

@@ -1,0 +1,286 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+// A server database in a temporary directory, removed after the test.
+sealed class TestStore : IDisposable
+{
+    public readonly string Directory = Path.Combine(Path.GetTempPath(), "pacanido-test-" + Guid.NewGuid().ToString("N"));
+    public readonly Database Store;
+    public TestStore() => Store = new Database(Directory);
+    public SqliteConnection Open() => Store.Open();
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        try { System.IO.Directory.Delete(Directory, true); } catch (IOException) { }
+    }
+}
+
+public class AnalysisTests
+{
+    [Fact]
+    public void StreamWithoutCodecNameIsAnalyzed()
+    {
+        // ffprobe leaves codec_name out for tracks with an unknown codec, as on phone recordings.
+        const string probe = """
+            {"streams":[
+              {"index":0,"codec_name":"h264","codec_type":"video","width":1920,"height":1080,"disposition":{"default":1,"forced":0},"tags":{"language":"und"}},
+              {"index":1,"codec_name":"aac","codec_type":"audio","disposition":{"default":1,"forced":0},"tags":{"language":"eng","title":"Stereo"}},
+              {"index":2,"codec_type":"data","codec_tag_string":"mebx"},
+              {"index":3}],
+             "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"12.345000"}}
+            """;
+        var analysis = JsonDocument.Parse(Scanner.Analyze(probe, out var error)!).RootElement;
+        Assert.Null(error);
+        Assert.Equal(12345, analysis.GetProperty("durationMs").GetInt64());
+        var streams = analysis.GetProperty("streams");
+        Assert.Equal(4, streams.GetArrayLength());
+        Assert.Equal("h264", streams[0].GetProperty("codec").GetString());
+        Assert.Equal(1920, streams[0].GetProperty("width").GetInt32());
+        Assert.True(streams[0].GetProperty("isDefault").GetBoolean());
+        Assert.Equal("Stereo", streams[1].GetProperty("title").GetString());
+        Assert.Equal("unknown", streams[2].GetProperty("codec").GetString());
+        Assert.Equal("data", streams[2].GetProperty("type").GetString());
+        Assert.Equal("unknown", streams[3].GetProperty("type").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"streams":[{"index":0,"codec_name":"aac","codec_type":"audio"}],"format":{}}""")]
+    [InlineData("""{"format":{"format_name":"mp3"}}""")]
+    [InlineData("{}")]
+    public void FileWithoutVideoTrackIsReported(string probe)
+    {
+        Assert.Null(Scanner.Analyze(probe, out var error));
+        Assert.Equal("missing_video_track", error);
+    }
+
+    [Fact]
+    public void MissingDurationIsNull()
+    {
+        var analysis = JsonDocument.Parse(Scanner.Analyze("""{"streams":[{"index":0,"codec_type":"video"}],"format":{"duration":"N/A"}}""", out _)!).RootElement;
+        Assert.Equal(JsonValueKind.Null, analysis.GetProperty("durationMs").ValueKind);
+    }
+
+    [Fact]
+    public void OsHashMatchesReferenceAlgorithm()
+    {
+        var bytes = new byte[200000];
+        new Random(7).NextBytes(bytes);
+        ulong expected = (ulong)bytes.Length;
+        foreach (var start in new[] { 0, bytes.Length - 65536 })
+            for (int i = 0; i < 65536; i += 8) expected = unchecked(expected + BitConverter.ToUInt64(bytes, start + i));
+        Assert.Equal(expected.ToString("x16"), Scanner.OsHash(new MemoryStream(bytes)));
+        Assert.Throws<InvalidDataException>(() => Scanner.OsHash(new MemoryStream(new byte[100])));
+    }
+}
+
+public class PathTests
+{
+    [Fact]
+    public void InsideRequiresWholePathSegments()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "media");
+        Assert.True(Server.Inside(root, root));
+        Assert.True(Server.Inside(Path.Combine(root, "films"), root));
+        Assert.False(Server.Inside(root + "-other", root));
+        Assert.False(Server.Inside(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), root));
+    }
+
+    [Theory]
+    [InlineData("film", "film.mkv", null, false)]
+    [InlineData("film.en", "film", "en", false)]
+    [InlineData("film.pt-BR.forced", "film", "pt-BR", true)]
+    [InlineData("film.forced", "film", null, true)]
+    public void SubtitleSuffixIsRecognized(string stem, string prefix, string? language, bool forced)
+    {
+        var result = Subtitles.Suffix(stem, prefix == "film.mkv" ? "film" : prefix);
+        Assert.Equal((language, forced), result);
+    }
+
+    [Theory]
+    [InlineData("film2.en", "film")]
+    [InlineData("film.commentary.en", "film")]
+    [InlineData("film.x", "film")]
+    public void UnrelatedSubtitleIsIgnored(string stem, string prefix) => Assert.Null(Subtitles.Suffix(stem, prefix));
+}
+
+public class DatabaseTests
+{
+    [Fact]
+    public void NewDatabaseHasCurrentSchemaAndIndexes()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        Assert.Equal((long)Database.SchemaVersion, db.Rows("PRAGMA user_version")[0]["user_version"]);
+        var indexes = db.Rows("SELECT name FROM sqlite_master WHERE type='index'").Select(r => (string)r["name"]!).ToHashSet();
+        Assert.Superset(new HashSet<string> { "files_video", "files_oshash", "previews_video", "intervals_user_file", "changes_at" }, indexes);
+        Assert.Empty(System.IO.Directory.GetFiles(test.Directory, "before-schema-*"));
+    }
+
+    [Fact]
+    public void EarlierSchemaIsBackedUpAndUpgraded()
+    {
+        using var test = new TestStore();
+        using (var db = test.Open())
+        {
+            db.Run("INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0)");
+            db.Run("INSERT INTO sessions(token,user,id,createdAt) VALUES('t','u','s',0)");
+            db.Run("INSERT INTO libraries(id,name) VALUES('lib','Library')");
+            db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES('v','lib','Title','2026-01-01')");
+            // Return to the previous layout: no session activity, no journal timestamps.
+            db.Run("DROP INDEX sessions_user; ALTER TABLE sessions DROP COLUMN lastUsed; DROP INDEX changes_at; ALTER TABLE changes DROP COLUMN at; PRAGMA user_version=10");
+        }
+        SqliteConnection.ClearAllPools();
+        var upgraded = new Database(test.Directory);
+        using var after = upgraded.Open();
+        Assert.Equal((long)Database.SchemaVersion, after.Rows("PRAGMA user_version")[0]["user_version"]);
+        Assert.Single(System.IO.Directory.GetFiles(test.Directory, "before-schema-*"));
+        // Existing sessions and journal entries start their retention period at the upgrade.
+        Assert.True((long)after.Rows("SELECT lastUsed FROM sessions")[0]["lastUsed"]! > Scanner.Now - 60);
+        Assert.Equal(0L, after.Rows("SELECT count(*) AS n FROM changes WHERE at IS NULL")[0]["n"]);
+        Assert.Equal(1L, after.Rows("SELECT count(*) AS n FROM changes WHERE id='v'")[0]["n"]);
+        // New journal entries are stamped by the recreated triggers.
+        after.Run("UPDATE videos SET revision=revision+1 WHERE id='v'");
+        Assert.True((long)after.Rows("SELECT at FROM changes ORDER BY seq DESC LIMIT 1")[0]["at"]! > Scanner.Now - 60);
+    }
+
+    [Fact]
+    public void NewerSchemaIsRefused()
+    {
+        using var test = new TestStore();
+        using (var db = test.Open()) db.Run("PRAGMA user_version=" + (Database.SchemaVersion + 1));
+        SqliteConnection.ClearAllPools();
+        Assert.Throws<InvalidOperationException>(() => new Database(test.Directory));
+    }
+}
+
+public class JournalTests
+{
+    static long Seq(SqliteConnection db) => (long)db.Rows("SELECT max(seq) AS seq FROM changes")[0]["seq"]!;
+    static void Age(SqliteConnection db) => db.Run("UPDATE changes SET at=$old", ("old", Scanner.Now - Sync.RetentionSeconds - 10));
+
+    [Fact]
+    public void CompactionKeepsLatestStateAndRejectsOlderCursors()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("INSERT INTO libraries(id,name) VALUES('lib','Library')");
+        db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES('a','lib','A','2026-01-01')");
+        long created = Seq(db);
+        db.Run("UPDATE videos SET title='A2',revision=revision+1 WHERE id='a'");
+        db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES('gone','lib','Gone','2026-01-01')");
+        db.Run("DELETE FROM videos WHERE id='gone'");
+        long old = Seq(db);
+        Age(db);
+        db.Run("UPDATE videos SET title='A3',revision=revision+1 WHERE id='a'");
+        long recent = Seq(db);
+
+        Assert.Equal(recent, Sync.Head(db, "lib", created, null));
+        Sync.Compact(db);
+
+        // Of the old range only the latest state of the surviving video remains; the deleted video is gone entirely.
+        var left = db.Rows("SELECT id,json_extract(data,'$.title') AS title FROM changes ORDER BY seq");
+        Assert.Equal(new[] { "a:A2", "a:A3" }, left.Select(r => r["id"] + ":" + r["title"]));
+        Assert.Equal(recent, Sync.Head(db, "lib", null, null));
+        Assert.Equal(recent, Sync.Head(db, "lib", 0, null));
+        // The end of the compacted range stays usable even though its own entry was removed.
+        Assert.Equal(recent, Sync.Head(db, "lib", old, null));
+        Assert.Equal(409, Assert.Throws<ApiError>(() => Sync.Head(db, "lib", created, null)).Status);
+
+        // Running again changes nothing, and recent history is never touched.
+        Sync.Compact(db);
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM changes")[0]["n"]);
+    }
+
+    [Fact]
+    public void HeadDoesNotFallBelowCompactedRange()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("INSERT INTO libraries(id,name) VALUES('lib','Library')");
+        db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES('a','lib','A','2026-01-01')");
+        db.Run("DELETE FROM videos WHERE id='a'");
+        long deleted = Seq(db);
+        Age(db);
+        Sync.Compact(db);
+        Assert.Equal(0L, db.Rows("SELECT count(*) AS n FROM changes")[0]["n"]);
+        // A snapshot taken now hands out this cursor, and it must be accepted afterwards.
+        long head = Sync.Head(db, "lib", null, null);
+        Assert.Equal(deleted, head);
+        Assert.Equal(head, Sync.Head(db, "lib", head, null));
+    }
+}
+
+public class SessionTests
+{
+    static DefaultHttpContext Request(string token)
+    {
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Headers.Authorization = "Bearer " + token;
+        return ctx;
+    }
+
+    [Fact]
+    public void IdleSessionExpiresAndActiveSessionIsRefreshed()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0)");
+        void Session(string token, long lastUsed) => db.Run("INSERT INTO sessions(token,user,id,createdAt,lastUsed) VALUES($token,'u',$id,0,$used)",
+            ("token", Access.Digest(token)), ("id", token), ("used", lastUsed));
+        Session("fresh", Scanner.Now);
+        Session("day-old", Scanner.Now - 86400);
+        Session("stale", Scanner.Now - Access.SessionIdleSeconds - 1);
+
+        Assert.Equal("u", Access.User(Request("fresh"), db));
+        Assert.Equal("u", Access.User(Request("day-old"), db));
+        Assert.True((long)db.Rows("SELECT lastUsed FROM sessions WHERE id='day-old'")[0]["lastUsed"]! > Scanner.Now - 60);
+        Assert.Equal(401, Assert.Throws<ApiError>(() => Access.User(Request("stale"), db)).Status);
+        Assert.Empty(db.Rows("SELECT 1 FROM sessions WHERE id='stale'"));
+
+        db.Run("UPDATE sessions SET lastUsed=$old WHERE id='fresh'", ("old", Scanner.Now - Access.SessionIdleSeconds - 1));
+        Access.PurgeSessions(db);
+        Assert.Equal(new[] { "day-old" }, db.Rows("SELECT id FROM sessions").Select(r => (string)r["id"]!));
+    }
+}
+
+public class WatchedTests
+{
+    [Fact]
+    public void LibraryWideResultMatchesPerVideoRule()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("""
+            INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0),('other','other','x',0);
+            INSERT INTO libraries(id,name) VALUES('lib','Library'),('lib2','Second');
+            INSERT INTO folders(id,library,path) VALUES('d','lib','/media/a'),('d2','lib2','/media/b');
+            """);
+        void Video(string id, string library = "lib")
+        {
+            db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES($id,$lib,$id,'2026-01-01')", ("id", id), ("lib", library));
+            db.Run("INSERT INTO files(id,folder,rel,size,modified,observed,video,analysis) VALUES($file,$folder,$file,1,1,1,$id,'{\"durationMs\":1000}')",
+                ("id", id), ("file", id + "-file"), ("folder", library == "lib" ? "d" : "d2"));
+        }
+        void Played(string video, long start, long end, long at = 10, string user = "u") =>
+            db.Run("INSERT INTO intervals VALUES($user,$file,'session',$start,$end,$at)", ("user", user), ("file", video + "-file"), ("start", start), ("end", end), ("at", at));
+        Video("complete"); Played("complete", 0, 500); Played("complete", 400, 950);
+        Video("partial"); Played("partial", 0, 500); Played("partial", 100, 400);
+        Video("flagged"); db.Run("INSERT INTO feedback(user,subject,watched,watchedAt) VALUES('u','flagged',1,5)");
+        Video("reset"); Played("reset", 0, 1000, at: 10); db.Run("INSERT INTO feedback(user,subject,watched,watchedAt) VALUES('u','reset',0,20)");
+        Video("again"); Played("again", 0, 1000, at: 30); db.Run("INSERT INTO feedback(user,subject,watched,watchedAt) VALUES('u','again',0,20)");
+        Video("theirs"); Played("theirs", 0, 1000, user: "other");
+        Video("elsewhere", "lib2"); Played("elsewhere", 0, 1000);
+        Video("untouched");
+
+        var all = History.WatchedVideos(db, "u", "lib");
+        Assert.Equal(new[] { "again", "complete", "flagged" }, all.Order());
+        foreach (var row in db.Rows("SELECT id FROM videos WHERE library='lib'"))
+        {
+            var id = (string)row["id"]!;
+            var feedback = db.Rows("SELECT watched,watchedAt FROM feedback WHERE user='u' AND subject=$id", ("id", id)).FirstOrDefault();
+            Assert.Equal(History.Watched(db, "u", id, feedback), all.Contains(id));
+        }
+    }
+}

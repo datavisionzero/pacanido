@@ -4,9 +4,8 @@ static class Folders
 {
     public static string Check(string path)
     {
-        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media"));
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        if (!(full == root || full.StartsWith(root + "/", StringComparison.Ordinal)) || !Directory.Exists(full) || !Scanner.SafePath(full))
+        if (!Server.Inside(full, Server.MediaRoot) || !Directory.Exists(full) || !Scanner.SafePath(full))
             throw new ApiError(400, "invalid_folder", "Select a readable mounted media folder.", "path");
         return full;
     }
@@ -23,7 +22,7 @@ static class Folders
             if (exclusions.Any(x => x.Split('/').Any(p => p is "" or "." or ".."))) throw new ApiError(400, "invalid_exclusion", "Use paths relative to the selected folder.", "exclude");
             if (db.Rows("SELECT path FROM folders WHERE library=$lib AND NOT removed AND id IS NOT $id", ("lib", library), ("id", id)).Any(r =>
             {
-                var other = (string)r["path"]!; return path == other || path.StartsWith(other + "/") || other.StartsWith(path + "/");
+                var other = (string)r["path"]!; return Server.Inside(path, other) || Server.Inside(other, path);
             })) throw new ApiError(409, "overlapping_folders", "Select distinct, non-overlapping folders.", "path");
             if (ctx.Request.Method == "PUT")
                 db.Run("""
@@ -65,7 +64,7 @@ static class Folders
             db.Run("DELETE FROM playback WHERE file IN " + files + "; DELETE FROM progress WHERE file IN " + files + "; DELETE FROM intervals WHERE file IN " + files +
                 "; DELETE FROM files WHERE id IN " + files + "; DELETE FROM feedback WHERE subject IN " + videos +
                 "; DELETE FROM feedback WHERE subject IN(SELECT id FROM records WHERE library=$lib); DELETE FROM playlists WHERE library=$lib; DELETE FROM previews WHERE video IN " + videos +
-                "; DELETE FROM videos WHERE library=$lib; DELETE FROM records WHERE library=$lib; DELETE FROM staged WHERE library=$lib; DELETE FROM changes WHERE library=$lib; DELETE FROM retries WHERE library=$lib; DELETE FROM folders WHERE library=$lib; DELETE FROM providerAccess WHERE library=$lib; DELETE FROM userAccess WHERE library=$lib; DELETE FROM libraries WHERE id=$lib", ("lib", library));
+                "; DELETE FROM videos WHERE library=$lib; DELETE FROM records WHERE library=$lib; DELETE FROM staged WHERE library=$lib; DELETE FROM changes WHERE library=$lib; DELETE FROM journal WHERE library=$lib;DELETE FROM retries WHERE library=$lib; DELETE FROM folders WHERE library=$lib; DELETE FROM providerAccess WHERE library=$lib; DELETE FROM userAccess WHERE library=$lib; DELETE FROM libraries WHERE id=$lib", ("lib", library));
             tx.Commit();
             foreach (var row in assets) Artwork.Delete((string)row["id"]!);
             return Results.NoContent();

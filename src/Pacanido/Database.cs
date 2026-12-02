@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
+    public const int SchemaVersion = 11;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -13,11 +14,11 @@ sealed class Database
         }.ToString();
         using var db = Open();
         var version = (long)db.Rows("PRAGMA user_version")[0]["user_version"]!;
-        if (version > 10) throw new InvalidOperationException("The database requires a newer server.");
-        var legacy = version < 10 && db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='installation'").Count > 0;
+        if (version > SchemaVersion) throw new InvalidOperationException("The database requires a newer server.");
+        var legacy = version < SchemaVersion && db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='installation'").Count > 0;
         if (legacy)
         {
-            var backupPath = Path.Combine(directory, "before-schema-10-" + Guid.NewGuid().ToString("N") + ".sqlite");
+            var backupPath = Path.Combine(directory, "before-schema-" + SchemaVersion + "-" + Guid.NewGuid().ToString("N") + ".sqlite");
             using var backup = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath }.ToString());
             backup.Open();
             db.BackupDatabase(backup);
@@ -26,6 +27,8 @@ sealed class Database
         using var tx = db.BeginTransaction();
         if (legacy)
         {
+            // Column additions are idempotent, so an upgrade from any earlier schema
+            // converges on the current definition. Data steps follow below by version.
             void AddColumn(string table, string column, string definition)
             {
                 if (!db.Rows("PRAGMA table_info(" + table + ")").Any(r => (string?)r["name"] == column))
@@ -64,9 +67,11 @@ sealed class Database
             db.Run("UPDATE sessions SET id=lower(hex(randomblob(16))) WHERE id IS NULL");
             AddColumn("files", "shaError", "TEXT");
             AddColumn("files", "missingSince", "INTEGER");
+            AddColumn("sessions", "lastUsed", "INTEGER");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='changes'").Count > 0) AddColumn("changes", "at", "INTEGER");
         }
+        db.Run("PRAGMA user_version=" + SchemaVersion);
         db.Run("""
-            PRAGMA user_version=10;
             CREATE TABLE IF NOT EXISTS installation(id TEXT PRIMARY KEY);
             INSERT INTO installation SELECT $id WHERE NOT EXISTS (SELECT 1 FROM installation);
             CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -88,7 +93,7 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,paused INTEGER NOT NULL,concurrency INTEGER NOT NULL);
             INSERT OR IGNORE INTO worker VALUES(1,0,1);
             CREATE TABLE IF NOT EXISTS pairing(device TEXT PRIMARY KEY,code TEXT UNIQUE NOT NULL,name TEXT NOT NULL,expires INTEGER NOT NULL,user TEXT REFERENCES users ON DELETE CASCADE,lastPoll INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users,id TEXT UNIQUE NOT NULL,createdAt INTEGER NOT NULL,device TEXT);
+            CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users,id TEXT UNIQUE NOT NULL,createdAt INTEGER NOT NULL,device TEXT,lastUsed INTEGER);
             CREATE TABLE IF NOT EXISTS recovery(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,code TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL,active INTEGER NOT NULL DEFAULT 1,lastUsed INTEGER);
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, owner TEXT REFERENCES providers, definition TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1);
@@ -113,9 +118,34 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS intervals(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files,session TEXT NOT NULL,startMs INTEGER NOT NULL,endMs INTEGER NOT NULL,actionAt INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
+            CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
+            CREATE INDEX IF NOT EXISTS files_video ON files(video);
+            CREATE INDEX IF NOT EXISTS files_oshash ON files(oshash);
+            CREATE INDEX IF NOT EXISTS files_sha256 ON files(sha256,size);
+            CREATE INDEX IF NOT EXISTS videos_library ON videos(library);
+            CREATE INDEX IF NOT EXISTS records_library_kind ON records(library,kind);
+            CREATE INDEX IF NOT EXISTS associations_record ON associations(record);
+            CREATE INDEX IF NOT EXISTS previews_video ON previews(video);
+            CREATE INDEX IF NOT EXISTS previews_source ON previews(sourceFile);
+            CREATE INDEX IF NOT EXISTS sprites_file ON sprites(file);
+            CREATE INDEX IF NOT EXISTS entries_playlist ON entries(playlist);
+            CREATE INDEX IF NOT EXISTS entries_video ON entries(video);
+            CREATE INDEX IF NOT EXISTS playlists_user ON playlists(user,library);
+            CREATE INDEX IF NOT EXISTS intervals_user_file ON intervals(user,file);
+            CREATE INDEX IF NOT EXISTS intervals_file ON intervals(file);
+            CREATE INDEX IF NOT EXISTS progress_file ON progress(file);
+            CREATE INDEX IF NOT EXISTS trackChoices_file ON trackChoices(file);
+            CREATE INDEX IF NOT EXISTS playback_session ON playback(session);
+            CREATE INDEX IF NOT EXISTS playback_file ON playback(file);
+            CREATE INDEX IF NOT EXISTS subtitleTickets_session ON subtitleTickets(session);
+            CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user);
+            CREATE INDEX IF NOT EXISTS feedback_subject ON feedback(subject);
             """, ("id", Guid.NewGuid().ToString()));
         if (legacy) db.Run("REINDEX NOCASE");
         Sync.Initialize(db);
+        // Data steps, keyed on the schema version the database is upgraded from.
+        if (legacy && version < 11)
+            db.Run("UPDATE sessions SET lastUsed=$now WHERE lastUsed IS NULL; UPDATE changes SET at=$now WHERE at IS NULL", ("now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         tx.Commit();
     }
     public SqliteConnection Open()

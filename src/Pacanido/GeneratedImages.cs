@@ -4,7 +4,9 @@ using System.Text.Json;
 
 static class GeneratedImages
 {
-    public static async Task RunOne(SqliteConnection db, CancellationToken cancel)
+    const int Columns = 4, Rows = 4, TileWidth = 160, TileHeight = 90;
+    // Returns whether there was work, so the scanner can poll less often when idle.
+    public static async Task<bool> RunOne(SqliteConnection db, CancellationToken cancel)
     {
         var row = db.Rows("""
             SELECT f.*,d.path,d.library AS libraryId,CASE WHEN l.previewEnabled AND NOT EXISTS(SELECT 1 FROM previews WHERE video=f.video)
@@ -17,7 +19,7 @@ static class GeneratedImages
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='sprites')))
             ORDER BY f.id LIMIT 1
             """).FirstOrDefault();
-        if (row == null) return;
+        if (row == null) return false;
         using var activity = Scanner.TrackProcessing((string)row["id"]!, (string)row["libraryId"]!);
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
         var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
@@ -25,6 +27,7 @@ static class GeneratedImages
         var output = Path.Combine(directory, id);
         var step = (string)row["step"]!;
         var published = false;
+        var frames = new List<string>();
         try
         {
             bool Current()
@@ -32,22 +35,36 @@ static class GeneratedImages
                 var info = new FileInfo(path);
                 return info.Exists && Scanner.SafePath(path) && info.Length == (long)row["size"]! && info.LastWriteTimeUtc.Ticks == (long)row["modified"]!;
             }
-            if (!Current()) return;
+            if (!Current()) return true;
             using var analysis = JsonDocument.Parse((string)row["analysis"]!);
             long duration = analysis.RootElement.GetProperty("durationMs").GetInt64();
-            var args = new List<string> { "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "1" };
-            if (step == "preview") args.AddRange(["-ss", (duration * .0002).ToString(CultureInfo.InvariantCulture)]);
-            args.AddRange(["-i", path, "-an", "-sn", "-vf"]);
             long interval = Math.Max(1000, (duration + 15) / 16);
-            string filter = step == "preview" ? "scale='min(1280,iw)':-2" :
-                $"fps=1000/{interval},scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=4x4";
-            args.AddRange([filter, "-frames:v", "1", "-threads", "1", "-c:v", "mjpeg", "-f", "image2", output]);
-            await Artwork.Tool("ffmpeg", args.ToArray(), cancel);
+            int count = (int)Math.Clamp((duration + interval - 1) / interval, 1, Columns * Rows);
+            // Seek before the input so that only the frame at the requested position is decoded.
+            Task Frame(long positionMs, string filter, string target) => Artwork.Tool("ffmpeg", ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "1",
+                "-ss", (positionMs / 1000.0).ToString(CultureInfo.InvariantCulture), "-i", path, "-an", "-sn", "-vf", filter,
+                "-frames:v", "1", "-threads", "1", "-c:v", "mjpeg", "-f", "image2", target], cancel, 120);
+            if (step == "preview") await Frame(duration / 5, "scale='min(1280,iw)':-2", output);
+            else
+            {
+                // One seek per tile keeps the cost independent of the running time; decoding the
+                // whole file to sample it does not finish within the time limit for long videos.
+                var tile = $"scale={TileWidth}:{TileHeight}:force_original_aspect_ratio=decrease,pad={TileWidth}:{TileHeight}:(ow-iw)/2:(oh-ih)/2";
+                for (int i = 0; i < count; i++)
+                {
+                    var frame = $"{output}-{i:00}.jpg";
+                    frames.Add(frame);
+                    await Frame(Math.Min(i * interval, Math.Max(0, duration - 1000)), tile, frame);
+                    if (!File.Exists(frame)) throw new InvalidDataException("No frame at " + i * interval + " ms.");
+                }
+                await Artwork.Tool("ffmpeg", ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "1", "-f", "image2", "-framerate", "1",
+                    "-start_number", "0", "-i", output + "-%02d.jpg", "-vf", $"tile={Columns}x{Rows}:nb_frames={count}", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2", output], cancel, 120);
+            }
             var dimensions = await Artwork.Tool("ffprobe", ["-v", "error", "-show_entries", "stream=width,height", "-of", "json", output], cancel);
             using var parsed = JsonDocument.Parse(dimensions);
             var stream = parsed.RootElement.GetProperty("streams")[0];
             using var tx = db.BeginTransaction();
-            if (!Current() || db.Rows("SELECT id FROM files WHERE id=$file AND video=$video AND NOT missing", ("file", row["id"]), ("video", row["video"])).Count == 0) return;
+            if (!Current() || db.Rows("SELECT id FROM files WHERE id=$file AND video=$video AND NOT missing", ("file", row["id"]), ("video", row["video"])).Count == 0) return true;
             if (step == "preview")
             {
                 published = db.Run("""
@@ -58,14 +75,14 @@ static class GeneratedImages
             }
             else
             {
-                var tiles = Enumerable.Range(0, (int)Math.Min(16, (duration + interval - 1) / interval)).Select(i => new
+                var tiles = Enumerable.Range(0, count).Select(i => new
                 {
                     startMs = i * interval,
                     endMs = Math.Min(duration, (i + 1) * interval),
-                    x = i % 4 * 160,
-                    y = i / 4 * 90,
-                    width = 160,
-                    height = 90
+                    x = i % Columns * TileWidth,
+                    y = i / Columns * TileHeight,
+                    width = TileWidth,
+                    height = TileHeight
                 });
                 db.Run("INSERT INTO sprites(id,file,map) VALUES($id,$file,$map)", ("id", id), ("file", row["id"]), ("map", JsonSerializer.Serialize(tiles)));
                 published = true;
@@ -76,7 +93,12 @@ static class GeneratedImages
         {
             db.Run("INSERT OR REPLACE INTO imageErrors VALUES($file,$step,$reason)", ("file", row["id"]), ("step", step), ("reason", ex.Message));
         }
-        finally { if (!published) File.Delete(output); }
+        finally
+        {
+            foreach (var frame in frames) File.Delete(frame);
+            if (!published) File.Delete(output);
+        }
+        return true;
     }
     public static void Map(WebApplication app, Database store)
     {

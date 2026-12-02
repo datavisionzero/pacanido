@@ -23,11 +23,25 @@ static class Access
     }
     public static string User(HttpContext ctx, SqliteConnection db, bool admin = false)
     {
-        var row = db.Rows("SELECT u.id,u.admin FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=$token", ("token", Credential(ctx))).FirstOrDefault()
+        var token = Credential(ctx);
+        var row = db.Rows("SELECT u.id,u.admin,coalesce(s.lastUsed,s.createdAt) AS lastUsed FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=$token AND u.active", ("token", token)).FirstOrDefault()
             ?? throw new ApiError(401, "invalid_session", "Please sign in again.");
+        var lastUsed = (long)row["lastUsed"]!;
+        if (lastUsed <= Scanner.Now - SessionIdleSeconds)
+        {
+            db.Run("DELETE FROM sessions WHERE token=$token", ("token", token));
+            throw new ApiError(401, "invalid_session", "Please sign in again.");
+        }
+        // Refresh at most hourly so that ordinary requests stay read-only.
+        if (lastUsed <= Scanner.Now - 3600) db.Run("UPDATE sessions SET lastUsed=$now WHERE token=$token", ("now", Scanner.Now), ("token", token));
         if (admin && (long)row["admin"]! == 0) throw Forbidden();
         return (string)row["id"]!;
     }
+    // A session ends after this long without use. Playback tickets belong to the session and end with it.
+    public const long SessionIdleSeconds = 90 * 86400;
+    public static void PurgeSessions(SqliteConnection db) =>
+        db.Run("DELETE FROM sessions WHERE coalesce(lastUsed,createdAt)<=$limit; DELETE FROM attempts WHERE retryAfter<$now-3600",
+            ("limit", Scanner.Now - SessionIdleSeconds), ("now", Scanner.Now));
     public static string Provider(HttpContext ctx, SqliteConnection db)
     {
         var row = db.Rows("SELECT id FROM providers WHERE active AND token=$token", ("token", Credential(ctx))).FirstOrDefault()
@@ -79,7 +93,7 @@ static class Access
         }
         foreach (var key in keys) db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
         var token = Token();
-        db.Run("INSERT INTO sessions VALUES($token,$user,$id,$now,$device)", ("token", Digest(token)), ("user", row["id"]), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", input.DeviceName));
+        db.Run("INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) VALUES($token,$user,$id,$now,$device,$now)", ("token", Digest(token)), ("user", row["id"]), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", input.DeviceName));
         tx.Commit();
         return token;
     }
