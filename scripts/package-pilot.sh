@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.1}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.2}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 mkdir -p "$output"
 docker build -t "$image" .

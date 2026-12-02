@@ -18,3 +18,12 @@ Candidate **0.1.0-rc.1**, Linux x86-64, 30 November 2026. Acceptance uses a fres
 | Release files | The release runner validates the sample hashes and schema, compares the running OpenAPI document with the checked-in contract, and exports the x86-64 image, developer kit and SHA-256 checksums. The ARM64 image is packaged separately. |
 
 The acceptance artifacts and logs live in `dist/pilot`. Run `sh scripts/package-pilot.sh` for the x86-64 release and `sh scripts/package-arm64.sh` for the ARM64 archive. The ARM64 smoke check used BuildKit's emulator for FFprobe startup, .NET runtime discovery and first administrator creation. Physical ARM64 hardware and public registry publication are outside the pilot run.
+
+## Release candidate 0.1.0-rc.2 — 2 December 2026
+
+This candidate includes the administration and player UI updates, Bildfenster branding, Android-compatible Kotlin integration, and home HTTPS deployment instructions added since rc.1. SDK packages retain their independently published versions.
+
+Fresh Linux x86-64 release validation passed Chromium administration (including mobile navigation), Direct Play and cross-device resume, demo reset and isolation, subtitles and sprites, device pairing and recovery, and backup/restore with reverse-proxy range playback. The separate HTTPS test passed secure cookies, CSRF enforcement and logout. ARM64 .NET runtime discovery and FFprobe startup passed under QEMU; physical ARM64 hardware was not tested.
+
+Reproduce with `sh scripts/package-pilot.sh`, `sh tests/admin-browser.sh`, `sh tests/https.sh` and `sh scripts/package-arm64.sh`. The release attaches offline images for both architectures, the developer kit, the OpenAPI contract and SHA-256 manifests. Back up the entire stopped data volume before upgrading.
+Provider and playback examples for .NET, TypeScript, Swift and Kotlin passed against the rc.2 image. The exported OpenAPI contract now includes the existing demoAdminPreview discovery field.

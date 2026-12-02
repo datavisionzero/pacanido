@@ -1,6 +1,6 @@
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.1
+    image: pacanido:0.1.0-rc.2
     build: .
     ports:
       - "127.0.0.1:8080:8080"

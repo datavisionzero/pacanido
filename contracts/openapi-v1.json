@@ -21,7 +21,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfObjectAndstringAndDictionaryOfstringAndObject"
+                  "$ref": "#/components/schemas/AnonymousTypeOfObjectAndstringAndbooleanAndDictionaryOfstringAndObject"
                 }
               }
             }
@@ -3480,10 +3480,11 @@
           }
         }
       },
-      "AnonymousTypeOfObjectAndstringAndDictionaryOfstringAndObject": {
+      "AnonymousTypeOfObjectAndstringAndbooleanAndDictionaryOfstringAndObject": {
         "required": [
           "serverId",
           "version",
+          "demoAdminPreview",
           "demo"
         ],
         "type": "object",
@@ -3494,6 +3495,9 @@
               "null",
               "string"
             ]
+          },
+          "demoAdminPreview": {
+            "type": "boolean"
           },
           "demo": {
             "type": [

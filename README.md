@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.1 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.2 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.1) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.2) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.1
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.1 pacanido:0.1.0-rc.1
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.2
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.2 pacanido:0.1.0-rc.2
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -39,7 +39,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.1 .
+docker build -t pacanido:0.1.0-rc.2 .
 sh tests/docker-playback.sh
 ```
 
