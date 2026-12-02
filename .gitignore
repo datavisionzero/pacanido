@@ -1,6 +1,8 @@
 **/bin/
 **/obj/
 /data/
+.env.https
+.secrets/
 node_modules/
 
 __pycache__/

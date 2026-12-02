@@ -31,5 +31,5 @@ docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$o
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
 tar --exclude=node_modules --exclude=.build --exclude=.gradle --exclude=.kotlin --exclude=build --exclude=bin --exclude=obj --exclude=__pycache__ -czf "$output/pacanido-developer-kit.tar.gz" \
-    LICENSE README.md ACCEPTANCE.md VISION.md Dockerfile .dockerignore compose.yaml contracts samples sdk examples tests scripts deploy src web
+    LICENSE README.md ACCEPTANCE.md VISION.md Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples tests scripts deploy src web
 (cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json > SHA256SUMS)

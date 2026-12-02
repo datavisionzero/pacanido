@@ -1,0 +1,14 @@
+# Dedicated public demo; the upstream is reachable only on the Docker network.
+demo.pacanido.com {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy pacanido-demo:8080
+}
+
+http://demo.pacanido.com {
+	@navigation {
+		method GET HEAD
+		not path /api /api/* /admin /admin/* /streams /streams/* /subtitle-streams /subtitle-streams/*
+	}
+	redir @navigation https://demo.pacanido.com{uri} 308
+	respond "HTTPS is required. Use https://demo.pacanido.com" 400
+}

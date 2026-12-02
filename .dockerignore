@@ -3,6 +3,8 @@
 **/obj
 **/node_modules
 data
+.env.https
+.secrets
 sdk
 tests
 samples

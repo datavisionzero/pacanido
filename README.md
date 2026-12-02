@@ -22,7 +22,7 @@ docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 
 Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. Create a viewer account and a provider. Copy the provider key when it appears. Under access, give the viewer read access and the provider read and write access to Signals. The administrator has separate library grants.
 
-The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. The Compose port is bound to loopback. For access from other devices configure the port binding and set `PACANIDO_BASE_URL` to the address those devices can reach.
+The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. The Compose port is bound to loopback for local administration. For phones and other devices use [HTTPS at home](deploy/caddy/README.md): the supplied Docker/Caddy configuration obtains certificates through Cloudflare DNS without router port forwarding. A Tailscale alternative is also documented. Set `PACANIDO_BASE_URL` to the external HTTPS origin and keep the backend HTTP port private.
 
 ## Import the sample and play it
 
@@ -60,6 +60,8 @@ Use `examples/export-sidecar.py` to write a video document and download its refe
 ## Reverse proxy
 
 [The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
+
+For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the loopback Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
 
 ## Package and test a candidate
 The [pilot acceptance record](ACCEPTANCE.md) describes the tested scenarios and the release artifacts.
