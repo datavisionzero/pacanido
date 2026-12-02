@@ -27,3 +27,11 @@ Fresh Linux x86-64 release validation passed Chromium administration (including 
 
 Reproduce with `sh scripts/package-pilot.sh`, `sh tests/admin-browser.sh`, `sh tests/https.sh` and `sh scripts/package-arm64.sh`. The release attaches offline images for both architectures, the developer kit, the OpenAPI contract and SHA-256 manifests. Back up the entire stopped data volume before upgrading.
 Provider and playback examples for .NET, TypeScript, Swift and Kotlin passed against the rc.2 image. The exported OpenAPI contract now includes the existing demoAdminPreview discovery field.
+
+## Release candidate 0.1.0-rc.3 — 2 December 2026
+
+Adds an administrator file browser with search, folder/status filters, pagination, hashes and direct previews of unassigned files. Cleanup previews confirmed-missing, unassigned entries, protects linked records and playback data, requires explicit confirmation, and rechecks the signed snapshot and filesystem before database-only deletion. The sync journal lookup index is now created automatically for large-library startup.
+
+The isolated `sh tests/library-files.sh` checks authorization and CSRF, literal and hash search, pagination, byte-range previews, changed file content, cross-library isolation, protected references, stale previews, returning files, unavailable folders, FK integrity, tombstones and unchanged media. The fixture never mounts production data. `sh tests/library-files-browser.sh` exercises the end-to-end file browser and cleanup after a folder-root change; set `PACANIDO_BROWSER_ARTIFACTS` to retain desktop/mobile screenshots.
+
+Validation passed on Linux x86-64: the new inventory/cleanup API suite and desktop/mobile browser flow (WebM playback, cancellation and confirmed cleanup), existing administration, HTTPS, playback/restore and all four SDK provider/player examples. ARM64 runtime discovery and FFprobe startup passed under emulation; physical ARM64 hardware was not tested. Cleanup is not run automatically during deployment.

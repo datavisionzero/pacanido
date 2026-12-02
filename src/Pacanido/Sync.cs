@@ -9,6 +9,7 @@ static class Sync
             CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT);
             CREATE INDEX IF NOT EXISTS changes_library_seq ON changes(library,seq);
             CREATE INDEX IF NOT EXISTS changes_history ON changes(library,kind,id,seq);
+            CREATE INDEX IF NOT EXISTS changes_id_library ON changes(id,library);
             """);
         void Track(string table, string kind, string library, string data, string? when = null)
         {

@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.2 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.3 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.2) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.3) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.2
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.2 pacanido:0.1.0-rc.2
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.3
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.3 pacanido:0.1.0-rc.3
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -39,13 +39,19 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.2 .
+docker build -t pacanido:0.1.0-rc.3 .
 sh tests/docker-playback.sh
 ```
 
 This creates an isolated container with a temporary writable layer and the sample media mounted read-only. It tests access grants, the sample provider, two versions, a byte-range request, resume from another login, logout revocation, demo playback, the scheduled demo reset, isolation from the regular user's playlist and disabling demo mode. Allow about two minutes. Test passwords are generated for each run.
 
 On a dedicated demo server, set `PACANIDO_DEMO_ADMIN_PREVIEW=true` to let the active demo account view the administration console. This exposes the server-wide status, including account names, folder paths and processing errors, to demo visitors. The console offers a one-click demo login. Administrator privileges are still required for configuration changes.
+
+## Browse and clean up library files
+
+Open a library in the administration console and select **Files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.
+
+**Clean up missing files** previews obsolete database entries before asking for confirmation. Cleanup only removes confirmed-missing, unassigned entries without protected references or playback data. Unavailable folders and scans in progress block their entries from cleanup. If the candidates change, refresh the preview before confirming. Source files on the media share are never deleted. This is a manual operation; updating the server does not run cleanup.
 
 ## Backup and restore
 

@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 
 const paths={
+  file:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6', search:'M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14m5 12 6 6', play:'m8 4 12 8-12 8z',
   login:'M13 4h7v16h-7M3 12h12m-5-5 5 5-5 5', add:'M12 5v14M5 12h14', role:'M4 16v4h4L20 8l-4-4zM13 7l4 4',
   key:'M14 4a5 5 0 1 1-2 9l-6 6H3v-3l7-7a5 5 0 0 1 4-5zM16 7h.01',
   more:'M4 12h2m5 0h2m5 0h2', save:'m4 12 5 5L20 6', close:'m6 6 12 12M18 6 6 18',

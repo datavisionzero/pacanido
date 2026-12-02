@@ -6,10 +6,11 @@ import {Action,Button,Glyph,Tabs} from './actions.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
+import {LibraryFiles} from './files.jsx';
 
 const pages={libraries:'Libraries',users:'Users',providers:'Providers',system:'System'};
 const sections={
-  libraries:{overview:'Overview',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
+  libraries:{overview:'Overview',files:'Files',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'API keys'},
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
@@ -61,7 +62,7 @@ function resolve(route,state){
   const entity=state[page].find(row=>row.id===id);
   if(!entity)return none;
   if(page==='libraries'&&child==='setup')return {page,id,entity,tab:'setup',valid:true,view:'list',drawer:'setup'};
-  const tab=page==='libraries'&&child==='inventory'?'overview':child||Object.keys(sections[page])[0];
+  const tab=page==='libraries'&&child==='inventory'?'files':child||Object.keys(sections[page])[0];
   if(!Object.hasOwn(sections[page],tab))return none;
   return detailPages.has(page)?{page,id,entity,tab,valid:true,view:'page'}:{page,id,entity,tab,valid:true,view:'list',drawer:'edit'};
 }
@@ -133,7 +134,7 @@ function Console(){
   function closeMenu(){setMenuOpen(false);menuButton.current?.focus();}
   const props={state,api,run,report,busy};
   const tabsFor=(base,current)=>sections[page]&&<Tabs label={entity?entity.name+' sections':pages[page]+' sections'} current={current}
-    items={Object.entries(sections[page]).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
+    items={Object.entries(sections[page]).filter(([slug])=>!(state.readOnly&&page==='libraries'&&slug==='files')).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
   const access=entity&&page==='libraries'&&<AccessList lib={entity} state={state}
     save={async(kind,account,value)=>{
       try{await api('libraries/'+id+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'});report('Access updated.');await refresh();}
@@ -171,7 +172,7 @@ function Console(){
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
-      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
+      <div className={'stack'+(tab==='files'?' files-stack':'')}>{{overview:<Overview state={state} lib={entity}/>,files:state.readOnly?<p className="callout">File inspection is available to administrators.</p>:<LibraryFiles key={id} lib={entity} api={api} onChanged={refresh} report={report}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
         access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
     return <>
       <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>Providers</a><h1>{entity.name}</h1></header>

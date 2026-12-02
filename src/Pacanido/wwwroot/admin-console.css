@@ -111,6 +111,114 @@ fieldset:disabled :is(input, select, textarea) { opacity: .7 }
 .editor .segmented { grid-column: 1; grid-row: auto; justify-self: start }
 
 /* Tables */
+.files-stack { max-width: 76rem }
+.file-browser { min-width: 0 }
+.file-browser-heading { align-items: flex-start; margin-bottom: 1.5rem }
+.file-browser-heading h2 { font-size: 1.3rem; letter-spacing: -.025em }
+.file-browser-heading p { max-width: 40rem; margin: .45rem 0 0; font-size: .94rem }
+.file-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.5rem }
+button.file-summary-item { display: grid; justify-items: start; gap: .65rem; padding: 1.15rem 1.25rem; border: 1px solid var(--line); background: var(--surface); color: var(--text); text-align: left; border-radius: 10px }
+button.file-summary-item:hover, button.file-summary-item.selected { background: var(--accent-soft); border-color: var(--accent) }
+.file-summary-item span { color: var(--muted); font-size: .85rem; font-weight: 500 }
+.file-summary-item strong { font-size: clamp(1.6rem, 3vw, 2.15rem); line-height: 1.1; letter-spacing: -.04em; font-weight: 650; font-variant-numeric: tabular-nums }
+.file-summary-item.selected span { color: var(--accent) }
+.file-toolbar { display: grid; grid-template-columns: minmax(12rem, 1.6fr) minmax(9rem, .8fr) minmax(10rem, 1fr) auto; align-items: end; gap: .75rem; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+.file-toolbar label { min-width: 0; margin: 0; font-size: .82rem; color: var(--muted) }
+.file-toolbar :is(input, select) { margin: .4rem 0 0; width: 100%; max-width: 100%; min-height: 42px; font-size: .92rem }
+.file-search > div { position: relative }
+.file-search svg { position: absolute; top: 50%; left: .7rem; transform: translateY(-35%); width: 18px; pointer-events: none }
+.file-search input { padding-left: 2.25rem }
+.file-results-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; min-height: 3.75rem; font-size: .85rem }
+.file-results-heading p { margin: 0; font-weight: 600 }
+.file-results-heading > span { color: var(--muted) }
+.file-table-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+.file-table-wrap[aria-busy=true] { opacity: .55 }
+.file-table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left }
+.file-table thead th { padding: .8rem 1rem; color: var(--muted); font-size: .8rem; font-weight: 550; background: var(--surface); border-bottom: 1px solid var(--line) }
+.file-table thead th:first-child { width: 43% }
+.file-table thead th:nth-child(2) { width: 16% }
+.file-table thead th:nth-child(3) { width: 16% }
+.file-table thead th:nth-child(4) { width: 15% }
+.file-table thead th:last-child { width: 10% }
+.file-table tbody th, .file-table tbody td { border-bottom: 1px solid var(--line); padding: .9rem 1rem; font-size: .85rem; vertical-align: middle; overflow-wrap: anywhere }
+.file-table tbody th { padding: 0 .4rem }
+.file-table tbody tr:last-child > * { border-bottom: 0 }
+.file-table tbody tr:hover { background: var(--surface) }
+button.file-name { width: 100%; min-width: 0; display: flex; gap: .75rem; align-items: center; background: transparent; padding: .9rem .6rem; color: var(--text); text-align: left; border-radius: 6px }
+button.file-name:hover { background: var(--raised) }
+.file-name > span:nth-child(2) { flex: 1; min-width: 0 }
+.file-name strong { display: block; font-size: .92rem; font-weight: 600; overflow-wrap: anywhere }
+.file-name > svg { flex: none; width: 15px; color: var(--muted) }
+.file-table small { display: block; margin-top: .25rem; color: var(--muted); font-size: .77rem; font-weight: 400; overflow-wrap: anywhere }
+.file-symbol { display: inline-grid; flex: none; place-items: center; height: 38px; width: 34px; border-radius: 7px; color: var(--accent); background: var(--accent-soft) }
+.file-symbol svg { width: 20px; height: 20px }
+.file-hash-state { display: inline-flex; gap: .2rem; align-items: center; color: var(--muted); white-space: nowrap; font-size: .8rem }
+.file-hash-state.complete { color: var(--ok) }
+.file-hash-state svg { width: 14px; height: 14px }
+.file-table .file-error { color: var(--danger) }
+.file-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; padding: 1rem 0; font-size: .85rem; color: var(--muted) }
+.file-pagination .actions { margin: 0; gap: .3rem }
+.file-empty { display: grid; justify-items: center; padding: 3rem 1rem; text-align: center; border: 1px dashed var(--edge); border-radius: 10px }
+.file-empty > svg { color: var(--accent); width: 36px; height: 36px; margin-bottom: 1rem }
+.file-empty h3 { margin: 0 }
+.file-empty p { max-width: 32rem; color: var(--muted) }
+dialog.file-drawer { width: min(100vw, 36rem) }
+.file-drawer .drawer-heading h2 { font-size: 1.25rem }
+.file-detail-title { display: flex; gap: .8rem; align-items: center; margin: 1.25rem 0 .8rem }
+.file-detail-title h3 { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; line-height: 1.4 }
+.file-badges { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem }
+.file-drawer .group { margin: 1.5rem 0 }
+.file-drawer h3 { font-size: 1rem }
+.file-drawer .hint { font-size: .85rem }
+.file-drawer .file-preview video { width: 100%; max-height: 20rem; background: #111; border-radius: 8px; display: block }
+button.file-preview-start { width: 100%; min-height: 9rem; display: grid; place-content: center; justify-items: center; gap: .5rem; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px }
+button.file-preview-start:hover { background: var(--raised); border-color: var(--accent) }
+.file-preview-start svg { width: 30px; height: 30px; color: var(--accent) }
+.file-preview-start small { color: var(--muted); font-weight: 400 }
+.file-facts { font-size: .9rem }
+.file-identifier { margin: .8rem 0 1.15rem }
+.file-identifier > div { display: flex; align-items: center; justify-content: space-between; gap: .75rem; color: var(--muted); font-size: .85rem }
+.file-identifier strong { font-weight: 550 }
+.file-identifier code { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: .65rem .75rem; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all }
+.cleanup-counts { margin: 1.5rem 0; border-top: 1px solid var(--line) }
+.cleanup-counts > div { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; border-bottom: 1px solid var(--line) }
+.cleanup-counts dt { color: var(--muted) }
+.cleanup-counts dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums }
+.cleanup-counts > div:first-child dd { color: var(--accent) }
+.cleanup-confirm { display: flex; align-items: flex-start; gap: .65rem; padding: 1rem; background: var(--surface); border: 1px solid var(--edge); border-radius: 8px; margin: 1.4rem 0 }
+.cleanup-confirm input { flex: none; margin-top: .2rem }
+@media (min-width: 701px) and (max-width: 1100px) {
+  .file-toolbar { grid-template-columns: 1fr 1fr auto }
+  .file-search { grid-column: 1 / -1 }
+  .file-table thead th:first-child { width: 38% }
+  .file-table thead th:nth-child(2) { width: 20% }
+  .file-table thead th:nth-child(3) { width: 15% }
+  .file-table thead th:nth-child(4) { width: 15% }
+  .file-table thead th:last-child { width: 12% }
+  .file-table tbody td, .file-table thead th { padding-inline: .5rem }
+}
+@media (max-width: 700px) {
+  .file-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem }
+  button.file-summary-item { padding: .85rem 1rem; gap: .4rem }
+  .file-toolbar { grid-template-columns: minmax(0, 1fr) auto; padding: .8rem }
+  .file-search { grid-column: 1 / -1 }
+  .file-toolbar > label:nth-child(2) { grid-column: 1 / -1 }
+  .file-table, .file-table tbody { display: block }
+  .file-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .file-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; padding: .75rem; border-bottom: 1px solid var(--line) }
+  .file-table tbody tr:last-child { border-bottom: 0 }
+  .file-table tbody th { grid-column: 1 / -1; padding: 0; border: 0 }
+  .file-table tbody td { padding: 0; border: 0; font-size: .83rem }
+  .file-table td::before { content: attr(data-label); display: block; margin-bottom: .3rem; color: var(--muted); font-size: .73rem }
+  button.file-name { padding: .3rem 0 .6rem }
+  .file-name strong { font-size: .9rem }
+  .file-symbol { width: 30px; height: 34px }
+  .file-pagination { align-items: flex-start }
+  .file-pagination > span { padding-top: .7rem }
+  .file-pagination .button { min-height: 40px; padding-inline: .55rem }
+  .file-pagination .button svg { width: 16px }
+  .file-drawer .file-facts > div { grid-template-columns: 7rem 1fr }
+}
 .directory { min-width: 0; max-width: 60rem }
 .directory table { width: 100%; border-collapse: collapse; text-align: left }
 .directory th, .directory td { padding: .85rem 1rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: middle }
