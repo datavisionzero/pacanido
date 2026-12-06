@@ -58,14 +58,15 @@ class Client(val base: URI, @Volatile private var token: String? = null) {
     }
 
     private fun Response.decode(): JsonElement = use { response ->
-        val json = response.body?.string()?.takeIf { it.isNotEmpty() }
-            ?.let(Json::parseToJsonElement) ?: JsonNull
+        val text = response.body?.string()?.takeIf { it.isNotEmpty() }
         if (!response.isSuccessful) {
-            val error = json.jsonObject
-            throw ApiError(response.code, error.getValue("code").jsonPrimitive.content,
-                error.getValue("message").jsonPrimitive.content, error["field"]?.jsonPrimitive?.contentOrNull)
+            // Proxies and unmatched routes answer with empty or HTML bodies.
+            val error = text?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            throw ApiError(response.code, error?.get("code")?.jsonPrimitive?.contentOrNull ?: "http_error",
+                error?.get("message")?.jsonPrimitive?.contentOrNull ?: "Request failed (${response.code}).",
+                error?.get("field")?.jsonPrimitive?.contentOrNull)
         }
-        json
+        text?.let(Json::parseToJsonElement) ?: JsonNull
     }
 
     private fun credentials(username: String, password: String) = buildJsonObject {

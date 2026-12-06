@@ -18,7 +18,10 @@ public actor Client {
         if let credential { req.setValue("Bearer "+credential, forHTTPHeaderField:"Authorization") }
         let (data,response) = try await URLSession.shared.data(for:req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw try JSONDecoder().decode(APIError.self,from:data)
+            // Proxies and unmatched routes answer with empty or HTML bodies.
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw (try? JSONDecoder().decode(APIError.self,from:data))
+                ?? APIError(code:"http_error", message:"Request failed ((status)).", field:nil)
         }
         return data
     }

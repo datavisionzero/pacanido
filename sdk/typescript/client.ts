@@ -12,8 +12,10 @@ export class Pacanido {
     if (this.token) headers.Authorization='Bearer '+this.token;
     const response=await fetch(new URL(path,this.base),{method,headers,body:JSON.stringify(body)});
     if (!response.ok) {
-      const error=await response.json();
-      throw new ApiError(response.status,error.code,error.message,error.field);
+      // Proxies and unmatched routes answer with empty or HTML bodies.
+      let error:{code?:string;message?:string;field?:string}={};
+      try { error=JSON.parse(await response.text()); } catch { /* not a server error document */ }
+      throw new ApiError(response.status,error.code??'http_error',error.message??`Request failed (${response.status}).`,error.field);
     }
     return response.status===204 ? undefined as T : response.json();
   }
