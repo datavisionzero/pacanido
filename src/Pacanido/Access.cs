@@ -74,7 +74,10 @@ static class Access
         var source = ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
         var name = input.Username?.ToUpperInvariant() ?? "";
         using var tx = db.BeginTransaction();
-        var keys = new[] { "name:" + name, "ip:" + source };
+        // Failures are throttled per client address only. A per-account key would let anyone
+        // keep a known account, including the administrator, locked out with one guess a minute.
+        // The passphrase rules make distributed guessing against a single account impractical.
+        var keys = new[] { "ip:" + source };
         foreach (var key in keys)
             if (db.Rows("SELECT 1 FROM attempts WHERE id=$id AND retryAfter>$now", ("id", key), ("now", Scanner.Now)).Count > 0)
                 throw new ApiError(429, "sign_in_throttled", "Wait before trying again.");
