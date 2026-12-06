@@ -355,3 +355,39 @@ public class DiscoveryTests
         Assert.Equal(3L, Field("SELECT count(*) FROM files"));
     }
 }
+
+public class GeneratedImageTests
+{
+    [Fact]
+    public async Task ChangedFileDoesNotHoldUpTheQueue()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        var media = Path.Combine(test.Directory, "media");
+        Directory.CreateDirectory(media);
+        Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets"));
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO folders(id,library,path,reachable,lastScan) VALUES('d','lib',$path,1,1);
+            INSERT INTO videos(id,library,title,createdAt) VALUES('v1','lib','One','2026-01-01'),('v2','lib','Two','2026-01-01');
+            """, ("path", media));
+        foreach (var (file, video) in new[] { ("a", "v1"), ("b", "v2") })
+        {
+            var path = Path.Combine(media, file + ".mp4");
+            File.WriteAllBytes(path, new byte[1024]);
+            var info = new FileInfo(path);
+            db.Run("""
+                INSERT INTO files(id,folder,rel,size,modified,observed,video,analysis)
+                VALUES($id,'d',$rel,$size,$modified,1,$video,'{"durationMs":1000}')
+                """, ("id", file), ("rel", file + ".mp4"), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("video", video));
+        }
+        // The first file in queue order is rewritten on disk after it was scanned.
+        File.WriteAllBytes(Path.Combine(media, "a.mp4"), new byte[2048]);
+
+        Assert.True(await GeneratedImages.RunOne(db, CancellationToken.None));
+        Assert.Null(db.Rows("SELECT lastScan FROM folders")[0]["lastScan"]);
+        Assert.True(await GeneratedImages.RunOne(db, CancellationToken.None));
+        // The second file was attempted next (it fails here only because ffmpeg is not installed).
+        Assert.Equal(new[] { "b" }, db.Rows("SELECT file FROM imageErrors").Select(r => (string)r["file"]!));
+    }
+}

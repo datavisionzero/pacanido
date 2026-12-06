@@ -5,9 +5,20 @@ using System.Text.Json;
 static class GeneratedImages
 {
     const int Columns = 4, Rows = 4, TileWidth = 160, TileHeight = 90;
+    // Files that changed on disk wait for their folder to be rescanned. Until then the queue moves
+    // on to other files instead of picking the same one again.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> Deferred = new();
+    const long DeferSeconds = 300;
+    static bool Defer(SqliteConnection db, Dictionary<string, object?> row)
+    {
+        Deferred[(string)row["id"]!] = Scanner.Now + DeferSeconds;
+        db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
+        return true;
+    }
     // Returns whether there was work, so the scanner can poll less often when idle.
     public static async Task<bool> RunOne(SqliteConnection db, CancellationToken cancel)
     {
+        foreach (var (file, until) in Deferred) if (until <= Scanner.Now) Deferred.TryRemove(file, out _);
         var row = db.Rows("""
             SELECT f.*,d.path,d.library AS libraryId,CASE WHEN l.previewEnabled AND NOT EXISTS(SELECT 1 FROM previews WHERE video=f.video)
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='preview') THEN 'preview' ELSE 'sprites' END AS step
@@ -17,8 +28,9 @@ static class GeneratedImages
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='preview')) OR
             (l.spritesEnabled AND NOT EXISTS(SELECT 1 FROM sprites WHERE file=f.id)
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='sprites')))
+            AND f.id NOT IN(SELECT value FROM json_each($deferred))
             ORDER BY f.id LIMIT 1
-            """).FirstOrDefault();
+            """, ("deferred", JsonSerializer.Serialize(Deferred.Keys))).FirstOrDefault();
         if (row == null) return false;
         using var activity = Scanner.TrackProcessing((string)row["id"]!, (string)row["libraryId"]!);
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
@@ -35,7 +47,7 @@ static class GeneratedImages
                 var info = new FileInfo(path);
                 return info.Exists && Scanner.SafePath(path) && info.Length == (long)row["size"]! && info.LastWriteTimeUtc.Ticks == (long)row["modified"]!;
             }
-            if (!Current()) return true;
+            if (!Current()) return Defer(db, row);
             using var analysis = JsonDocument.Parse((string)row["analysis"]!);
             long duration = analysis.RootElement.GetProperty("durationMs").GetInt64();
             long interval = Math.Max(1000, (duration + 15) / 16);
@@ -64,7 +76,8 @@ static class GeneratedImages
             using var parsed = JsonDocument.Parse(dimensions);
             var stream = parsed.RootElement.GetProperty("streams")[0];
             using var tx = db.BeginTransaction();
-            if (!Current() || db.Rows("SELECT id FROM files WHERE id=$file AND video=$video AND NOT missing", ("file", row["id"]), ("video", row["video"])).Count == 0) return true;
+            if (!Current()) { Defer(db, row); tx.Commit(); return true; }
+            if (db.Rows("SELECT id FROM files WHERE id=$file AND video=$video AND NOT missing", ("file", row["id"]), ("video", row["video"])).Count == 0) return true;
             if (step == "preview")
             {
                 published = db.Run("""
