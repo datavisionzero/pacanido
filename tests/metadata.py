@@ -36,3 +36,63 @@ def check(base, library, provider, viewer, video):
     send("PUT","/videos/"+video+"/associations/"+person["id"]+"?role=Director&providerProfileId=org.pacanido.signal",None,{"If-Match":headers["ETag"]})
     details,_=send("GET","/videos/"+video)
     assert details["associations"][0]["recordId"]==person["id"]
+
+
+def check_studios(base, library, provider, viewer, newcomer, played_video):
+    from provider import api
+
+    catalog = f"/api/provider/libraries/{library}"
+    media = f"/api/media/libraries/{library}"
+    profile = {"providerProfileId": "org.pacanido.signal"}
+    studios = {
+        name: api(base, catalog + "/records/studios", "POST", {**profile, "name": name}, provider)["id"]
+        for name in ("A empty", "B large", "Z played")
+    }
+
+    def credit(video, studio):
+        path = f"{catalog}/videos/{video}"
+        revision = api(base, path, token=provider)["revision"]
+        request = Request(base + path + f"/associations/{studios[studio]}?providerProfileId=org.pacanido.signal",
+                          method="PUT", headers={"Authorization": "Bearer " + provider, "If-Match": f'"{revision}"'})
+        with urlopen(request) as response:
+            response.read()
+
+    credit(played_video, "Z played")
+    for title in ("Unplayed first", "Unplayed second"):
+        video = api(base, catalog + "/videos", "POST", {**profile, "title": title}, provider)
+        credit(video["id"], "B large")
+
+    def page(query, token=viewer):
+        return api(base, media + "/records/studios?" + query, token=token)
+
+    assert page("limit=1")[0]["name"] == "Z played"
+    assert "playCount" not in page("sort=playCount&limit=1")[0]
+    stats = page("sort=playCount&include=studioStats")
+    assert [(s["name"], s["playCount"], s["videoCount"]) for s in stats] == [
+        ("Z played", 1, 1), ("B large", 0, 2), ("A empty", 0, 0)]
+    assert page("sort=playCount&offset=1&limit=1")[0]["name"] == "B large"
+    assert page("sort=videoCount&limit=1")[0]["name"] == "B large"
+    assert page("limit=1", newcomer)[0]["name"] == "B large"
+    assert page("sort=name&limit=1")[0]["name"] == "A empty"
+
+    feedback = media + f"/studios/{studios['Z played']}/feedback"
+    assert api(base, feedback, token=viewer)["favorite"] is False
+    for clear in (False, None):
+        api(base, feedback, "PATCH", {"favorite": True}, viewer)
+        assert api(base, feedback, token=viewer)["favorite"] is True
+        assert [s["name"] for s in page("favorite=true&search=played")] == ["Z played"]
+        assert page("favorite=true", newcomer) == []
+        api(base, feedback, "PATCH", {"favorite": clear}, viewer)
+        assert page("favorite=true") == []
+
+    for path, body, status in (
+        (feedback, {"favorite": True, "watched": True}, 400),
+        (feedback.replace("/studios/", "/people/"), {"favorite": True}, 404),
+    ):
+        try:
+            api(base, path, "PATCH", body, viewer)
+        except HTTPError as error:
+            assert error.code == status
+        else:
+            raise AssertionError(f"Expected HTTP {status}")
+    assert page("favorite=true") == []

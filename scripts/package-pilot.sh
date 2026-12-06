@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.6}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.7}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 mkdir -p "$output"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"

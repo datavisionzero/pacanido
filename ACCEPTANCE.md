@@ -57,3 +57,7 @@ Linux x86-64 validation passed the release runner: unit tests, provider status, 
 ## Release candidate 0.1.0-rc.6 — 6 December 2026
 
 The optional discovery container publishes the LAN listener as `_pacanido._tcp` on a selected IPv4 interface. The release runner includes `sh tests/lan-discovery.sh`. On an isolated Docker network, a second container found the advertised name, resolved its address, port and TXT records, and retrieved the installation ID from the running backend at the discovered address. This test exercises the network contract used by Android TV.
+
+## Release candidate 0.1.0-rc.7 — 6 December 2026
+
+The playback acceptance fixture exercises studio browsing through the public HTTP API. With one recorded play, a studio named “Z played” appears first on a one-item page. A second viewer with no history sees the largest catalog first. The fixture checks the next page, both count fields, an empty studio, alphabetical order, and setting and clearing a viewer's favorite. It also checks that a second viewer sees no saved studios and an invalid feedback edit rolls back. Run `sh tests/docker-playback.sh pacanido:0.1.0-rc.7` on a fresh fixture. The database schema remains at version 11.

@@ -87,6 +87,8 @@ static class Metadata
         obj["libraryId"] = (string)row["library"]!;
         obj["revision"] = (long)row["revision"]!;
         if (row.TryGetValue("portraitId", out var portrait)) obj["portraitId"] = (string?)portrait;
+        if (row.TryGetValue("videoCount", out var videos)) obj["videoCount"] = (long)videos!;
+        if (row.TryGetValue("playCount", out var plays)) obj["playCount"] = (long)plays!;
         return obj;
     }
     public static void Map(WebApplication app, Database store)
@@ -153,8 +155,29 @@ static class Metadata
                         WHERE other.library=r.library AND (json_extract(other.data,'$.parentId')=r.id OR json_extract(other.data,'$.ownerPersonId')=r.id))
                         AND NOT EXISTS(SELECT 1 FROM videos v WHERE v.library=r.library AND json_extract(v.data,'$.sourceId')=r.id)
                         """);
-                return db.Rows("SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id WHERE " +
-                    string.Join(" AND ", clauses) + " ORDER BY json_extract(r.data,'$.name'),r.id LIMIT $limit OFFSET $offset", args.ToArray()).Select(Represent);
+                var statsColumns = "";
+                var order = "json_extract(r.data,'$.name'),r.id";
+                if (!provider && kind == "studios")
+                {
+                    const string videos = "(SELECT count(DISTINCT a.video) FROM associations a WHERE a.record=r.id)";
+                    const string plays = $"""
+                        (SELECT coalesce(sum({Browse.VideoPlayCount}),0) FROM videos v
+                         WHERE v.id IN (SELECT a.video FROM associations a WHERE a.record=r.id))
+                        """;
+                    bool include = ctx.Request.Query["include"] == "studioStats";
+                    if (include) statsColumns = $",{videos} AS videoCount,{plays} AS playCount";
+                    var byVideos = (include ? "videoCount" : videos) + " DESC,";
+                    var byPlays = (include ? "playCount" : plays) + " DESC,";
+                    order = ctx.Request.Query["sort"].ToString() switch
+                    {
+                        "" or "playCount" => byPlays + byVideos + order,
+                        "videoCount" => byVideos + order,
+                        "name" => order,
+                        _ => throw new ApiError(400, "invalid_sort", "Unknown studio sort field.", "sort")
+                    };
+                }
+                return db.Rows("SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId" + statsColumns + " FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id WHERE " +
+                    string.Join(" AND ", clauses) + " ORDER BY " + order + " LIMIT $limit OFFSET $offset", args.ToArray()).Select(Represent);
             });
             app.MapGet(path + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
             {

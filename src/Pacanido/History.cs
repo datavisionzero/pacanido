@@ -109,14 +109,17 @@ static class History
             using var tx = db.BeginTransaction();
             var user = Access.Library(ctx, db, library);
             bool video = kind == "videos";
-            if ((!video && kind != "people") || db.Rows(video ? "SELECT id FROM videos WHERE library=$lib AND id=$id" : "SELECT id FROM records WHERE kind='people' AND library=$lib AND id=$id", ("lib", library), ("id", id)).Count == 0)
+            if (kind is not ("videos" or "people" or "studios") || db.Rows(video
+                ? "SELECT id FROM videos WHERE library=$lib AND id=$id"
+                : "SELECT id FROM records WHERE kind=$kind AND library=$lib AND id=$id",
+                ("lib", library), ("id", id), ("kind", kind)).Count == 0)
                 throw new ApiError(404, "unknown_target", "Feedback target was not found.");
             if (ctx.Request.Method == "PATCH")
             {
                 db.Run("INSERT OR IGNORE INTO feedback(user,subject) VALUES($user,$id)", ("user", user), ("id", id));
                 foreach (var (field, node) in patch ?? new JsonObject())
                 {
-                    if (!(field is "favorite" or "reaction" or "rating" || (video && field == "watched")))
+                    if (!(field == "favorite" || (kind != "studios" && field is ("reaction" or "rating")) || (video && field == "watched")))
                         throw new ApiError(400, "invalid_field", "Unknown feedback field.", field);
                     object? value = null;
                     if (node != null)

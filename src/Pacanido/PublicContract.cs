@@ -22,6 +22,21 @@ static class PublicContract
                     if (path.EndsWith("/records/{kind}") && item.Operations!.TryGetValue(HttpMethod.Get, out var records))
                     {
                         records.Parameters ??= [];
+                        if (path.StartsWith("/api/media/"))
+                        {
+                            records.Parameters.Add(new OpenApiParameter
+                            {
+                                Name = "sort", In = ParameterLocation.Query,
+                                Description = "Viewer studios: playCount (default, descending, then videoCount descending), videoCount (descending), or name. Ties use name then ID before pagination.",
+                                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                            });
+                            records.Parameters.Add(new OpenApiParameter
+                            {
+                                Name = "include", In = ParameterLocation.Query,
+                                Description = "For studios, use studioStats to include videoCount and the signed-in viewer's playCount.",
+                                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                            });
+                        }
                         foreach (var slot in new[] { "externalId1", "externalId2" })
                             records.Parameters.Add(new OpenApiParameter
                             {
@@ -31,6 +46,9 @@ static class PublicContract
                                 Schema = new OpenApiSchema { Type = JsonSchemaType.Array, Items = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = 36 } }
                             });
                     }
+                    if (path.EndsWith("/{kind}/{id}/feedback"))
+                        foreach (var operation in item.Operations!.Values)
+                            operation.Description = "Feedback belongs to the signed-in viewer. Studios support favorite (true, false or null to clear). People and videos also support reaction and rating. Videos additionally support watched.";
                     if (path == "/api/provider/libraries")
                     {
                         var operation = item.Operations![HttpMethod.Get];

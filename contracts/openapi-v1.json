@@ -1388,6 +1388,22 @@
             }
           },
           {
+            "name": "sort",
+            "in": "query",
+            "description": "Viewer studios: playCount (default, descending, then videoCount descending), videoCount (descending), or name. Ties use name then ID before pagination.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "For studios, use studioStats to include videoCount and the signed-in viewer's playCount.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "externalId1",
             "in": "query",
             "description": "Exact, case-sensitive external ID for people, studios or categories. Repeat a slot for alternatives; different slots are combined with AND. Values retain whitespace and leading zeros; null is a literal string.",
@@ -2510,6 +2526,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Feedback belongs to the signed-in viewer. Studios support favorite (true, false or null to clear). People and videos also support reaction and rating. Videos additionally support watched.",
         "parameters": [
           {
             "name": "library",
@@ -2574,6 +2591,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Feedback belongs to the signed-in viewer. Studios support favorite (true, false or null to clear). People and videos also support reaction and rating. Videos additionally support watched.",
         "parameters": [
           {
             "name": "library",

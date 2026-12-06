@@ -58,9 +58,15 @@ User video lists support `search`, `studioId`, `sourceId`, `genreId`, `categoryI
 
 The `sort` parameter accepts title, recordedOn, publishedOn, createdAt, lastPlayback or playCount. Use `direction=desc` for descending order. Ordinary list pages use `offset` and `limit`. Snapshot and change responses have their own continuation fields.
 
+The viewer's `records/studios` list defaults to `sort=playCount`. Studios with the most plays by the signed-in viewer come first, with ties ordered by descending video count. Use `sort=videoCount` for the largest catalogs first or `sort=name` for alphabetical order. Remaining ties use name and then ID. Sorting applies after filtering and before `limit` and `offset`.
+
+Request `include=studioStats` with any studio sort to include `videoCount` and `playCount` in the response. The first counts distinct associated videos, including titles without an available file. The second sums those videos' play counts for the signed-in viewer. Both counts are zero for an empty studio. A video credited to two studios contributes to each.
+
 Start a particular version with `POST /api/media/libraries/{library}/files/{id}/play`. Use the returned URL for a range-enabled GET. External subtitle URLs grant access to their individual tracks. An SRT URL accepts `webvtt=true` for browser players. Renew the original playback session after expiry. Progress reports contain a resume position in milliseconds. To record actual viewing, send a unique `reportId`, ISO 8601 `actionAt` and played intervals with `startMs` and `endMs`. Retrying the same report does not add another play.
 
-For playlist edits, send the current `revision` and one of append, remove, move, deduplicate, rename or delete. Each occurrence has its own entry ID. Append accepts an idempotency key. Personal feedback PATCH accepts favorite, reaction, rating and, for videos, watched. Null clears a value. Zero is a valid rating.
+For playlist edits, send the current `revision` and one of append, remove, move, deduplicate, rename or delete. Each occurrence has its own entry ID. Append accepts an idempotency key. Personal feedback PATCH for people and videos accepts favorite, reaction, rating and, for videos, watched. Null clears a value. Zero is a valid rating.
+
+Use `PATCH /api/media/libraries/{library}/studios/{id}/feedback` with `{"favorite":true}` to save a studio for the signed-in viewer. Send `false` or `null` to clear it. GET on the same path returns the current state. List saved studios with `records/studios?favorite=true`.
 
 ## Synchronization and portability
 

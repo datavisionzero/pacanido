@@ -2,7 +2,7 @@
 # Export the release target locally. Keep the host's default builder and image tag intact.
 set -eu
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.6}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.7}
 mkdir -p "$output"
 builder=$(docker buildx create --driver docker-container)
 trap 'docker buildx rm "$builder" >/dev/null' EXIT

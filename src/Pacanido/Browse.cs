@@ -3,6 +3,12 @@ using System.Text.Json.Nodes;
 
 static class Browse
 {
+    // Both video listings and studio totals use the viewer's qualifying playback sessions.
+    internal const string VideoPlayCount = """
+        (SELECT count(*) FROM (SELECT i.session FROM intervals i JOIN files f ON i.file=f.id
+        WHERE i.user=$user AND f.video=v.id GROUP BY i.session HAVING sum(i.endMs-i.startMs)>10000))
+        """;
+
     public static List<Dictionary<string, object?>> Videos(HttpContext ctx, SqliteConnection db, string library, string user)
     {
         var query = ctx.Request.Query;
@@ -66,12 +72,12 @@ static class Browse
             "playCount" => "playCount",
             _ => throw new ApiError(400, "invalid_sort", "Unknown sort field.", "sort")
         };
-        var sql = """
+        var sql = $$"""
             SELECT v.id,v.title,v.createdAt,v.revision,
             coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS coverImageId,
             (SELECT count(*) FROM files f JOIN folders d ON f.folder=d.id WHERE f.video=v.id AND d.reachable AND NOT f.missing AND f.analysis IS NOT NULL) AS availableVersions,
             (SELECT max(actionAt) FROM progress p JOIN files f ON f.id=p.file WHERE p.user=$user AND f.video=v.id) AS lastPlayback,
-            (SELECT count(*) FROM (SELECT i.session FROM intervals i JOIN files f ON i.file=f.id WHERE i.user=$user AND f.video=v.id GROUP BY i.session HAVING sum(i.endMs-i.startMs)>10000)) AS playCount
+            {{VideoPlayCount}} AS playCount
             FROM videos v LEFT JOIN feedback b ON b.subject=v.id AND b.user=$user WHERE
             """ + " " + string.Join(" AND ", clauses) + " ORDER BY " + sort + (query["direction"] == "desc" ? " DESC" : " ASC") + ",v.id";
         var limit = Math.Clamp(int.TryParse(query["limit"], out var l) ? l : 100, 1, 500);
