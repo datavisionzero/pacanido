@@ -43,11 +43,6 @@ for _ in range(2):
     api(base,"/api/media/playback/"+play["sessionId"]+"/progress","PUT",report,first)
 feedback=api(base,prefix+"/videos/"+video+"/feedback",token=first)
 assert feedback["totalViewingMs"]==12500 and feedback["playCount"]==1
-from metadata import check_studios
-new_login = {"username": "studio-viewer", "password": secrets.token_urlsafe(24)}
-new_user = api(base, "/admin/users", "POST", new_login, admin)["id"]
-api(base, grant+"user/"+new_user, "PUT", {"enabled": True}, admin)
-check_studios(base, library, provider["token"], first, api(base, "/api/login", "POST", new_login)["token"], video)
 assert api(base,prefix+"/videos/"+video+"/feedback","PATCH",{"rating":0,"favorite":True},first)["rating"]==0
 second = api(base, "/api/login", "POST", viewer_login)["token"]
 assert api(base, prefix+"/files/"+file+"/play", "POST", token=second)["positionMs"] == 12500
@@ -96,6 +91,11 @@ if os.environ.get("PACANIDO_BROWSER_TEST")=="1":
     api(base,grant+"user/"+browser_user,"PUT",{"enabled":True},admin)
     env=dict(os.environ,PACANIDO_USERNAME=browser_login["username"],PACANIDO_PASSWORD=browser_login["password"])
     subprocess.run(["docker","run","--rm","--network","host","--ipc=host","-e","PACANIDO_BASE_URL","-e","PACANIDO_TEST_PASSWORD","-e","PACANIDO_USERNAME","-e","PACANIDO_PASSWORD","-v",str(Path(__file__).resolve().parent)+":/tests:ro","pacanido-browser-test","python","/tests/browser.py"],env=env,check=True)
+from metadata import check_studios
+new_login = {"username": "studio-viewer", "password": secrets.token_urlsafe(24)}
+new_user = api(base, "/admin/users", "POST", new_login, admin)["id"]
+api(base, grant+"user/"+new_user, "PUT", {"enabled": True}, admin)
+check_studios(base, library, provider["token"], second, api(base, "/api/login", "POST", new_login)["token"], video)
 from sidecars import check as check_sidecars
 check_sidecars(base,library,provider["token"],api)
 from processing import check as check_processing
