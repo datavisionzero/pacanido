@@ -40,6 +40,9 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.N
 PublicContract.Add(builder.Services);
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<PluginHost>();
+builder.Services.AddHostedService<PluginRunner>();
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
 builder.Services.AddRateLimiter(options =>
 {
@@ -102,6 +105,7 @@ app.MapGet("/api/discovery", () =>
     return new { serverId = (string)db.Rows("SELECT id FROM installation")[0]["id"]!, version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
+PluginAdmin.Map(app, store);
 Folders.Map(app, store);
 MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);
@@ -183,6 +187,8 @@ AssetDownload.Map(app, store);
 Covers.Map(app, store);
 GeneratedImages.Map(app, store);
 SpriteUploads.Map(app, store);
+// Plugins load last, so their endpoints cannot shadow the server's own.
+app.Services.GetRequiredService<PluginHost>().Load(app);
 app.Run();
 
 static class Server

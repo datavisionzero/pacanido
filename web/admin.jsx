@@ -7,12 +7,14 @@ import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
 import {LibraryFiles} from './files.jsx';
+import {Plugins} from './plugins.jsx';
 
-const pages={libraries:'Libraries',users:'Users',providers:'Providers',system:'System'};
+const pages={libraries:'Libraries',users:'Users',providers:'Providers',plugins:'Plugins',system:'System'};
 const sections={
   libraries:{overview:'Overview',files:'Files',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'API keys'},
+  plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions'},
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
 };
 const detailPages=new Set(['libraries','providers']);
@@ -26,6 +28,7 @@ const icons={
   libraries:'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
   users:'M16 20v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a4 4 0 0 1 0 7m1 3c2 0 3 2 3 4v2',
   providers:'M8 3v5m8-5v5M5 8h14v2a7 7 0 0 1-14 0z M12 17v5',
+  plugins:'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
   system:'M3 6h8m5 0h5M3 17h3m5 0h10 M15 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   player:'M6 3l14 9-14 9z',logout:'M10 3H4v18h6m4-14 5 5-5 5m-6-5h11'
 };
@@ -55,6 +58,12 @@ function resolve(route,state){
   const none={page,valid:false};
   if(!Object.hasOwn(pages,page)||extra.length)return none;
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
+  if(page==='plugins'){
+    if(state.readOnly)return none;
+    const tab=id||'installed';
+    if(child)return none;
+    return Object.hasOwn(sections.plugins,tab)?{page,tab,valid:true,view:'page'}:{page,tab:'detail',pluginId:decodeURIComponent(id),valid:true,view:'page'};
+  }
   if(state.readOnly&&(id==='new'||child==='setup'))return none;
   const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
   if(id==='new'||first)return child?none:{page,valid:true,view:'list',drawer:'create',first:page==='libraries'&&state.libraries.length===0};
@@ -68,7 +77,7 @@ function resolve(route,state){
 }
 function isPageRoute(hash){
   const [page,id,child]=hash.split('/');
-  return !!id&&(page==='system'||detailPages.has(page)&&id!=='new'&&child!=='setup');
+  return !!id&&(page==='system'||page==='plugins'||detailPages.has(page)&&id!=='new'&&child!=='setup');
 }
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
@@ -117,7 +126,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add provider'}[page];
-  const title=!state?'Sign in':!view.valid?'Page not found':[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||'Choose access':pages[page]].filter(Boolean).join(' · ');
+  const title=!state?'Sign in':!view.valid?'Page not found':[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Plugin':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -168,6 +177,9 @@ function Console(){
     if(page==='system')return <>
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
+    if(page==='plugins')return view.pluginId?<><Notice notice={notice}/><div className="stack"><Plugins key={view.pluginId} id={view.pluginId} {...props}/></div></>:<>
+      <header className="page-heading"><h1>Plugins</h1></header>{tabsFor('#plugins',tab)}<Notice notice={notice}/>
+      <div className="stack"><Plugins key={tab} tab={tab} {...props}/></div></>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
@@ -199,7 +211,7 @@ function Console(){
     <header><Brand compact/><span className="mobile-path">{pages[page]||'Administration'}</span>
       <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}><Glyph icon={menuOpen?'close':'menu'}/>Menu</button></header>
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
-      <nav aria-label="Main navigation">{Object.entries(pages).map(([key,label])=>
+      <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&key==='plugins')).map(([key,label])=>
         <a key={key} href={'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>

@@ -158,6 +158,23 @@ with sync_playwright() as playwright:
     page.set_viewport_size({"width": 375, "height": 812})
     assert no_page_scroll()
 
+    # Plugins: installed list with upload, catalog with repositories, suggestions.
+    button("Menu").click()
+    link("Plugins").click()
+    expect(page.get_by_role("heading", name="Plugins", exact=True)).to_be_visible()
+    current("Installed")
+    expect(page.get_by_text("No plugins installed.")).to_be_visible()
+    expect(page.get_by_label("Plugin package")).to_be_visible()
+    link("Catalog").click()
+    current("Catalog")
+    expect(page.get_by_label("Index URLs")).to_have_value("https://raw.githubusercontent.com/datavisionzero/pacanido/main/plugins/index.json")
+    link("Suggestions").click()
+    current("Suggestions")
+    expect(page.get_by_text("No matches wait for confirmation.")).to_be_visible()
+    page.goto(base + "/#plugins/org.example.missing")
+    expect(page.get_by_role("heading", name="Plugin not found")).to_be_visible()
+    assert no_page_scroll()
+
     # System settings are a page with sections, not a drawer.
     button("Menu").click()
     link("System").click()
@@ -198,6 +215,8 @@ with sync_playwright() as playwright:
     preview = page.request.get(base + "/admin/status").json()
     assert [l["name"] for l in preview["libraries"]] == ["UI pilot"], preview["libraries"]
     assert len(preview["users"]) == 1 and preview["providers"] == [] and preview["grants"] == []
+    expect(page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Plugins")).to_have_count(0)
+    assert page.request.get(base + "/admin/plugins").status == 403
     assert preview["mediaRoot"] is None and all("/" not in f["path"] for f in preview["folders"])
     expect(link("Add library")).to_have_count(0)
     page.goto(library)
@@ -218,4 +237,4 @@ with sync_playwright() as playwright:
         expect(dialog).to_be_visible()
     assert not errors, errors
     browser.close()
-print("Sign-in page, library setup and detail tabs, durations, folder browser, user drawer, providers, access grants, system pages and mobile navigation passed.")
+print("Sign-in page, library setup and detail tabs, durations, folder browser, user drawer, providers, access grants, plugins, system pages and mobile navigation passed.")
