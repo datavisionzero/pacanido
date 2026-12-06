@@ -1,6 +1,7 @@
 """Exercise catalog transactions and filtered sync on the running acceptance fixture."""
 from urllib.error import HTTPError
 from urllib.request import Request,urlopen
+from urllib.parse import quote
 import json
 
 
@@ -38,6 +39,8 @@ def check(base, library, provider, viewer, video):
     assert details["associations"][0]["recordId"]==person["id"]
 
 
+RANK = "Rank fixture"
+
 def check_studios(base, library, provider, viewer, newcomer, played_video):
     from provider import api
 
@@ -46,8 +49,9 @@ def check_studios(base, library, provider, viewer, newcomer, played_video):
     profile = {"providerProfileId": "org.pacanido.signal"}
     studios = {
         name: api(base, catalog + "/records/studios", "POST", {**profile, "name": name}, provider)["id"]
-        for name in ("A empty", "B large", "Z played")
+        for name in (RANK + " A empty", RANK + " B large", RANK + " Z played")
     }
+    studios = {name.removeprefix(RANK + " "): id for name, id in studios.items()}
 
     def credit(video, studio):
         path = f"{catalog}/videos/{video}"
@@ -62,8 +66,11 @@ def check_studios(base, library, provider, viewer, newcomer, played_video):
         video = api(base, catalog + "/videos", "POST", {**profile, "title": title}, provider)
         credit(video["id"], "B large")
 
+    # Other fixtures may add studios to the shared library; only this test's studios are ranked.
     def page(query, token=viewer):
-        return api(base, media + "/records/studios?" + query, token=token)
+        rows = api(base, media + "/records/studios?search=" + quote(RANK) + "&" + query, token=token)
+        for row in rows: row["name"] = row["name"].removeprefix(RANK + " ")
+        return rows
 
     assert page("limit=1")[0]["name"] == "Z played"
     assert "playCount" not in page("sort=playCount&limit=1")[0]
@@ -80,7 +87,7 @@ def check_studios(base, library, provider, viewer, newcomer, played_video):
     for clear in (False, None):
         api(base, feedback, "PATCH", {"favorite": True}, viewer)
         assert api(base, feedback, token=viewer)["favorite"] is True
-        assert [s["name"] for s in page("favorite=true&search=played")] == ["Z played"]
+        assert [s["name"] for s in page("favorite=true")] == ["Z played"]
         assert page("favorite=true", newcomer) == []
         api(base, feedback, "PATCH", {"favorite": clear}, viewer)
         assert page("favorite=true") == []
