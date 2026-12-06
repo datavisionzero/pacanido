@@ -350,6 +350,51 @@ public class DiscoveryTests
     }
 }
 
+public class UnreadableSubfolderTests
+{
+    static void Deny(string directory, bool deny)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var args = deny ? $"\"{directory}\" /deny *S-1-1-0:(RX)" : $"\"{directory}\" /remove:d *S-1-1-0";
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("icacls", args) { RedirectStandardOutput = true })!;
+            process.WaitForExit();
+        }
+        else File.SetUnixFileMode(directory, deny ? UnixFileMode.None : UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    [Fact]
+    public void UnreadableSubfolderKeepsItsFilesAndTheFolderReachable()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        var media = Path.Combine(test.Directory, "media");
+        var locked = Path.Combine(media, "locked");
+        Directory.CreateDirectory(locked);
+        File.WriteAllBytes(Path.Combine(media, "top.mp4"), new byte[100]);
+        File.WriteAllBytes(Path.Combine(locked, "inner.mp4"), new byte[100]);
+        File.WriteAllText(Path.Combine(locked, "inner.en.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO folders(id,library,path) VALUES('d','lib',$path);
+            """, ("path", media));
+        void Scan() => Scanner.Discover(db, "d", media, [], 0, CancellationToken.None);
+        Scan();
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM files WHERE NOT missing")[0]["n"]);
+        Assert.Equal(1L, db.Rows("SELECT count(*) AS n FROM subtitles WHERE valid")[0]["n"]);
+        db.Run("UPDATE folders SET lastSuccessfulScan=1");
+
+        Deny(locked, true);
+        try { Scan(); }
+        finally { Deny(locked, false); }
+        Assert.Equal(1L, db.Rows("SELECT reachable FROM folders")[0]["reachable"]);
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM files WHERE NOT missing")[0]["n"]);
+        Assert.Equal(1L, db.Rows("SELECT count(*) AS n FROM subtitles")[0]["n"]);
+        // A partial scan does not count as full coverage.
+        Assert.Equal(1L, db.Rows("SELECT lastSuccessfulScan FROM folders")[0]["lastSuccessfulScan"]);
+    }
+}
+
 public class GeneratedImageTests
 {
     [Fact]

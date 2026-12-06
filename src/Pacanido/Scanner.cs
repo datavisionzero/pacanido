@@ -114,14 +114,28 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             if (!SafePath(root)) throw new IOException();
             var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
             var subtitles = new List<string>();
+            // Subfolders that could not be listed, for example while being renamed or without read
+            // permission. Their files keep their state; only a failing root makes the folder unreachable.
+            var skipped = new List<string>();
             IEnumerable<string> Walk()
             {
                 var pending = new Stack<string>(); pending.Push(root);
                 while (pending.TryPop(out var dir))
                 {
-                    foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
+                    string[] subs, files;
+                    try
+                    {
+                        subs = Directory.GetDirectories(dir, "*", options);
+                        files = Directory.GetFiles(dir, "*", options);
+                    }
+                    catch (Exception ex) when (dir != root && ex is IOException or UnauthorizedAccessException)
+                    {
+                        skipped.Add(Path.GetRelativePath(root, dir));
+                        continue;
+                    }
+                    foreach (var sub in subs)
                         if (!exclusions.Contains(Path.GetRelativePath(root, sub).Replace(Path.DirectorySeparatorChar, '/'))) pending.Push(sub);
-                    foreach (var file in Directory.EnumerateFiles(dir, "*", options)) yield return file;
+                    foreach (var file in files) yield return file;
                 }
             }
             bool Current() => db.Rows("SELECT id FROM folders WHERE id=$folder AND generation=$generation AND NOT removed", ("folder", folder), ("generation", generation)).Count != 0;
@@ -162,11 +176,18 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 if (batch.Count >= DiscoveryBatch && !Flush()) return;
             }
             if (!Flush()) return;
+            // Reading subtitle files can be slow on a network share, so it happens before the write lock.
+            var subtitleValidity = Subtitles.Check(subtitles);
+            var skippedJson = System.Text.Json.JsonSerializer.Serialize(skipped);
             using var completion = db.BeginTransaction();
             if (!Current()) return;
-            db.Run("UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=$now,activeScan=NULL WHERE id=$folder; UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen<>$scan AND NOT missing",
-                ("now", Now), ("folder", folder), ("scan", scan));
-            Subtitles.Discover(db, folder, root, subtitles);
+            db.Run("""
+                UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=CASE WHEN $partial THEN lastSuccessfulScan ELSE $now END,activeScan=NULL WHERE id=$folder;
+                UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen<>$scan AND NOT missing
+                AND NOT EXISTS(SELECT 1 FROM json_each($skipped) s WHERE substr(files.rel,1,length(s.value)+1)=s.value || $separator)
+                """, ("now", Now), ("folder", folder), ("scan", scan), ("partial", skipped.Count > 0), ("skipped", skippedJson),
+                ("separator", Path.DirectorySeparatorChar.ToString()));
+            Subtitles.Discover(db, folder, root, subtitles, subtitleValidity, skipped);
             completion.Commit();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
