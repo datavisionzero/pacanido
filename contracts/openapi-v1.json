@@ -4099,7 +4099,10 @@
         "type": "object",
         "properties": {
           "userCode": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
