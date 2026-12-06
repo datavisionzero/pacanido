@@ -156,18 +156,27 @@ static class Metadata
                         AND NOT EXISTS(SELECT 1 FROM videos v WHERE v.library=r.library AND json_extract(v.data,'$.sourceId')=r.id)
                         """);
                 var statsColumns = "";
-                var order = "json_extract(r.data,'$.name'),r.id";
+                var statsJoin = "";
+                var statsTable = "";
+                // Alphabetical order ignores case, like the video title sort.
+                var order = "json_extract(r.data,'$.name') COLLATE NOCASE,r.id";
                 if (!provider && kind == "studios")
                 {
-                    const string videos = "(SELECT count(DISTINCT a.video) FROM associations a WHERE a.record=r.id)";
-                    const string plays = $"""
-                        (SELECT coalesce(sum({Browse.VideoPlayCount}),0) FROM videos v
-                         WHERE v.id IN (SELECT a.video FROM associations a WHERE a.record=r.id))
+                    // Plays per video for this viewer are computed once per request and summed per studio,
+                    // instead of re-evaluating every studio's videos in correlated subqueries.
+                    statsTable = """
+                        WITH played AS (
+                            SELECT f.video,i.session FROM intervals i JOIN files f ON f.id=i.file JOIN videos pv ON pv.id=f.video
+                            WHERE i.user=$user AND pv.library=$lib GROUP BY f.video,i.session HAVING sum(i.endMs-i.startMs)>10000),
+                        plays AS (SELECT video,count(*) AS n FROM played GROUP BY video),
+                        credited AS (SELECT DISTINCT a.record,a.video FROM associations a JOIN records sr ON sr.id=a.record
+                            WHERE sr.library=$lib AND sr.kind='studios'),
+                        stats AS (SELECT c.record,count(*) AS videos,coalesce(sum(p.n),0) AS plays FROM credited c
+                            LEFT JOIN plays p ON p.video=c.video GROUP BY c.record)
                         """;
-                    bool include = ctx.Request.Query["include"] == "studioStats";
-                    if (include) statsColumns = $",{videos} AS videoCount,{plays} AS playCount";
-                    var byVideos = (include ? "videoCount" : videos) + " DESC,";
-                    var byPlays = (include ? "playCount" : plays) + " DESC,";
+                    statsJoin = " LEFT JOIN stats st ON st.record=r.id";
+                    if (ctx.Request.Query["include"] == "studioStats") statsColumns = ",coalesce(st.videos,0) AS videoCount,coalesce(st.plays,0) AS playCount";
+                    const string byVideos = "coalesce(st.videos,0) DESC,", byPlays = "coalesce(st.plays,0) DESC,";
                     order = ctx.Request.Query["sort"].ToString() switch
                     {
                         "" or "playCount" => byPlays + byVideos + order,
@@ -176,7 +185,7 @@ static class Metadata
                         _ => throw new ApiError(400, "invalid_sort", "Unknown studio sort field.", "sort")
                     };
                 }
-                return db.Rows("SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId" + statsColumns + " FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id WHERE " +
+                return db.Rows(statsTable + "SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId" + statsColumns + " FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id" + statsJoin + " WHERE " +
                     string.Join(" AND ", clauses) + " ORDER BY " + order + " LIMIT $limit OFFSET $offset", args.ToArray()).Select(Represent);
             });
             app.MapGet(path + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
