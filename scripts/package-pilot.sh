@@ -1,9 +1,39 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
+# Everything is built and tested from a clean export of HEAD, never from the working tree, and each
+# run starts with an empty output directory so that the checksums only cover this run.
+# PACANIDO_ALLOW_DIRTY=1 exports the tracked modifications as well, for development only.
 set -eu
 image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.10}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
+revision=HEAD
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    if [ "${PACANIDO_ALLOW_DIRTY:-}" != 1 ]; then
+        echo "Tracked files are modified. Commit them first, or set PACANIDO_ALLOW_DIRTY=1 for a development build." >&2
+        exit 1
+    fi
+    # A commit object with the tracked modifications; neither the stash list nor the working tree changes.
+    revision=$(git stash create)
+fi
+if [ -d "$output" ] && [ -n "$(ls -A "$output")" ]; then
+    echo "$output is not empty. Remove it or set PACANIDO_RELEASE_DIRECTORY to a new directory." >&2
+    exit 1
+fi
 mkdir -p "$output"
+output=$(cd "$output" && pwd)
+revision=$(git rev-parse --verify "$revision^{commit}")
+source=$(mktemp -d)
+container=
+cleanup() {
+    if [ -n "$container" ]; then docker stop "$container" >/dev/null; fi
+    rm -rf "$source" 2>/dev/null || echo "Could not remove all of $source" >&2
+}
+trap cleanup EXIT
+git archive "$revision" | tar -xf - -C "$source"
+git archive --format=tar.gz -o "$output/pacanido-developer-kit.tar.gz" "$revision" -- \
+    LICENSE README.md ACCEPTANCE.md VISION.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples plugins tests scripts deploy src web
+echo "$revision" > "$output/revision.txt"
+cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
 docker build -t "$image" .
 docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
@@ -18,6 +48,8 @@ sh tests/admin-browser.sh "$image" > "$output/admin-browser-test.log"
 sh tests/https.sh "$image" > "$output/https-test.log"
 sh tests/file-identity.sh "$image" > "$output/file-identity-test.log"
 sh tests/player-session.sh "$image" > "$output/player-session-test.log"
+PACANIDO_TEST_SCRIPT=tests/catalog-lifecycle.py sh tests/docker-playback.sh "$image" > "$output/catalog-lifecycle-test.log"
+PACANIDO_TEST_SCRIPT=tests/portable-tools.py sh tests/docker-playback.sh "$image" > "$output/portable-tools-test.log"
 sh tests/sdk-build.sh "$image" > "$output/sdk-test.log"
 sh tests/plugins.sh "$image" > "$output/plugins-test.log"
 sh tests/plugin-template.sh > "$output/plugin-template-test.log"
@@ -39,13 +71,10 @@ for name,entry in manifest.items():
 jsonschema.validate(json.loads((root/'signal.pacanido.json').read_text()),json.loads(Path('contracts/sidecar-v1.schema.json').read_text()))
 PY
 container=$(docker run --rm -d -p 127.0.0.1::8080 "$image")
-trap 'docker stop "$container" >/dev/null' EXIT
 base=http://$(docker port "$container" 8080/tcp)
 curl --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS "$base/openapi/v1.json" -o "$output/openapi-v1.json"
 cmp contracts/openapi-v1.json "$output/openapi-v1.json"
 docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$output/image.txt"
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
-tar --exclude=node_modules --exclude=.build --exclude=.gradle --exclude=.kotlin --exclude=build --exclude=bin --exclude=obj --exclude=__pycache__ -czf "$output/pacanido-developer-kit.tar.gz" \
-    LICENSE README.md ACCEPTANCE.md VISION.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples plugins tests scripts deploy src web
 (cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)

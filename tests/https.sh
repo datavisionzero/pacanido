@@ -1,6 +1,7 @@
 #!/bin/sh
 # Verify web sessions through a TLS-terminating proxy with a locally trusted test certificate.
 set -eu
+. "$(dirname "$0")/lib.sh"
 image=${1:-pacanido:0.1.0-rc.10}
 work=$(mktemp -d)
 network=$(docker network create "pacanido-https-$(basename "$work")")
@@ -37,6 +38,7 @@ PACANIDO_BASE_URL=https://$(docker port "$proxy" 8443/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD
 server=$(docker run -d --network "$network" --network-alias pacanido -e PACANIDO_BASE_URL "$image")
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery" --cacert "$work/cert.pem"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
 SSL_CERT_FILE=$work/cert.pem python3 - <<'PY'
 import http.cookiejar,json,os

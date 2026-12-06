@@ -1,6 +1,7 @@
 #!/bin/sh
 # Isolated fixture: never mount a real library or data volume into this test.
 set -eu
+. "$(dirname "$0")/lib.sh"
 image=${1:-pacanido:0.1.0-rc.10}
 work=$(mktemp -d)
 server=
@@ -24,8 +25,5 @@ chmod -R a+rwX "$work/data"
 server=$(docker run --rm -d -p 127.0.0.1::8080 -v "$work/data:/data" -v "$work/media:/media:ro" "$image")
 PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 export PACANIDO_BASE_URL
-for attempt in $(seq 1 30); do
-    if curl -fsS "$PACANIDO_BASE_URL/api/discovery" >/dev/null 2>&1; then break; fi
-    sleep 1
-done
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 python3 tests/library-files.py

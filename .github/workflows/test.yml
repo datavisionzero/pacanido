@@ -12,8 +12,8 @@ jobs:
   unit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'
       - run: dotnet test tests/Pacanido.Tests
@@ -24,10 +24,11 @@ jobs:
     env:
       IMAGE: pacanido:ci
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'
+      - run: python3 -m pip install --user --break-system-packages jsonschema
       - run: docker build -t "$IMAGE" .
       - run: docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
       - name: LAN service discovery
@@ -40,6 +41,10 @@ jobs:
         run: sh tests/provider-sync.sh "$IMAGE"
       - name: External record IDs
         run: PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$IMAGE"
+      - name: Private playlists, shared metadata and revoked access
+        run: PACANIDO_TEST_SCRIPT=tests/catalog-lifecycle.py sh tests/docker-playback.sh "$IMAGE"
+      - name: Portable data and media assets
+        run: PACANIDO_TEST_SCRIPT=tests/portable-tools.py sh tests/docker-playback.sh "$IMAGE"
       - name: Library files
         run: sh tests/library-files.sh "$IMAGE"
       - name: File identity across moves and replacements
@@ -48,6 +53,8 @@ jobs:
         run: sh tests/https.sh "$IMAGE"
       - name: Plugin installation and matching
         run: sh tests/plugins.sh "$IMAGE"
+      - name: SDK builds, Kotlin tests, TypeScript type check and examples
+        run: sh tests/sdk-build.sh "$IMAGE"
       - name: Plugin template
         run: sh tests/plugin-template.sh
       - name: Administration console in Chromium

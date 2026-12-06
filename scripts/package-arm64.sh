@@ -31,7 +31,9 @@ if ! run /usr/bin/dotnet --list-runtimes >/dev/null 2>&1; then
 fi
 {
     run /usr/bin/dotnet --list-runtimes
-    run /usr/bin/ffprobe -version | head -1
+    # Capture first: in a pipeline the exit status of ffprobe would be lost.
+    version=$(run /usr/bin/ffprobe -version)
+    printf '%s\n' "$version" | head -1
     printf 'An arm64 smoke passphrase 2026\n' | run /usr/bin/dotnet /app/Pacanido.dll create-admin operator
     echo "arm64 smoke passed"
 } > "$output/arm64-smoke.log" 2>&1

@@ -2,6 +2,7 @@
 # Plugin catalog, installation, restart, hash lookup matching, suggestions and removal.
 # The lookup service and plugin repository are a static web server on a private Docker network.
 set -eu
+. "$(dirname "$0")/lib.sh"
 image=${1:-pacanido:0.1.0-rc.10}
 work=$(mktemp -d)
 network=pacanido-plugins-$$
@@ -31,8 +32,5 @@ lookup=$(docker run -d --network "$network" --network-alias lookup -v "$work/sit
 server=$(docker run -d --restart unless-stopped --network "$network" -p 127.0.0.1::8080 -v "$work/data:/data" -v "$PWD/samples/library:/media:ro" "$image")
 PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 export PACANIDO_BASE_URL
-for attempt in $(seq 1 30); do
-    if curl -fsS "$PACANIDO_BASE_URL/api/discovery" >/dev/null 2>&1; then break; fi
-    sleep 1
-done
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 PACANIDO_TEST_CONTAINER=$server python3 tests/plugins.py run "$work/package.json"

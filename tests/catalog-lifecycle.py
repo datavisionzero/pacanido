@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
+from urllib.parse import urljoin
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"examples"))
@@ -46,8 +48,19 @@ after=api(base,url,token=admin)
 assert after["entries"]==before["entries"][:1]
 mutate("/videos/"+target+"?providerProfileId="+profile["providerProfileId"],"DELETE",None,'"2"')
 assert api(base,url,token=admin)["entries"]==[]
+deadline=time.monotonic()+150
+while not (ready:=[f for f in api(base,prefix+"/files",token=token) if f["analysisStatus"]=="ready"]):
+    if time.monotonic()>deadline:raise AssertionError("No analyzed file in the lifecycle library")
+    time.sleep(1)
+file=ready[0]
+api(base,prefix+"/videos","POST",{**profile,"title":"Stream","files":[{"id":file["id"],"revision":file["revision"],"versionLabel":"Main"}]},token)
+stream=urljoin(base,api(base,media+"/files/"+file["id"]+"/play","POST",token=admin)["url"])
+with urlopen(stream) as response:assert response.status==200
 api(base,grant+"user/"+user,"PUT",{"enabled":False},admin)
+try:urlopen(stream)
+except HTTPError as error:assert error.code==403
+else:raise AssertionError("Revoked library stream remained readable")
 try:api(base,url,token=admin)
 except HTTPError as error:assert error.code==403
 else:raise AssertionError("Revoked library playlist remained accessible")
-print("Atomic video merge, zero-star rating, favorite union, stable playlist ordering, deduplication and library revocation passed.")
+print("Atomic video merge, zero-star rating, favorite union, stable playlist ordering, deduplication and library revocation of playlists and active streams passed.")

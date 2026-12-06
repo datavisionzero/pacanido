@@ -27,14 +27,18 @@ public sealed class PacanidoClient(HttpClient http, string? token = null)
             // Proxies and unmatched routes answer with empty or HTML bodies.
             JsonNode? error = null;
             try { error = text.Length == 0 ? null : JsonNode.Parse(text); } catch (System.Text.Json.JsonException) { }
-            throw new ApiException((int)response.StatusCode, (string?)error?["code"] ?? "http_error", (string?)error?["message"] ?? "Request failed.", (string?)error?["field"]);
+            // Only string members of a JSON object count; null, arrays and other values are not error documents.
+            static string? Text(JsonNode? error, string key) => error is JsonObject o && o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+            var status = (int)response.StatusCode;
+            throw new ApiException(status, Text(error, "code") ?? "http_error", Text(error, "message") ?? $"Request failed ({status}).", Text(error, "field"));
         }
         var json = text.Length == 0 ? null : JsonNode.Parse(text);
         return json;
     }
-    public async Task LoginAsync(string username, string password)
+    public Task LoginAsync(string username, string password) => LoginAsync(username, password, default);
+    public async Task LoginAsync(string username, string password, CancellationToken cancellation)
     {
-        var result = await RequestAsync(HttpMethod.Post, "/api/login", new { username, password });
+        var result = await RequestAsync(HttpMethod.Post, "/api/login", new { username, password }, cancellation);
         credential = (string)result!["token"]!;
     }
 }

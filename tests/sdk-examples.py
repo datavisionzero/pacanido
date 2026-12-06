@@ -50,7 +50,7 @@ for lang,lib in catalogs.items():
         "dotnet":["dotnet","sdk/dotnet/examples/bin/Debug/net10.0/Examples.dll"],
         "swift":common+["swift:6.2","sdk/swift/.build/debug/examples"],
         "typescript":common+["node:24-alpine","node","sdk/typescript/examples.ts"],
-        "kotlin":common+["gradle:9-jdk21","sdk/kotlin/examples/build/install/examples/bin/examples"]
+        "kotlin":common+["gradle:8.13-jdk21","sdk/kotlin/examples/build/install/examples/bin/examples"]
     }
     for mode in ("provider","user"):
         subprocess.run(commands[lang]+[mode],cwd=root,env={**os.environ,**env},check=True)

@@ -3,7 +3,15 @@ import Foundation
 import FoundationNetworking
 #endif
 
-public struct APIError: Error, Decodable { public let code, message: String; public let field: String? }
+public struct APIError: Error {
+    public let status: Int
+    public let code, message: String
+    public let field: String?
+    public init(status: Int, code: String, message: String, field: String? = nil) {
+        self.status = status; self.code = code; self.message = message; self.field = field
+    }
+}
+struct ErrorBody: Decodable { let code, message: String; let field: String? }
 public actor Client {
     public static let apiMajor = 1
     let base: URL
@@ -20,8 +28,10 @@ public actor Client {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             // Proxies and unmatched routes answer with empty or HTML bodies.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            throw (try? JSONDecoder().decode(APIError.self,from:data))
-                ?? APIError(code:"http_error", message:"Request failed ((status)).", field:nil)
+            if let body = try? JSONDecoder().decode(ErrorBody.self,from:data) {
+                throw APIError(status:status, code:body.code, message:body.message, field:body.field)
+            }
+            throw APIError(status:status, code:"http_error", message:"Request failed (\(status)).")
         }
         return data
     }

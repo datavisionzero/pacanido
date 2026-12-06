@@ -51,5 +51,5 @@ The instrumented consumer in `sdk/kotlin/android-test` resolves the Maven public
 
 ```sh
 gradle -p sdk/kotlin publish
-PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.1
+PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.10
 ```

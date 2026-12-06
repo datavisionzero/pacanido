@@ -1,6 +1,7 @@
 #!/bin/sh
 # Isolated file-browser and cleanup UI acceptance. Never mount a live media library.
 set -eu
+. "$(dirname "$0")/lib.sh"
 image=${1:-pacanido:0.1.0-rc.10}
 work=$(mktemp -d)
 server=
@@ -18,10 +19,7 @@ server=$(docker run --rm -d -p 127.0.0.1::8080 -v "$work/media:/media:ro" "$imag
 PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD
-for attempt in $(seq 1 30); do
-    if curl -fsS "$PACANIDO_BASE_URL/api/discovery" >/dev/null 2>&1; then break; fi
-    sleep 1
-done
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
 artifacts=${PACANIDO_BROWSER_ARTIFACTS:-$work/artifacts}
 mkdir -p "$artifacts"

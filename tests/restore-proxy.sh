@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+. "$(dirname "$0")/lib.sh"
 image=${1:-pacanido:0.1.0-rc.10}
 work=$(mktemp -d)
 network=$(docker network create "pacanido-test-$(basename "$work")")
@@ -24,6 +25,7 @@ PACANIDO_BASE_URL=http://$(docker port "$proxy" 8080/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
 PACANIDO_RESTORE_FIXTURE=$work/state.json
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD PACANIDO_RESTORE_FIXTURE
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
 python3 tests/playback.py
 docker stop "$server" >/dev/null
@@ -33,8 +35,5 @@ docker rm "$server" >/dev/null
 start "$restored"
 docker restart "$proxy" >/dev/null
 PACANIDO_BASE_URL=http://$(docker port "$proxy" 8080/tcp)
-for attempt in $(seq 1 30); do
-    if curl -fsS "$PACANIDO_BASE_URL/api/discovery" >/dev/null 2>&1; then break; fi
-    sleep 1
-done
+wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 python3 tests/restore.py

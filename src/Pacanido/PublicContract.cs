@@ -83,6 +83,47 @@ static class PublicContract
                             }
                         };
                     }
+                    // Results.NoContent() is not visible to the generator, which assumes 200.
+                    if (path == "/api/media/playback/{id}/progress")
+                    {
+                        var responses = item.Operations![HttpMethod.Put].Responses!;
+                        responses.Remove("200");
+                        responses["204"] = new OpenApiResponse { Description = "No Content" };
+                    }
+                    // Browse.Videos reads its filters from the query string by hand.
+                    if (path == "/api/media/libraries/{library}/videos" && item.Operations!.TryGetValue(HttpMethod.Get, out var videos))
+                    {
+                        videos.Description = "Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). See contracts/README.md.";
+                        videos.Parameters ??= [];
+                        OpenApiSchema Text(params string[] values) => new() { Type = JsonSchemaType.String, Enum = values.Length == 0 ? null : values.Select(v => (System.Text.Json.Nodes.JsonNode)v).ToList() };
+                        OpenApiSchema Many(OpenApiSchema item) => new() { Type = JsonSchemaType.Array, Items = item };
+                        foreach (var (name, description, schema) in new (string, string, OpenApiSchema)[]
+                        {
+                            ("search", "Case-insensitive substring of the title.", Text()),
+                            ("sort", "title (default), recordedOn, publishedOn, createdAt, lastPlayback or playCount; other values return 400 invalid_sort. Ties use the video ID.", Text("title", "recordedOn", "publishedOn", "createdAt", "lastPlayback", "playCount")),
+                            ("direction", "desc for descending order; ascending otherwise.", Text("asc", "desc")),
+                            ("offset", "Items to skip. A value that is not a number returns 400.", new() { Type = JsonSchemaType.Integer, Minimum = "0", Default = 0 }),
+                            ("limit", "Page size, clamped to 1-500. A value that is not a number returns 400.", new() { Type = JsonSchemaType.Integer, Minimum = "1", Maximum = "500", Default = 100 }),
+                            ("studioId", "Studio record ID.", Many(Text())),
+                            ("sourceId", "Source ID.", Many(Text())),
+                            ("genreId", "Genre record ID.", Many(Text())),
+                            ("categoryId", "Category record ID.", Many(Text())),
+                            ("includeSubcategories", "true also matches direct child categories of categoryId.", new() { Type = JsonSchemaType.Boolean }),
+                            ("tagId", "Tag record ID.", Many(Text())),
+                            ("personId", "Credited person record ID; combined with role, both must match the same credit.", Many(Text())),
+                            ("role", "Credit role.", Many(Text())),
+                            ("playable", "true requires an available version.", new() { Type = JsonSchemaType.Boolean }),
+                            ("watched", "The signed-in viewer's watched state.", new() { Type = JsonSchemaType.Boolean }),
+                            ("favorite", "The signed-in viewer's favorite state.", Many(new() { Type = JsonSchemaType.Boolean })),
+                            ("rating", "The signed-in viewer's rating, 0-5, or null for unrated.", Many(Text("0", "1", "2", "3", "4", "5", "null"))),
+                            ("reaction", "The signed-in viewer's reaction, or null for none.", Many(Text("like", "dislike", "null")))
+                        })
+                        {
+                            var parameter = new OpenApiParameter { Name = name, In = ParameterLocation.Query, Description = description, Schema = schema };
+                            if (schema.Type == JsonSchemaType.Array) (parameter.Style, parameter.Explode) = (ParameterStyle.Form, true);
+                            videos.Parameters.Add(parameter);
+                        }
+                    }
                     if (path.EndsWith("/{kind}/{id}/feedback"))
                         foreach (var operation in item.Operations!.Values)
                             operation.Description = "Feedback belongs to the signed-in viewer. Studios support favorite (true, false or null to clear). People and videos also support reaction and rating. Videos additionally support watched.";

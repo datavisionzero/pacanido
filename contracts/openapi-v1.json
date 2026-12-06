@@ -1171,6 +1171,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). See contracts/README.md.",
         "parameters": [
           {
             "name": "library",
@@ -1178,6 +1179,211 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive substring of the title.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "title (default), recordedOn, publishedOn, createdAt, lastPlayback or playCount; other values return 400 invalid_sort. Ties use the video ID.",
+            "schema": {
+              "enum": [
+                "title",
+                "recordedOn",
+                "publishedOn",
+                "createdAt",
+                "lastPlayback",
+                "playCount"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "desc for descending order; ascending otherwise.",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Items to skip. A value that is not a number returns 400.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, clamped to 1-500. A value that is not a number returns 400.",
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer",
+              "default": 100
+            }
+          },
+          {
+            "name": "studioId",
+            "in": "query",
+            "description": "Studio record ID.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "description": "Source ID.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "genreId",
+            "in": "query",
+            "description": "Genre record ID.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "categoryId",
+            "in": "query",
+            "description": "Category record ID.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "includeSubcategories",
+            "in": "query",
+            "description": "true also matches direct child categories of categoryId.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tagId",
+            "in": "query",
+            "description": "Tag record ID.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "personId",
+            "in": "query",
+            "description": "Credited person record ID; combined with role, both must match the same credit.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Credit role.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "playable",
+            "in": "query",
+            "description": "true requires an available version.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "watched",
+            "in": "query",
+            "description": "The signed-in viewer's watched state.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "favorite",
+            "in": "query",
+            "description": "The signed-in viewer's favorite state.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "description": "The signed-in viewer's rating, 0-5, or null for unrated.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "null"
+                ],
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "reaction",
+            "in": "query",
+            "description": "The signed-in viewer's reaction, or null for none.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "like",
+                  "dislike",
+                  "null"
+                ],
+                "type": "string"
+              }
             }
           }
         ],
@@ -2584,8 +2790,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "204": {
+            "description": "No Content"
           }
         },
         "security": [

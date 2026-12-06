@@ -108,7 +108,7 @@ For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/READM
 ## Package and test a candidate
 The [pilot acceptance record](ACCEPTANCE.md) describes the tested scenarios and the release artifacts.
 
-On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh`. It builds the server and browser-test images, runs the installation, Chromium, demo, restore, proxy and SDK checks, verifies sample hashes and the JSON Schema, and writes an image archive and a developer kit with checksums to `dist/pilot`. Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install that image locally. Compose can then start it with `docker compose up --no-build -d`.
+On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree to a temporary directory, builds the server and browser-test images, runs the installation, Chromium, demo, restore, proxy and SDK checks, verifies sample hashes and the JSON Schema, and writes an image archive and a developer kit with checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent. Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install that image locally. Compose can then start it with `docker compose up --no-build -d`.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
 
