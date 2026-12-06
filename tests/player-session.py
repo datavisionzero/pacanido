@@ -35,6 +35,18 @@ with sync_playwright() as p:
     expect(page.locator("#logout")).to_be_visible()
     print("stays signed in after reload")
 
+    # Phone pairing loads its code-split bundle on demand, within the content policy.
+    pairing = page.locator("#phone-pairing")
+    pairing.get_by_role("button", name="Connect a phone").click()
+    if "127.0.0.1" in base or "localhost" in base:
+        expect(pairing.get_by_role("status")).to_contain_text("LAN address")
+    else:
+        expect(pairing.get_by_role("img", name="One-time phone sign-in code")).to_be_visible()
+        with page.expect_response(lambda r: r.request.method == "DELETE" and r.url.endswith("/api/device/phone-code")):
+            pairing.get_by_role("button", name="Hide code").click()
+        expect(pairing.get_by_role("button", name="Connect a phone")).to_be_focused()
+    print("phone pairing loads on demand")
+
     # A second tab of the same browser shares the session.
     other = context.new_page()
     other.goto(base + "/player.html")

@@ -11,7 +11,7 @@ export function pairingServer(baseUrl,page){
   return page.origin;
 }
 
-export function PhonePairing({issue,revoke}){
+export function PhonePairing({issue,revoke,autoStart=false}){
   const [code,setCode]=useState(null), [busy,setBusy]=useState(false), [message,setMessage]=useState('');
   const shown=useRef(false), mounted=useRef(false), hideButton=useRef(null), showButton=useRef(null);
   // The code stays redeemable on the server until it expires, so hiding it revokes it.
@@ -29,7 +29,10 @@ export function PhonePairing({issue,revoke}){
     },Math.max(0,code.deadline-Date.now()));
     return ()=>clearTimeout(timer);
   },[code]);
-  useEffect(()=>()=>{if(shown.current)revoke().catch(()=>{});},[]);
+  useEffect(()=>{
+    if(autoStart)show();
+    return ()=>{if(shown.current)revoke().catch(()=>{});};
+  },[]);
   // Keep keyboard focus on the control that replaced the one just used.
   useEffect(()=>{
     if(mounted.current)(code?hideButton:showButton).current?.focus({preventScroll:true});

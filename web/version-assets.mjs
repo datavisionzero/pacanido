@@ -17,6 +17,10 @@ function versionAsset(attribute, name) {
   return attribute.replace('/' + name, '/' + path);
 }
 
+// Code-split chunks already carry a content hash and are imported relative to player.js.
+for (const chunk of readdirSync(output).filter(name => /^chunk-.*\.js$/.test(name)))
+  writeFileSync(join(output, 'assets', chunk), readFileSync(join(output, chunk)));
+
 for (const page of readdirSync(source).filter(name => name.endsWith('.html'))) {
   const html = readFileSync(join(source, page), 'utf8');
   const published = html.replace(/(?:href|src)="\/([\w.-]+\.(?:js|css))"/g, versionAsset);

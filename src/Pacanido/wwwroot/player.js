@@ -19,7 +19,10 @@ window.addEventListener('online',()=>flush().catch(error=>{status.textContent=er
 export async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, headers: {'Content-Type':'application/json', Authorization:'Bearer '+token}, body:JSON.stringify(body)});
   if (!response.ok) {
-    const problem = await response.json();
+    // A proxy error page is not JSON; keep the status so that the message stays meaningful.
+    const problem = response.headers.get('Content-Type')?.includes('json')
+      ? await response.json().catch(() => ({})) : {};
+    problem.message ??= 'Request failed (' + response.status + ').';
     // The server ended this session (sign-out elsewhere, password change, demo reset or expiry).
     if (response.status === 401 && problem.code === 'invalid_session' && token) {
       const catalogOpen = el('login').hidden;
@@ -36,6 +39,7 @@ export async function api(path, method = 'GET', body) {
 // a new player version does not require signing in again. Signing out removes it.
 const sessionKey = 'pacanido.session';
 function remember() { try { localStorage.setItem(sessionKey, JSON.stringify({token, username, serverId})); } catch { /* storage unavailable */ } }
+function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function forget() { try { localStorage.removeItem(sessionKey); } catch { /* storage unavailable */ } }
 async function resume() {
   let saved;
@@ -73,7 +77,7 @@ async function versions(id,resumeFile) {
     return [row.versionLabel||row.id,picture?.width&&picture.width+'×'+picture.height,row.durationMs&&Math.round(row.durationMs/1000)+' s',languages,row.availability!=='available'&&row.availability].filter(Boolean).join(' · ');
   });
   selectionKey=JSON.stringify(['pacanido.version',serverId,username,id]);
-  const saved=resumeFile || localStorage.getItem(selectionKey);
+  const saved=resumeFile || stored(selectionKey);
   if(files.some(f=>f.id===saved && f.availability==='available')) el('versions').value=saved;
   else {
     const available=files.filter(file=>file.availability==='available');
@@ -144,7 +148,7 @@ async function startPlayback() {
   video.pause();
   await save();
   const current = await api(selectedFile+'/play','POST');
-  localStorage.setItem(selectionKey,el('versions').value);
+  try { localStorage.setItem(selectionKey,el('versions').value); } catch { /* storage unavailable */ }
   const choice=await api(selectedFile+'/tracks');
   const selected=choice.subtitle==='off'?null:current.subtitles.find(t=>t.id===choice.subtitle)||
     current.subtitles.find(t=>t.language && t.language===preferences.subtitleLanguage && (preferences.subtitleMode==='preferred'||preferences.subtitleMode==='forced'&&t.forced));
