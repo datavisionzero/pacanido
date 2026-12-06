@@ -10,6 +10,13 @@
       "tags": ["metadata", "hash"],
       "versions": [
         {
+          "version": "1.0.1",
+          "pluginApi": 1,
+          "minServerVersion": "0.1.0-rc.10",
+          "url": "https://github.com/datavisionzero/pacanido/releases/download/v0.1.0-rc.11/org.pacanido.hash-lookup-1.0.1.zip",
+          "sha256": "595029256544096a62833e1d81571fa4cd60aeade0a15a3260b1ff04ebca1d6b"
+        },
+        {
           "version": "1.0.0",
           "pluginApi": 1,
           "minServerVersion": "0.1.0-rc.10",
