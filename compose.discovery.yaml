@@ -5,6 +5,9 @@ services:
     entrypoint: ["python3", "-u", "/app/advertise.py"]
     network_mode: host
     restart: unless-stopped
+    # The image health check probes the API server, which this advertiser does not run.
+    healthcheck:
+      disable: true
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

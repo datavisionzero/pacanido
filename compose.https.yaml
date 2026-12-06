@@ -15,7 +15,8 @@ services:
     build: deploy/caddy
     restart: unless-stopped
     depends_on:
-      - pacanido
+      pacanido:
+        condition: service_healthy
     environment:
       PACANIDO_HOST: ${PACANIDO_HOST:?Set PACANIDO_HOST in .env.https}
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.https}
