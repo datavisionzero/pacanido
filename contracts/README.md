@@ -14,6 +14,12 @@ Browse the DNS-SD service type `_pacanido._tcp` in the `local.` domain. Show the
 
 For HTTP use the resolved LAN address and SRV port. For HTTPS use the validated DNS hostname in `tlsHost` as the URL host, the SRV port and normal certificate verification. Accept only the supported schemes and discovery path. Fetch `GET /api/discovery` and use the returned `serverId` to identify the installation across address or display-name changes. Start the existing device authorization flow at that origin when the user selects the server. Keep manual address entry available for external servers and networks that filter multicast.
 
+## Phone pairing by QR code
+
+A signed-in browser can sign a phone in to the same account without typing a password. The player calls `POST /api/device/phone-code` with its user session; the administration console uses `POST /admin/device/phone-code` with its cookie and the `X-Pacanido-Request: admin` header. The response is `{"deviceCode":"…","expiresIn":120,"baseUrl":"…"}` with `Cache-Control: no-store`. Each account has at most one phone code: issuing a new one replaces the previous one, and `DELETE` on the same path revokes it, which the web UI does when the code is hidden or the page is left. While `PACANIDO_BASE_URL` is a loopback address the server answers `409 base_url_not_reachable`, because playback links are built from that address.
+
+The QR code contains the JSON text `{"pacanido":"pair-v1","server":"…","code":"…"}`. `server` is `PACANIDO_BASE_URL` without a trailing slash, including any path, or the page origin when no base URL is set. The phone redeems the code once with `POST {server}/api/device/token` and the JSON body `{"deviceCode":"…"}`; the OAuth form grant is not supported for phone codes. The response is `{"access_token":"…","token_type":"Bearer","username":"…"}`. The new session appears in the account's device list as "Phone paired from …", named after the session that issued the code. An expired, replaced, revoked or already redeemed code returns `400 expired_token`.
+
 ## Provider workflow
 
 Start with `GET /api/provider/libraries` using the provider key. The response is an array of `{"id":"LIBRARY_UUID","name":"Signals","writable":true}` objects, limited to this provider's grants. A valid key without grants returns `200 []`; a missing, invalid or revoked key returns `401`. A user session cannot authenticate as a provider. Read-only grants have `writable:false` and permit discovery, inventory, scan status and record lookup; write operations still require a writable grant.
