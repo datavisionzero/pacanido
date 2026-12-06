@@ -391,3 +391,27 @@ public class GeneratedImageTests
         Assert.Equal(new[] { "b" }, db.Rows("SELECT file FROM imageErrors").Select(r => (string)r["file"]!));
     }
 }
+
+public class ReconcileTests
+{
+    [Fact]
+    public void FileWithHistoryIsNotMergedAndOthersStillAre()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("""
+            INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0);
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
+            INSERT INTO videos(id,library,title,createdAt) VALUES('v','lib','Video','2026-01-01'),('w','lib','Other','2026-01-01');
+            INSERT INTO files(id,folder,rel,size,modified,observed,sha256,missing,video) VALUES
+              ('old-a','d','old-a.mp4',10,1,1,'aaa',1,'v'),('new-a','d','new-a.mp4',10,2,2,'aaa',0,NULL),
+              ('old-b','d','old-b.mp4',20,1,1,'bbb',1,'w'),('new-b','d','new-b.mp4',20,2,2,'bbb',0,NULL);
+            INSERT INTO progress(user,file,positionMs) VALUES('u','new-a',5000);
+            """);
+        Processing.Reconcile(db);
+        // The unassigned file with its own progress stays; the other pair is merged into the old identity.
+        Assert.Equal(new[] { "new-a", "old-a", "old-b" }, db.Rows("SELECT id FROM files ORDER BY id").Select(r => (string)r["id"]!));
+        Assert.Equal("new-b.mp4", db.Rows("SELECT rel FROM files WHERE id='old-b' AND NOT missing")[0]["rel"]);
+    }
+}

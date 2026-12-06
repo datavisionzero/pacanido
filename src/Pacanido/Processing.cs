@@ -12,10 +12,14 @@ static class Processing
                 SELECT a.id AS currentId,b.id AS missingId FROM inventory a JOIN inventory b
                 ON a.library=b.library AND a.sha256=b.sha256 AND a.size=b.size
                 WHERE NOT a.missing AND a.reachable AND a.video IS NULL AND b.missing AND b.reachable
+                -- A file with its own playback history is not merged away; that would lose the history.
+                AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
+                AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
                 AND NOT EXISTS(SELECT 1 FROM inventory other WHERE other.library=a.library AND other.id NOT IN(a.id,b.id)
                 AND other.size=a.size AND (other.sha256=a.sha256 OR (NOT other.missing AND other.sha256 IS NULL)))
             ) SELECT * FROM matches
             """))
+        try
         {
             using var tx = db.BeginTransaction();
             var args = new (string, object?)[] { ("current", pair["currentId"]), ("old", pair["missingId"]) };
@@ -30,6 +34,8 @@ static class Processing
             db.Run("UPDATE folders SET lastScan=NULL WHERE id=$folder", ("folder", found["folder"]));
             tx.Commit();
         }
+        // One pair that cannot be merged must not stop the others or the processing pass.
+        catch (SqliteException) { }
     }
     public static void Map(WebApplication app, Database store)
     {
