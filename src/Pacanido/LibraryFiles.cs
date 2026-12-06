@@ -28,13 +28,24 @@ static class LibraryFiles
     // Missing is distinguished from inaccessible. Negative parent results are cached per
     // request so old trees do not cause thousands of redundant NAS lookups.
     enum Presence { Missing, Present, Blocked }
+    // A frozen copy answers only from earlier results and never touches the filesystem; anything it
+    // was not asked before counts as unavailable.
     sealed class FileChecks
     {
         readonly Dictionary<string, Presence> paths = new(StringComparer.Ordinal);
         readonly Dictionary<string, bool> roots = new(StringComparer.Ordinal);
+        bool frozen;
+        public FileChecks Frozen()
+        {
+            var copy = new FileChecks { frozen = true };
+            foreach (var (key, value) in paths) copy.paths[key] = value;
+            foreach (var (key, value) in roots) copy.roots[key] = value;
+            return copy;
+        }
         public bool Root(string root)
         {
             if (roots.TryGetValue(root, out var value)) return value;
+            if (frozen) return false;
             try
             {
                 value = Directory.Exists(root) && Scanner.SafePath(root);
@@ -53,6 +64,7 @@ static class LibraryFiles
         {
             if (path == root) return Presence.Present;
             if (paths.TryGetValue(path, out var result)) return result;
+            if (frozen) return Presence.Blocked;
             var parent = Visit(Path.GetDirectoryName(path)!, root);
             if (parent != Presence.Present) return paths[path] = parent;
             try { result = File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) ? Presence.Blocked : Presence.Present; }
@@ -63,8 +75,10 @@ static class LibraryFiles
     }
 
     sealed record Candidate(string Id, long Revision);
-    sealed record CleanupPlan(List<Candidate> Candidates, int Protected, int Blocked, string Fingerprint);
-    static CleanupPlan Plan(SqliteConnection db, string library)
+    sealed record CleanupPlan(List<Candidate> Candidates, int Protected, int Blocked, string Fingerprint, FileChecks Checks);
+    // With a verified plan the filesystem is not consulted again: its results are reused, and a row
+    // that changed since then changes the fingerprint anyway. This keeps NAS lookups out of the write lock.
+    static CleanupPlan Plan(SqliteConnection db, string library, CleanupPlan? verified = null)
     {
         var rows = db.Rows("""
             SELECT f.id,f.revision,f.rel,f.missingSince,d.path,d.reachable,d.removed,d.generation,d.lastScan,d.lastSuccessfulScan,d.activeScan,
@@ -78,7 +92,7 @@ static class LibraryFiles
             FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.missing ORDER BY f.id
             """, ("lib", library));
         var candidates = new List<Candidate>();
-        var checks = new FileChecks();
+        var checks = verified?.Checks.Frozen() ?? new FileChecks();
         int kept = 0, blocked = 0;
         foreach (var row in rows)
         {
@@ -90,12 +104,12 @@ static class LibraryFiles
             row["decision"] = "remove";
             candidates.Add(new((string)row["id"]!, (long)row["revision"]!));
         }
-        var finalChecks = new FileChecks();
+        var finalChecks = verified?.Checks.Frozen() ?? new FileChecks();
         var lostRoots = rows.Where(r => (string)r["decision"]! == "remove").Select(r => (string)r["path"]!).Distinct()
             .Where(root => !finalChecks.Root(root)).ToHashSet(StringComparer.Ordinal);
         if (lostRoots.Count != 0)
             throw new ApiError(409, "folder_unavailable", "A media folder became unavailable. Check its connection and refresh the preview.");
-        return new(candidates, kept, blocked, Access.Digest(JsonSerializer.Serialize(rows)));
+        return new(candidates, kept, blocked, Access.Digest(JsonSerializer.Serialize(rows)), checks);
     }
 
     static string Sign(string library, string fingerprint, long issued) => Convert.ToHexStringLower(
@@ -107,8 +121,8 @@ static class LibraryFiles
         app.MapGet(root + "/files", (HttpContext ctx, string library, string? q, string? status, string? folder, int? offset, int? limit) =>
         {
             using var db = store.Open();
-            using var tx = db.BeginTransaction(deferred: true);
             Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
             var folders = db.Rows("SELECT id,path FROM folders WHERE library=$lib ORDER BY path,id", ("lib", library));
             if (!string.IsNullOrEmpty(folder) && !folders.Any(f => (string)f["id"]! == folder))
                 throw new ApiError(404, "unknown_folder", "Folder was not found.");
@@ -157,8 +171,8 @@ static class LibraryFiles
         app.MapGet(root + "/cleanup", (HttpContext ctx, string library) =>
         {
             using var db = store.Open();
-            using var tx = db.BeginTransaction(deferred: true);
             Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
             var plan = Plan(db, library);
             long issued = Scanner.Now;
             return new { eligible = plan.Candidates.Count, @protected = plan.Protected, blocked = plan.Blocked, token = issued + "." + Sign(library, plan.Fingerprint, issued) };
@@ -166,15 +180,17 @@ static class LibraryFiles
         app.MapPost(root + "/cleanup", (HttpContext ctx, string library, LibraryCleanupInput input) =>
         {
             using var db = store.Open();
-            using var tx = db.BeginTransaction();
             Authorize(ctx, db, library);
             if (!input.Confirm) throw new ApiError(400, "confirmation_required", "Confirm removal of the previewed missing file entries.");
             var parts = input.Token?.Split('.') ?? [];
-            if (parts.Length != 2 || !long.TryParse(parts[0], out var issued) || issued > Scanner.Now || issued < Scanner.Now - 900)
+            if (parts.Length != 2 || !long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issued) || issued > Scanner.Now || issued < Scanner.Now - 900)
                 throw new ApiError(409, "cleanup_preview_expired", "Refresh the cleanup preview before continuing.");
-            // Recheck both the database and filesystem while holding the write transaction:
-            // a new scan, reassignment, history or returning file invalidates the preview.
-            var plan = Plan(db, library);
+            // The filesystem is checked again before the write lock is taken, so a slow share does not hold up writers.
+            // Inside the transaction the database is checked against those results: a new scan, reassignment,
+            // history or returning file invalidates the preview.
+            var current = Plan(db, library);
+            using var tx = db.BeginTransaction();
+            var plan = Plan(db, library, current);
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(parts[1]), Encoding.UTF8.GetBytes(Sign(library, plan.Fingerprint, issued))))
                 throw new ApiError(409, "cleanup_preview_changed", "Files have changed. Refresh the cleanup preview before continuing.");
             using var delete = db.CreateCommand();

@@ -4,20 +4,21 @@ static class Processing
 {
     public static void Reconcile(SqliteConnection db)
     {
+        // Runs after every discovery and processing batch. Only a missing file with a digest can be matched,
+        // so the usual case is a single lookup through the files_sha256 index.
+        if (db.Rows("SELECT 1 FROM files WHERE sha256 IS NOT NULL AND missing LIMIT 1").Count == 0) return;
         // A pending digest could turn an apparently unique match into an ambiguous one.
         foreach (var pair in db.Rows("""
-            WITH inventory AS (
-                SELECT f.*,d.library,d.reachable FROM files f JOIN folders d ON d.id=f.folder
-            ), matches AS (
-                SELECT a.id AS currentId,b.id AS missingId FROM inventory a JOIN inventory b
-                ON a.library=b.library AND a.sha256=b.sha256 AND a.size=b.size
-                WHERE NOT a.missing AND a.reachable AND a.video IS NULL AND b.missing AND b.reachable
-                -- A file with its own playback history is not merged away; that would lose the history.
-                AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
-                AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
-                AND NOT EXISTS(SELECT 1 FROM inventory other WHERE other.library=a.library AND other.id NOT IN(a.id,b.id)
-                AND other.size=a.size AND (other.sha256=a.sha256 OR (NOT other.missing AND other.sha256 IS NULL)))
-            ) SELECT * FROM matches
+            SELECT a.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
+            JOIN files a ON a.sha256=b.sha256 AND a.size=b.size JOIN folders ad ON ad.id=a.folder AND ad.library=bd.library
+            WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT a.missing AND ad.reachable AND a.video IS NULL
+            -- A file with its own playback history is not merged away; that would lose the history.
+            AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
+            AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
+            AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
+                AND o.size=a.size AND o.sha256=a.sha256)
+            AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
+                AND o.size=a.size AND o.sha256 IS NULL AND NOT o.missing)
             """))
         try
         {

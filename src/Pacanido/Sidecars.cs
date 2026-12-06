@@ -1,6 +1,43 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
+/// <summary>Typed reads of request documents. A value of the wrong type is a client error, never a server error.</summary>
+static class JsonFields
+{
+    static ApiError Invalid(string field, string expected) => new(400, "invalid_field", "Use " + expected + ".", field);
+    public static string? Text(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        _ => throw Invalid(field, "a string")
+    };
+    public static long? Integer(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<long>(out var n) => n,
+        _ => throw Invalid(field, "an integer")
+    };
+    public static bool? Boolean(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        _ => throw Invalid(field, "true or false")
+    };
+    public static JsonObject? Object(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonObject o => o,
+        _ => throw Invalid(field, "an object")
+    };
+    public static JsonArray? Array(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonArray a => a,
+        _ => throw Invalid(field, "a list")
+    };
+    public static JsonObject Entry(JsonNode? node, string field) => node as JsonObject ?? throw Invalid(field, "an object");
+}
+
 static class Sidecars
 {
     static readonly string[] Collections = ["people", "studios", "genres", "tags", "sources", "categories"];
@@ -12,8 +49,8 @@ static class Sidecars
         app.MapGet(root + "/videos/{id}/export", (HttpContext ctx, string library, string id) =>
         {
             using var db = store.Open();
-            using var tx = db.BeginTransaction(deferred: true);
             Access.Library(ctx, db, library, true);
+            using var tx = db.BeginTransaction(deferred: true);
             var video = db.Rows("SELECT v.*,l.profile,p.revision AS profileRevision FROM videos v JOIN libraries l ON l.id=v.library JOIN profiles p ON p.id=l.profile WHERE v.id=$id AND v.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
                 ?? throw new ApiError(404, "unknown_video", "Video was not found.");
             var fields = JsonNode.Parse((string)video["data"]!)!.AsObject();
@@ -80,9 +117,9 @@ static class Sidecars
             var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
             string profile = Required(doc, "providerProfileId");
             Metadata.RequireProfile(db, library, profile);
-            if ((string?)doc["schemaVersion"] != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
+            if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
             var revision = (long)db.Rows("SELECT revision FROM profiles WHERE id=$id", ("id", profile))[0]["revision"]!;
-            if ((long?)doc["providerProfileRevision"] is not long sourceRevision || sourceRevision > revision)
+            if (JsonFields.Integer(doc["providerProfileRevision"], "providerProfileRevision") is not long sourceRevision || sourceRevision > revision)
                 throw new ApiError(409, "profile_outdated", $"The export uses revision {doc["providerProfileRevision"]}. The destination has revision {revision}.", "providerProfileRevision");
             var retryKey = ctx.Request.Headers["Idempotency-Key"].ToString();
             if (retryKey != "" && validateOnly != true && db.Rows("SELECT * FROM retries WHERE library=$lib AND provider=$owner AND operation='import' AND key=$key AND expires>$now",
@@ -91,30 +128,32 @@ static class Sidecars
                 if (!JsonNode.DeepEquals(plan, JsonNode.Parse((string)previous["payload"]!))) throw new ApiError(409, "key_reused", "The key identifies a different plan.");
                 return JsonNode.Parse((string)previous["result"]!)!.AsObject();
             }
-            var bindings = plan["bindings"] as JsonObject ?? new JsonObject();
+            var bindings = JsonFields.Object(plan["bindings"], "bindings") ?? new JsonObject();
+            var assets = JsonFields.Object(plan["assets"], "assets") ?? new JsonObject();
             var mapping = new Dictionary<string, string>();
             var kinds = new Dictionary<string, string>();
             var writes = new List<(string Kind, string Local, JsonObject Fields)>();
             void Register(string kind, JsonObject item)
             {
                 var local = Required(item, "id");
-                if (!mapping.TryAdd(local, (string?)bindings[local]?["id"] ?? Guid.NewGuid().ToString())) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", local);
+                if (!mapping.TryAdd(local, JsonFields.Text(JsonFields.Object(bindings[local], "bindings." + local)?["id"], "bindings." + local + ".id") ?? Guid.NewGuid().ToString())) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", local);
                 kinds[local] = kind;
                 var fields = (JsonObject)item.DeepClone(); fields.Remove("id");
                 writes.Add((kind, local, fields));
             }
             foreach (var kind in Collections)
-                foreach (var item in doc[kind] as JsonArray ?? []) Register(kind, item!.AsObject());
-            Register("videos", doc["video"]?.AsObject() ?? throw new ApiError(400, "required_field", "Supply video metadata.", "video"));
+                foreach (var item in doc[kind] as JsonArray ?? []) Register(kind, JsonFields.Entry(item, kind));
+            var video = JsonFields.Object(doc["video"], "video") ?? throw new ApiError(400, "required_field", "Supply video metadata.", "video");
+            Register("videos", video);
             string Resolve(string local, string? kind = null) => mapping.TryGetValue(local, out var resolved) && (kind == null || kinds[local] == kind) ? resolved :
                 throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
-            var videoLocal = (string)doc["video"]!["id"]!;
+            var videoLocal = Required(video, "id");
             var videoId = Resolve(videoLocal);
             var issues = new List<string>();
             var replaced = new List<string>();
             string? Attach(string path, string target, bool portrait)
             {
-                var asset = (string?)plan["assets"]?[path];
+                var asset = JsonFields.Text(assets[path], "assets." + path);
                 if (asset == null) { issues.Add(path); return null; }
                 var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target) };
                 if (portrait && db.Rows("SELECT id FROM portraits WHERE person=$target AND id<>$id", args).FirstOrDefault() is { } old) replaced.Add((string)old["id"]!);
@@ -133,14 +172,14 @@ static class Sidecars
                 if (bindings[local] is JsonObject binding)
                 {
                     var existing = db.Rows("SELECT * FROM " + table + " WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
-                    if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || (long?)binding["revision"] != (long)existing["revision"]!)
+                    if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
                         throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
-                    if ((string?)binding["action"] == "reuse") continue;
+                    if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
                     original = JsonNode.Parse((string)existing["data"]!)!.AsObject();
                 }
                 foreach (var (field, expected) in new[] { ("ownerPersonId", "people"), ("parentId", "categories"), ("sourceId", "sources") })
-                    if (fields[field] is JsonValue r) fields[field] = Resolve(r.GetValue<string>(), expected);
-                string? portrait = (string?)fields["portrait"];
+                    if (fields[field] is JsonValue r) fields[field] = Resolve(JsonFields.Text(r, field)!, expected);
+                string? portrait = JsonFields.Text(fields["portrait"], "portrait");
                 fields.Remove("portrait");
                 fields.Remove("primaryPreviewImageId");
                 if (kind == "videos")
@@ -159,16 +198,19 @@ static class Sidecars
                 }
                 if (portrait != null) { Attach(portrait, id, true); portraitTargets.Add(id); }
             }
-            foreach (var credit in doc["credits"] as JsonArray ?? [])
+            foreach (var entry in doc["credits"] as JsonArray ?? [])
             {
-                string role = (string?)credit?["role"] ?? "";
-                if ((string?)credit?["videoId"] != videoLocal || role is not ("Actor" or "Director") || (int?)credit?["sortOrder"] < 0)
+                var credit = JsonFields.Entry(entry, "credits");
+                string role = JsonFields.Text(credit["role"], "credits.role") ?? "";
+                var sort = JsonFields.Integer(credit["sortOrder"], "credits.sortOrder");
+                if (JsonFields.Text(credit["videoId"], "credits.videoId") != videoLocal || role is not ("Actor" or "Director") || sort is < 0 or > int.MaxValue
+                    || JsonFields.Text(credit["personId"], "credits.personId") is not { } person)
                     throw new ApiError(400, "invalid_credit", "Check the credit target, role and order.", "credits");
-                db.Run("INSERT INTO associations VALUES($v,$r,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort", ("v", videoId), ("r", Resolve((string)credit!["personId"]!, "people")), ("role", role), ("sort", (int?)credit["sortOrder"]));
+                db.Run("INSERT INTO associations VALUES($v,$r,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort", ("v", videoId), ("r", Resolve(person, "people")), ("role", role), ("sort", sort));
             }
             foreach (var entry in doc["associatedIds"] as JsonArray ?? [])
             {
-                string local = (string)entry!;
+                string local = JsonFields.Text(entry, "associatedIds") ?? throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
                 var linked = Resolve(local);
                 if (kinds[local] is not ("studios" or "genres" or "tags" or "categories")) throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
                 db.Run("INSERT OR IGNORE INTO associations VALUES($v,$r,'',NULL)", ("v", videoId), ("r", linked));
@@ -176,31 +218,36 @@ static class Sidecars
             var versions = doc["versions"] as JsonArray ?? throw new ApiError(400, "missing_versions", "Supply file versions.", "versions");
             for (int i = 0; i < versions.Count; i++)
             {
-                var assignment = (plan["versions"] as JsonObject)?[i.ToString()];
-                if (assignment == null) { issues.Add("versions." + i); continue; }
+                var field = "versions." + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var version = JsonFields.Entry(versions[i], field);
+                var assignment = JsonFields.Object(JsonFields.Object(plan["versions"], "versions")?[i.ToString(System.Globalization.CultureInfo.InvariantCulture)], field);
+                if (assignment == null) { issues.Add(field); continue; }
+                var file = JsonFields.Text(assignment["id"], field + ".id");
                 if (db.Run("""
                     UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND revision=$revision AND (video IS NULL OR video=$video)
                     AND folder IN(SELECT id FROM folders WHERE library=$lib)
-                    """, ("id", (string?)assignment["id"]), ("revision", (long?)assignment["revision"]), ("video", videoId), ("label", (string?)versions[i]?["versionLabel"]), ("lib", library)) == 0)
-                    throw new ApiError(409, "stale_file", "Refresh the file binding.", "versions." + i);
-                foreach (var entry in versions[i]?["spriteSheets"] as JsonArray ?? [])
+                    """, ("id", file), ("revision", JsonFields.Integer(assignment["revision"], field + ".revision")), ("video", videoId),
+                    ("label", JsonFields.Text(version["versionLabel"], field + ".versionLabel")), ("lib", library)) == 0)
+                    throw new ApiError(409, "stale_file", "Refresh the file binding.", field);
+                foreach (var entry in version["spriteSheets"] as JsonArray ?? [])
                 {
-                    var sheet = entry!.DeepClone().AsObject(); bool complete = true;
-                    foreach (var image in sheet["images"]!.AsArray())
+                    var sheet = JsonFields.Entry(entry, field + ".spriteSheets").DeepClone().AsObject(); bool complete = true;
+                    foreach (var image in JsonFields.Array(sheet["images"], field + ".spriteSheets.images") ?? [])
                     {
-                        var path = Required(image!.AsObject(), "path");
-                        if (plan["assets"]?[path] is not JsonValue staged) { issues.Add(path); complete = false; }
-                        else image["stagedId"] = staged.DeepClone();
+                        var path = Required(JsonFields.Entry(image, field + ".spriteSheets.images"), "path");
+                        if (JsonFields.Text(assets[path], "assets." + path) is not { } staged) { issues.Add(path); complete = false; }
+                        else image!["stagedId"] = staged;
                     }
-                    if (complete) mapping.Add(Required(sheet, "id"), SpriteUploads.Attach(db, library, owner, (string)assignment["id"]!, sheet));
+                    if (complete) mapping.Add(Required(sheet, "id"), SpriteUploads.Attach(db, library, owner, file!, sheet));
                 }
             }
             foreach (var img in doc["previewImages"] as JsonArray ?? [])
             {
-                var asset = Attach(Required(img!.AsObject(), "path"), videoId, false);
-                if (asset != null) mapping.Add(Required(img.AsObject(), "id"), asset);
+                var image = JsonFields.Entry(img, "previewImages");
+                var asset = Attach(Required(image, "path"), videoId, false);
+                if (asset != null) mapping.Add(Required(image, "id"), asset);
             }
-            if (doc["video"]?["primaryPreviewImageId"] is JsonValue coverId && mapping.TryGetValue(coverId.GetValue<string>(), out var imageId))
+            if (JsonFields.Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } coverId && mapping.TryGetValue(coverId, out var imageId))
                 db.Run("INSERT OR REPLACE INTO covers VALUES($v,$id)", ("v", videoId), ("id", imageId));
             // The sync journal entry is written when the row changes, before credits, previews, cover and
             // portraits exist. Touch the rows once more so the journal holds the complete import.
@@ -208,7 +255,7 @@ static class Sidecars
             foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
             var result = new JsonObject { ["mapping"] = System.Text.Json.JsonSerializer.SerializeToNode(mapping), ["unresolved"] = System.Text.Json.JsonSerializer.SerializeToNode(issues) };
             if (validateOnly == true) return result;
-            if (issues.Count > 0 && (bool?)plan["acceptMissing"] != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
+            if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
             db.Run("UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("lib", library));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
             tx.Commit();

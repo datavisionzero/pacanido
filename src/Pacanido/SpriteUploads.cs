@@ -12,8 +12,9 @@ static class SpriteUploads
         var byPage = new Dictionary<string, (string Asset, long Width, long Height, JsonArray Tiles)>();
         foreach (var page in pages)
         {
-            var key = (string?)page?["id"] ?? throw new ApiError(400, "missing_id", "Supply an image ID.", "images.id");
-            var asset = (string?)page?["stagedId"];
+            var image = JsonFields.Entry(page, "images");
+            var key = JsonFields.Text(image["id"], "images.id") ?? throw new ApiError(400, "missing_id", "Supply an image ID.", "images.id");
+            var asset = JsonFields.Text(image["stagedId"], "images.stagedId");
             var row = db.Rows("SELECT width,height FROM staged WHERE id=$id AND owner=$owner AND library=$lib AND expires>$now",
                 ("id", asset), ("owner", provider), ("lib", library), ("now", Scanner.Now)).SingleOrDefault() ?? throw new ApiError(409, "invalid_staged_asset", "Stage the image in this library.", "images.stagedId");
             if (!byPage.TryAdd(key, (asset!, (long)row["width"]!, (long)row["height"]!, new JsonArray())))
@@ -22,14 +23,15 @@ static class SpriteUploads
         long end = 0;
         foreach (var tile in tiles)
         {
-            string? key = (string?)tile?["imageId"];
+            var rect = JsonFields.Entry(tile, "tiles");
+            string? key = JsonFields.Text(rect["imageId"], "tiles.imageId");
             if (key == null || !byPage.TryGetValue(key, out var page)) throw new ApiError(400, "invalid_tile", "Unknown sheet image.", "tiles.imageId");
-            long start = (long?)tile?["startMs"] ?? -1, next = (long?)tile?["endMs"] ?? -1;
-            int x = (int?)tile?["x"] ?? -1, y = (int?)tile?["y"] ?? -1, w = (int?)tile?["width"] ?? 0, h = (int?)tile?["height"] ?? 0;
-            if (start < end || next <= start || x < 0 || y < 0 || w < 1 || h < 1 || (long)x + w > page.Width || (long)y + h > page.Height)
+            long start = JsonFields.Integer(rect["startMs"], "tiles.startMs") ?? -1, next = JsonFields.Integer(rect["endMs"], "tiles.endMs") ?? -1;
+            long x = JsonFields.Integer(rect["x"], "tiles.x") ?? -1, y = JsonFields.Integer(rect["y"], "tiles.y") ?? -1, w = JsonFields.Integer(rect["width"], "tiles.width") ?? 0, h = JsonFields.Integer(rect["height"], "tiles.height") ?? 0;
+            if (start < end || next <= start || x < 0 || y < 0 || w < 1 || h < 1 || x >= page.Width || y >= page.Height || w > page.Width - x || h > page.Height - y)
                 throw new ApiError(400, "invalid_tile", "Check tile bounds and interval order.", "tiles");
             end = next;
-            var copy = tile!.DeepClone().AsObject(); copy["imageId"] = page.Asset; page.Tiles.Add(copy);
+            var copy = rect.DeepClone().AsObject(); copy["imageId"] = page.Asset; page.Tiles.Add(copy);
         }
         foreach (var page in byPage.Values)
         {

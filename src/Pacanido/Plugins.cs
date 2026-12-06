@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Data.Common;
 using System.IO.Compression;
 using System.Reflection;
@@ -29,17 +30,19 @@ sealed record PluginManifest(string Id, string Name, string Version, string Asse
         manifest.Validate();
         return manifest;
     }
+    public static bool ValidId(string? id) => id is { Length: <= 100 } && IdPattern.IsMatch(id);
+    public static bool ValidSourceUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var source) && source.Scheme is "http" or "https";
     static ApiError Invalid(string message) => new(400, "invalid_plugin", message, "plugin.json");
     void Validate()
     {
-        if (Id is not { Length: <= 100 } || !IdPattern.IsMatch(Id)) throw Invalid("Use a lowercase dotted plugin ID such as org.example.lookup.");
+        if (!ValidId(Id)) throw Invalid("Use a lowercase dotted plugin ID such as org.example.lookup.");
         if (Name is not { Length: >= 1 and <= 100 }) throw Invalid("Give the plugin a name of up to 100 characters.");
         if (!SemanticVersion.TryParse(Version, out _)) throw Invalid("Use a semantic version such as 1.0.0.");
         if (MinServerVersion != null && !SemanticVersion.TryParse(MinServerVersion, out _)) throw Invalid("Use a semantic version for minServerVersion.");
         if (Assembly is not { Length: > 4 } || !Assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || Assembly != Path.GetFileName(Assembly))
             throw Invalid("Name the plugin's main assembly file, such as Example.Plugin.dll.");
         if (Description is { Length: > 1000 } || Author is { Length: > 200 }) throw Invalid("Shorten the description or author.");
-        if (SourceUrl != null && !(Uri.TryCreate(SourceUrl, UriKind.Absolute, out var source) && source.Scheme is "http" or "https"))
+        if (SourceUrl != null && !ValidSourceUrl(SourceUrl))
             throw Invalid("Use an http or https source URL.");
         var keys = new HashSet<string>();
         foreach (var setting in Settings ?? [])
@@ -68,7 +71,7 @@ static class SemanticVersion
         var match = text == null ? null : Pattern.Match(text);
         if (match is not { Success: true }) return false;
         var core = new long[3];
-        for (int i = 0; i < 3; i++) if (!long.TryParse(match.Groups[i + 1].Value, out core[i])) return false;
+        for (int i = 0; i < 3; i++) if (!long.TryParse(match.Groups[i + 1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out core[i])) return false;
         version = (core, match.Groups[4].Success ? match.Groups[4].Value.Split('.') : []);
         return true;
     }
@@ -80,7 +83,8 @@ static class SemanticVersion
         if (x.Pre.Length == 0 || y.Pre.Length == 0) return y.Pre.Length.CompareTo(x.Pre.Length);
         for (int i = 0; i < Math.Min(x.Pre.Length, y.Pre.Length); i++)
         {
-            bool xn = long.TryParse(x.Pre[i], out var xv), yn = long.TryParse(y.Pre[i], out var yv);
+            bool xn = long.TryParse(x.Pre[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var xv),
+                yn = long.TryParse(y.Pre[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var yv);
             int result = xn && yn ? xv.CompareTo(yv) : xn ? -1 : yn ? 1 : string.CompareOrdinal(x.Pre[i], y.Pre[i]);
             if (result != 0) return result;
         }
@@ -141,6 +145,7 @@ static class PluginPackages
     }
     public static void ScheduleRemoval(string id)
     {
+        if (!PluginManifest.ValidId(id)) throw new ArgumentException("Invalid plugin ID.", nameof(id));
         var pending = Path.Combine(Pending, id);
         if (Directory.Exists(pending)) Directory.Delete(pending, true);
         if (Directory.Exists(Path.Combine(Root, id)))
@@ -175,13 +180,14 @@ static class PluginPackages
     /// <summary>A manifest that is waiting for the next start, if any.</summary>
     public static PluginManifest? PendingManifest(string id)
     {
+        if (!PluginManifest.ValidId(id)) return null;
         var file = Path.Combine(Pending, id, PluginManifest.FileName);
         try { return File.Exists(file) ? PluginManifest.Parse(File.ReadAllText(file)) : null; }
         catch (ApiError) { return null; }
     }
     public static IEnumerable<string> PendingIds() =>
         Directory.Exists(Pending) ? Directory.GetDirectories(Pending).Select(d => Path.GetFileName(d)).Where(n => !n.StartsWith('.')) : [];
-    public static bool RemovalPending(string id) => File.Exists(Path.Combine(Removed, id));
+    public static bool RemovalPending(string id) => PluginManifest.ValidId(id) && File.Exists(Path.Combine(Removed, id));
 }
 
 /// <summary>

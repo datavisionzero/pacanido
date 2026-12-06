@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using System.Text.Json.Nodes;
 
@@ -52,7 +53,7 @@ static class Metadata
                     "external" => text.Length <= 36,
                     "short" => text.Length <= 255,
                     "url" => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https",
-                    "date" => DateOnly.TryParseExact(text, "yyyy-MM-dd", out _),
+                    "date" => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
                     "categories" or "people" => text != id && db.Rows("SELECT id FROM records WHERE id=$id AND library=$lib AND kind=$kind AND ($kind<>'categories' OR json_extract(data,'$.parentId') IS NULL)",
                         ("id", text), ("lib", library), ("kind", type)).Count > 0,
                     _ => true
@@ -119,7 +120,7 @@ static class Metadata
                     }
                     clauses.Add("(" + string.Join(" OR ", values) + ")");
                 }
-                foreach (var key in ctx.Request.Query.Keys.Where(k => k.StartsWith("custom")))
+                foreach (var key in ctx.Request.Query.Keys.Where(k => k.StartsWith("custom", StringComparison.Ordinal)))
                 {
                     if (!Slot(key, "customString", 5) && !Slot(key, "customBoolean", 5) && !Slot(key, "customInteger", kind == "people" ? 15 : 5))
                         throw Invalid(key, "Unknown custom field.");
@@ -127,9 +128,9 @@ static class Metadata
                     foreach (var v in ctx.Request.Query[key])
                     {
                         string n = "value" + args.Count;
-                        object? parsed = v == "null" ? null : key.StartsWith("customString") ? v :
-                            key.StartsWith("customBoolean") && bool.TryParse(v, out var flag) ? flag :
-                            key.StartsWith("customInteger") && int.TryParse(v, out var number) ? number : throw Invalid(key, "Invalid filter value.");
+                        object? parsed = v == "null" ? null : key.StartsWith("customString", StringComparison.Ordinal) ? v :
+                            key.StartsWith("customBoolean", StringComparison.Ordinal) && bool.TryParse(v, out var flag) ? flag :
+                            key.StartsWith("customInteger", StringComparison.Ordinal) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : throw Invalid(key, "Invalid filter value.");
                         args.Add((n, parsed)); values.Add("json_extract(r.data,'$." + key + "') IS $" + n);
                     }
                     clauses.Add("(" + string.Join(" OR ", values) + ")");

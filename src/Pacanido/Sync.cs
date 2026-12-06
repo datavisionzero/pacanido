@@ -141,8 +141,9 @@ static class Sync
             app.MapGet(root + "/snapshot", (HttpContext ctx, string library, long? cursor, int? offset, int? limit, bool? assigned, string? hash, string? view, string? after) =>
             {
                 using var db = store.Open();
-                using var tx = db.BeginTransaction(deferred: true);
+                // Authorized first: the access check can write (lastUsed), which must not turn the snapshot read into a write.
                 Access.Library(ctx, db, library, provider);
+                using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
                 var at = cursor ?? head;
@@ -183,8 +184,8 @@ static class Sync
             app.MapGet(root + "/changes", (HttpContext ctx, string library, long cursor, int? limit, bool? assigned, string? hash, string? view) =>
             {
                 using var db = store.Open();
-                using var tx = db.BeginTransaction(deferred: true);
                 Access.Library(ctx, db, library, provider);
+                using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
                 var rows = db.Rows("SELECT seq,kind,id," + (compact ? HashData("data") : "data") + " AS data FROM changes WHERE library=$lib AND seq>$cursor AND seq<=$head ORDER BY seq LIMIT $limit",

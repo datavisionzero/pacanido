@@ -42,6 +42,9 @@ static class Artwork
         }
         return false;
     }
+    // Stored images are only ever read with their own image demuxer and from local files, so a crafted
+    // file cannot make ffmpeg follow a playlist or reach other protocols.
+    static string Demuxer(string format) => format == "jpeg" ? "jpeg_pipe" : format + "_pipe";
     public static void Delete(string id)
     {
         var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
@@ -94,13 +97,13 @@ static class Artwork
                     var bytes = await File.ReadAllBytesAsync(path, cancel);
                     if (IsAnimated(bytes, format)) throw new ApiError(415, "unsupported_image", "Upload a static image.");
                 }
-                var demuxer = format == "jpeg" ? "jpeg_pipe" : format + "_pipe";
-                var output = await Tool("ffprobe", ["-v", "error", "-f", demuxer, "-show_entries", "stream=width,height", "-of", "json", path], cancel);
+                var demuxer = Demuxer(format);
+                var output = await Tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-show_entries", "stream=width,height", "-of", "json", path], cancel);
                 using var json = JsonDocument.Parse(output);
                 var stream = json.RootElement.GetProperty("streams")[0];
                 int width = stream.GetProperty("width").GetInt32(), height = stream.GetProperty("height").GetInt32();
                 if (width <= 0 || height <= 0 || (long)width * height > 40000000) throw new ApiError(415, "invalid_dimensions", "Image dimensions exceed the supported range.");
-                await Tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-f", demuxer, "-i", path, "-frames:v", "1", "-f", "null", "-"], cancel);
+                await Tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer, "-i", path, "-frames:v", "1", "-f", "null", "-"], cancel);
                 using var tx = db.BeginTransaction();
                 var owner = Authorize();
                 var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400) };
@@ -139,7 +142,7 @@ static class Artwork
                     var temp = cached + "-" + Guid.NewGuid() + ".png";
                     try
                     {
-                        await Tool("ffmpeg", ["-v", "error", "-nostdin", "-i", path, "-vf", $"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease", "-threads", "1", "-frames:v", "1", temp], cancel);
+                        await Tool("ffmpeg", ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", Demuxer((string)row["format"]!), "-i", path, "-vf", $"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease", "-threads", "1", "-frames:v", "1", temp], cancel);
                         try { File.Move(temp, cached); } catch (IOException) when (File.Exists(cached)) { }
                     }
                     finally { File.Delete(temp); }

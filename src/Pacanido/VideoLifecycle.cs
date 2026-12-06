@@ -46,6 +46,10 @@ static class VideoLifecycle
                 UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
                 UPDATE entries SET video=$target WHERE video=$id;
                 UPDATE previews SET video=$target WHERE video=$id;
+                -- Deleting the source cascades to its links and cover, so they move first. The target keeps its own.
+                INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT $target,record,role,sortOrder FROM associations WHERE video=$id;
+                INSERT OR IGNORE INTO covers(video,preview) SELECT $target,preview FROM covers WHERE video=$id;
+                UPDATE pluginMatches SET video=$target WHERE video=$id;
                 INSERT INTO feedback(user,subject,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt)
                 SELECT user,$target,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt FROM feedback WHERE subject=$id
                 ON CONFLICT(user,subject) DO UPDATE SET

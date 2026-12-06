@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
@@ -13,15 +14,15 @@ static class VideoMetadata
                 || Enumerable.Range(1, 5).Any(i => key == "customString" + i || key == "customBoolean" + i || key == "customInteger" + i);
             if (!known) throw new ApiError(400, "invalid_field", "Unknown or read-only video field.", key);
             if (node == null) { fields.Remove(key); continue; }
-            bool valid = node is JsonValue value && (key.StartsWith("customBoolean") ? value.TryGetValue<bool>(out _) :
-                key.StartsWith("customInteger") ? value.TryGetValue<int>(out _) : value.TryGetValue<string>(out var text) &&
+            bool valid = node is JsonValue value && (key.StartsWith("customBoolean", StringComparison.Ordinal) ? value.TryGetValue<bool>(out _) :
+                key.StartsWith("customInteger", StringComparison.Ordinal) ? value.TryGetValue<int>(out _) : value.TryGetValue<string>(out var text) &&
                 (key switch
                 {
-                    "recordedOn" or "publishedOn" => DateOnly.TryParseExact(text, "yyyy-MM-dd", out _),
+                    "recordedOn" or "publishedOn" => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
                     "sourceUrl" => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https",
                     "sourceId" => db.Rows("SELECT id FROM records WHERE library=$lib AND kind='sources' AND id=$id", ("lib", library), ("id", text)).Count != 0,
                     "externalId1" or "externalId2" => text.Length <= 36,
-                    _ when key.StartsWith("customString") => text.Length <= 255,
+                    _ when key.StartsWith("customString", StringComparison.Ordinal) => text.Length <= 255,
                     _ => true
                 }));
             if (!valid) throw new ApiError(400, "invalid_field", "Invalid value for this field.", key);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using System.Text.Json.Nodes;
 
@@ -44,7 +45,7 @@ static class Browse
             {
                 object? parsed = value == "null" ? null : type switch
                 {
-                    "integer" when int.TryParse(value, out var n) => n,
+                    "integer" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) => n,
                     "boolean" when bool.TryParse(value, out var b) => b,
                     "text" => value,
                     _ => throw new ApiError(400, "invalid_filter", "Invalid custom field value.", key)
@@ -70,16 +71,24 @@ static class Browse
             "playCount" => "playCount",
             _ => throw new ApiError(400, "invalid_sort", "Unknown sort field.", "sort")
         };
-        var sql = $$"""
-            SELECT v.id,v.title,v.createdAt,v.revision,
-            coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS coverImageId,
-            (SELECT count(*) FROM files f JOIN folders d ON f.folder=d.id WHERE f.video=v.id AND d.reachable AND NOT f.missing AND f.analysis IS NOT NULL) AS availableVersions,
-            (SELECT max(actionAt) FROM progress p JOIN files f ON f.id=p.file WHERE p.user=$user AND f.video=v.id) AS lastPlayback,
-            {{VideoPlayCount}} AS playCount
-            FROM videos v LEFT JOIN feedback b ON b.subject=v.id AND b.user=$user WHERE
-            """ + " " + string.Join(" AND ", clauses) + " ORDER BY " + sort + (query["direction"] == "desc" ? " DESC" : " ASC") + ",v.id";
+        // The page is chosen first; the per-video subqueries then run only for its rows, except those
+        // that the filter or the sort needs for every candidate.
+        (string Name, string Sql)[] extra =
+        [
+            ("coverImageId", "coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1))"),
+            ("availableVersions", "(SELECT count(*) FROM files f JOIN folders d ON f.folder=d.id WHERE f.video=v.id AND d.reachable AND NOT f.missing AND f.analysis IS NOT NULL)"),
+            ("lastPlayback", "(SELECT max(actionAt) FROM progress p JOIN files f ON f.id=p.file WHERE p.user=$user AND f.video=v.id)"),
+            ("playCount", VideoPlayCount)
+        ];
+        bool Early(string name) => name == sort || name == "availableVersions" && query["playable"] == "true";
+        string direction = query["direction"] == "desc" ? " DESC" : " ASC";
         var (limit, offset) = Queries.Paging(query);
-        return db.Rows(sql + " LIMIT " + Parameter(limit) + " OFFSET " + Parameter(offset), args.ToArray());
+        var sql = "WITH page AS (SELECT v.id" + string.Concat(extra.Where(e => Early(e.Name)).Select(e => "," + e.Sql + " AS " + e.Name)) +
+            " FROM videos v LEFT JOIN feedback b ON b.subject=v.id AND b.user=$user WHERE " + string.Join(" AND ", clauses) +
+            " ORDER BY " + sort + direction + ",v.id LIMIT " + Parameter(limit) + " OFFSET " + Parameter(offset) + ")" +
+            " SELECT v.id,v.title,v.createdAt,v.revision" + string.Concat(extra.Select(e => "," + (Early(e.Name) ? "page." + e.Name : e.Sql) + " AS " + e.Name)) +
+            " FROM page JOIN videos v ON v.id=page.id ORDER BY " + (sort is "lastPlayback" or "playCount" ? "page." + sort : sort) + direction + ",v.id";
+        return db.Rows(sql, args.ToArray());
     }
 
     // The viewer's own feedback filters, shared by the video and record lists. Repeated values of one
@@ -90,7 +99,7 @@ static class Browse
             if (query.TryGetValue(key, out var values))
                 clauses.Add("(" + string.Join(" OR ", values.Select(v => (key == "favorite" ? "coalesce(b.favorite,0)" : "b." + key) + " IS " + parameter(
                     v == "null" && key != "favorite" ? null : key == "favorite" && bool.TryParse(v, out var favorite) ? favorite :
-                    key == "rating" && int.TryParse(v, out var rating) && rating is >= 0 and <= 5 ? rating :
+                    key == "rating" && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rating) && rating is >= 0 and <= 5 ? rating :
                     key == "reaction" && v is "like" or "dislike" ? v : throw new ApiError(400, code, "Invalid feedback filter.", key)))) + ")");
     }
 }

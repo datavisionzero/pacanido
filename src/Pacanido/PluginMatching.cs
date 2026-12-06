@@ -32,9 +32,24 @@ static class PluginMatching
         };
     }
 
+    // Plugin documents are untrusted: a value of the wrong type fails the match instead of the server.
+    static string? Text(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        _ => throw new MatchApplyException("The match has an invalid " + field + "; a string is expected.")
+    };
+    static long? Integer(JsonNode? node, string field) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<long>(out var n) => n,
+        _ => throw new MatchApplyException("The match has an invalid " + field + "; an integer is expected.")
+    };
+
     public static MediaFileInfo Describe(SqliteConnection db, string file)
     {
-        var row = db.Rows("SELECT f.*,d.path FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=$id", ("id", file)).Single();
+        var row = db.Rows("SELECT f.*,d.path FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=$id", ("id", file)).FirstOrDefault()
+            ?? throw new MatchApplyException("The file no longer exists.");
         var hashes = new Dictionary<string, string>();
         foreach (var key in new[] { "oshash", "sha256" }) if (row[key] is string value) hashes[key] = value;
         foreach (var hash in db.Rows("SELECT algorithm,value FROM fileHashes WHERE file=$id AND value IS NOT NULL", ("id", file)))
@@ -83,7 +98,7 @@ static class PluginMatching
         using (var db = host.Store.Open())
         {
             var lib = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault() ?? throw new MatchApplyException("The library no longer exists.");
-            var wanted = (string?)doc["providerProfileId"];
+            var wanted = Text(doc["providerProfileId"], "providerProfileId");
             if (lib["profile"] is string current) profile = current;
             else
             {
@@ -101,9 +116,9 @@ static class PluginMatching
         }
         doc["schemaVersion"] = "1";
         doc["providerProfileId"] = profile;
-        if ((long?)doc["providerProfileRevision"] is not { } given || given > revision) doc["providerProfileRevision"] = revision;
+        if (Integer(doc["providerProfileRevision"], "providerProfileRevision") is not { } given || given > revision) doc["providerProfileRevision"] = revision;
         var video = doc["video"] as JsonObject ?? throw new MatchApplyException("The match has no video.");
-        var videoLocal = (string?)video["id"] ?? "video";
+        var videoLocal = Text(video["id"], "video.id") ?? "video";
         video["id"] = videoLocal;
 
         var plan = new JsonObject { ["document"] = doc, ["acceptMissing"] = true };
@@ -132,13 +147,13 @@ static class PluginMatching
                     AND (($oshash IS NOT NULL AND f.oshash=$oshash) OR ($sha IS NOT NULL AND f.sha256=$sha)
                          OR EXISTS(SELECT 1 FROM fileHashes h, json_each($other) o WHERE h.file=f.id AND h.algorithm=o.key AND h.value=o.value))
                     ORDER BY f.id=$self DESC,f.video IS NULL DESC,f.id LIMIT 1
-                    """, ("lib", library), ("oshash", (string?)hashes?["oshash"]), ("sha", (string?)hashes?["sha256"]), ("self", fileId),
+                    """, ("lib", library), ("oshash", Text(hashes?["oshash"], "versions.hashes.oshash")), ("sha", Text(hashes?["sha256"], "versions.hashes.sha256")), ("self", fileId),
                     ("other", new JsonObject((hashes ?? []).Where(p => p.Key is not ("oshash" or "sha256")).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString())).FirstOrDefault();
                 if (found == null) continue;
                 if (found["video"] is string owner) existing.Add(owner);
                 else if (!assigned.Contains((string)found["id"]!))
                 {
-                    planVersions[i.ToString()] = new JsonObject { ["id"] = (string)found["id"]!, ["revision"] = (long)found["revision"]! };
+                    planVersions[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = (string)found["id"]!, ["revision"] = (long)found["revision"]! };
                     assigned.Add((string)found["id"]!);
                 }
             }
@@ -149,20 +164,24 @@ static class PluginMatching
             {
                 var current = db.Rows("SELECT id,revision FROM videos WHERE id=$id", ("id", existing.First())).Single();
                 bindings[videoLocal] = new JsonObject { ["id"] = (string)current["id"]!, ["revision"] = (long)current["revision"]!, ["action"] = "reuse" };
+                // A reused binding only skips the video's fields; the import would still add credits, links,
+                // images and the cover. Only the files and their sprite sheets are imported.
+                foreach (var key in Kinds.Append("credits").Append("associatedIds").Append("previewImages")) doc.Remove(key);
+                video.Remove("primaryPreviewImageId");
             }
             // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.
             var bound = new Dictionary<string, string>();
             foreach (var kind in Kinds)
                 foreach (var item in (doc[kind] as JsonArray ?? []).OfType<JsonObject>().OrderBy(r => r["parentId"] != null))
                 {
-                    if ((string?)item["id"] is not { } local || (string?)item["name"] is not { } name) continue;
+                    if (Text(item["id"], kind + ".id") is not { } local || Text(item["name"], kind + ".name") is not { } name) continue;
                     Dictionary<string, object?>? match = null;
-                    if (kind is "people" or "studios" or "categories" && (string?)item["externalId1"] is { } external)
+                    if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external)
                         match = db.Rows("SELECT id,revision FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.externalId1')=$ext ORDER BY id LIMIT 1",
                             ("lib", library), ("kind", kind), ("ext", external)).FirstOrDefault();
                     if (match == null)
                     {
-                        string? parent = (string?)item["parentId"];
+                        string? parent = Text(item["parentId"], kind + ".parentId");
                         if (parent != null && !bound.TryGetValue(parent, out parent)) continue;
                         match = db.Rows("""
                             SELECT id,revision FROM records WHERE library=$lib AND kind=$kind AND lower(json_extract(data,'$.name'))=lower($name)
@@ -179,11 +198,11 @@ static class PluginMatching
 
         var staged = new JsonObject();
         var paths = new List<string>();
-        foreach (var person in (doc["people"] as JsonArray ?? []).OfType<JsonObject>()) if ((string?)person["portrait"] is { } p) paths.Add(p);
-        foreach (var image in (doc["previewImages"] as JsonArray ?? []).OfType<JsonObject>()) if ((string?)image["path"] is { } p) paths.Add(p);
+        foreach (var person in (doc["people"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(person["portrait"], "people.portrait") is { } p) paths.Add(p);
+        foreach (var image in (doc["previewImages"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(image["path"], "previewImages.path") is { } p) paths.Add(p);
         foreach (var version in (doc["versions"] as JsonArray ?? []).OfType<JsonObject>())
             foreach (var sheet in (version["spriteSheets"] as JsonArray ?? []).OfType<JsonObject>())
-                foreach (var image in (sheet["images"] as JsonArray ?? []).OfType<JsonObject>()) if ((string?)image["path"] is { } p) paths.Add(p);
+                foreach (var image in (sheet["images"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(image["path"], "spriteSheets.images.path") is { } p) paths.Add(p);
         var assets = stored["assets"] as JsonObject ?? [];
         foreach (var path in paths.Distinct())
         {
@@ -191,8 +210,8 @@ static class PluginMatching
             byte[]? bytes = null;
             try
             {
-                if ((string?)asset["content"] is { } content) bytes = Convert.FromBase64String(content);
-                else if ((string?)asset["url"] is { } url) bytes = await Download(host, new Uri(url), cancel);
+                if (Text(asset["content"], "assets.content") is { } content) bytes = Convert.FromBase64String(content);
+                else if (Text(asset["url"], "assets.url") is { } url) bytes = await Download(host, new Uri(url), cancel);
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or FormatException or InvalidDataException)
             {
@@ -220,17 +239,7 @@ static class PluginMatching
         client.Timeout = TimeSpan.FromSeconds(30);
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
         response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > MaxAssetSize) throw new InvalidDataException("The image is larger than 16 MiB.");
-        await using var stream = await response.Content.ReadAsStreamAsync(cancel);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancel)) > 0)
-        {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxAssetSize) throw new InvalidDataException("The image is larger than 16 MiB.");
-        }
-        return buffer.ToArray();
+        return await PluginAdmin.ReadLimited(response, MaxAssetSize, cancel) ?? throw new InvalidDataException("The image is larger than 16 MiB.");
     }
 
     /// <summary>Records the outcome for every file that the import assigned, so none of them is matched again.</summary>
@@ -382,15 +391,18 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             PluginMatching.Applied(db, plugin.Id, video, files);
             return null;
         }
-        catch (Exception e) when (e is MatchApplyException or HttpRequestException or TaskCanceledException && !cancel.IsCancellationRequested)
+        // Any failure is recorded against the file, so it is not tried again on every pass.
+        catch (Exception e) when (!cancel.IsCancellationRequested)
         {
+            var message = e is MatchApplyException or HttpRequestException or TaskCanceledException ? e.Message : Short(e);
+            if (e is not MatchApplyException) plugin.Context?.Logger.LogWarning(e, "Match for file {File} could not be applied", fileId);
             using var db = host.Store.Open();
             db.Run("""
-                INSERT INTO pluginMatches(plugin,file,state,result,error,at) VALUES($plugin,$file,'failed',$result,$error,$now)
+                INSERT INTO pluginMatches(plugin,file,state,result,error,at) SELECT $plugin,$file,'failed',$result,$error,$now WHERE EXISTS(SELECT 1 FROM files WHERE id=$file)
                 ON CONFLICT(plugin,file) DO UPDATE SET state=CASE WHEN state='suggested' THEN 'suggested' ELSE 'failed' END,result=$result,error=$error,at=$now
                 WHERE state<>'applied'
-                """, ("plugin", plugin.Id), ("file", fileId), ("result", stored.ToJsonString()), ("error", e.Message), ("now", Scanner.Now));
-            return e.Message;
+                """, ("plugin", plugin.Id), ("file", fileId), ("result", stored.ToJsonString()), ("error", message), ("now", Scanner.Now));
+            return message;
         }
     }
 

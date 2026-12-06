@@ -43,7 +43,8 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     protected override Task ExecuteAsync(CancellationToken stop)
     {
         using (var db = store.Open()) db.Run("UPDATE folders SET activeScan=NULL WHERE activeScan IS NOT NULL");
-        return Task.WhenAll(DiscoverLoop(stop), ProcessLoop(stop));
+        // Each loop on its own task: the first discovery walk runs synchronously and must not hold up processing.
+        return Task.WhenAll(Task.Run(() => DiscoverLoop(stop), stop), Task.Run(() => ProcessLoop(stop), stop));
     }
     const long FailedScanDelay = 60;
     readonly ConcurrentDictionary<string, long> retryAfter = new();
@@ -101,14 +102,16 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 Artwork.Cleanup(db);
                 var worker = db.Rows("SELECT * FROM worker")[0];
                 if ((long)worker["paused"]! != 0) { await Task.Delay(1000, stop); continue; }
+                // A batch fills every configured worker; at least 8 files so that one worker still gets a useful batch.
+                var workers = (int)(long)worker["concurrency"]!;
                 var jobs = db.Rows("""
                     SELECT f.*, d.path, d.library AS libraryId, l.sha256 AS wantSha FROM files f JOIN folders d ON d.id=f.folder
                     JOIN libraries l ON l.id=d.library WHERE d.reachable AND NOT f.missing AND f.observed <= $before
                     AND ((analysis IS NULL AND analysisError IS NULL) OR (oshash IS NULL AND hashError IS NULL)
-                    OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT 8
-                    """, ("before", Now - 60));
+                    OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT $limit
+                    """, ("before", Now - 60), ("limit", Math.Max(8, workers)));
                 if (jobs.Count > 0) idle = false;
-                await Parallel.ForEachAsync(jobs, new ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = (int)(long)worker["concurrency"]! }, async (file, token) =>
+                await Parallel.ForEachAsync(jobs, new ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = workers }, async (file, token) =>
                 {
                     using var activity = TrackProcessing((string)file["id"]!, (string)file["libraryId"]!);
                     using var connection = store.Open();

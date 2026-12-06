@@ -99,9 +99,8 @@ static class PluginAdmin
         {
             using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
             if (!response.IsSuccessStatusCode) throw new ApiError(502, "repository_unavailable", "The plugin repository answered " + (int)response.StatusCode + ": " + url);
-            if (response.Content.Headers.ContentLength > MaxIndexSize) throw new ApiError(502, "repository_invalid", "The plugin index is too large: " + url);
-            var text = await response.Content.ReadAsStringAsync(cancel);
-            return JsonNode.Parse(text) as JsonObject is { } index && index["plugins"] is JsonArray ? index
+            var bytes = await ReadLimited(response, MaxIndexSize, cancel) ?? throw new ApiError(502, "repository_invalid", "The plugin index is too large: " + url);
+            return JsonNode.Parse(new MemoryStream(bytes)) as JsonObject is { } index && index["plugins"] is JsonArray ? index
                 : throw new ApiError(502, "repository_invalid", "The plugin index has no plugin list: " + url);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
@@ -110,11 +109,30 @@ static class PluginAdmin
         }
     }
 
+    // Index entries come from a remote repository; a value of the wrong type counts as missing.
+    static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>The response body, or null when it exceeds the limit. Chunked responses have no Content-Length to check first.</summary>
+    public static async Task<byte[]?> ReadLimited(HttpResponseMessage response, long limit, CancellationToken cancel)
+    {
+        if (response.Content.Headers.ContentLength > limit) return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(cancel);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancel)) > 0)
+        {
+            if (buffer.Length + read > limit) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
     /// <summary>The newest version of an index entry that this server can run.</summary>
     public static JsonObject? Latest(JsonObject entry) =>
         (entry["versions"] as JsonArray ?? []).OfType<JsonObject>()
-            .Where(v => SemanticVersion.TryParse((string?)v["version"], out _) && (int?)v["pluginApi"] == Pacanido.Plugins.PluginApi.Major
-                && ((string?)v["minServerVersion"] is not { } min || SemanticVersion.Compare(Server.Version, min) >= 0))
+            .Where(v => SemanticVersion.TryParse(Text(v["version"]), out _) && v["pluginApi"] is JsonValue api && api.TryGetValue<int>(out var major) && major == Pacanido.Plugins.PluginApi.Major
+                && (Text(v["minServerVersion"]) is not { } min || SemanticVersion.Compare(Server.Version, min) >= 0))
             .OrderByDescending(v => (string)v["version"]!, Comparer<string>.Create(SemanticVersion.Compare)).FirstOrDefault();
 
     public static void Map(WebApplication app, Database store)
@@ -159,17 +177,17 @@ static class PluginAdmin
                 catch (ApiError e) { errors.Add(e.Message); continue; }
                 foreach (var entry in (index["plugins"] as JsonArray ?? []).OfType<JsonObject>())
                 {
-                    if ((string?)entry["id"] is not { } id || (string?)entry["name"] is not { } name) continue;
+                    if (Text(entry["id"]) is not { } id || Text(entry["name"]) is not { } name) continue;
                     var latest = Latest(entry);
                     var installed = host.Find(id)?.Manifest.Version;
                     entries.Add(new
                     {
                         repository, id, name,
-                        description = (string?)entry["description"],
-                        author = (string?)entry["author"],
-                        sourceUrl = (string?)entry["sourceUrl"],
+                        description = Text(entry["description"]),
+                        author = Text(entry["author"]),
+                        sourceUrl = Text(entry["sourceUrl"]) is { } source && PluginManifest.ValidSourceUrl(source) ? source : null,
                         tags = entry["tags"]?.DeepClone(),
-                        latestVersion = (string?)latest?["version"],
+                        latestVersion = Text(latest?["version"]),
                         installedVersion = installed,
                         pendingVersion = PluginPackages.PendingManifest(id)?.Version,
                         compatible = latest != null,
@@ -185,12 +203,12 @@ static class PluginAdmin
             using (var db = store.Open())
                 if (!Repositories(db).Contains(body.Repository)) throw new ApiError(400, "unknown_repository", "Add the repository first.", "repository");
             var index = await FetchIndex(host, body.Repository, cancel);
-            var entry = (index["plugins"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == body.Id)
+            var entry = (index["plugins"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(p => Text(p["id"]) == body.Id)
                 ?? throw new ApiError(404, "unknown_plugin", "The repository does not list this plugin.");
-            var version = (body.Version == null ? Latest(entry) : (entry["versions"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(v => (string?)v["version"] == body.Version))
+            var version = (body.Version == null ? Latest(entry) : (entry["versions"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(v => Text(v["version"]) == body.Version))
                 ?? throw new ApiError(404, "unknown_version", "No compatible version is listed.");
-            if ((string?)version["url"] is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
-                || (string?)version["sha256"] is not { Length: 64 } expected)
+            if (Text(version["url"]) is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+                || Text(version["sha256"]) is not { Length: 64 } expected)
                 throw new ApiError(502, "repository_invalid", "The listed version has no download URL and SHA-256.");
             byte[] package;
             using (var client = host.Http.CreateClient())
@@ -200,8 +218,7 @@ static class PluginAdmin
                 {
                     using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel);
                     response.EnsureSuccessStatusCode();
-                    if (response.Content.Headers.ContentLength > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "The package exceeds 64 MiB.");
-                    package = await response.Content.ReadAsByteArrayAsync(cancel);
+                    package = await ReadLimited(response, PluginPackages.MaxPackageSize, cancel) ?? throw new ApiError(413, "plugin_too_large", "The package exceeds 64 MiB.");
                 }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
                 {
@@ -227,6 +244,7 @@ static class PluginAdmin
         app.MapDelete("/admin/plugins/{id}", (HttpContext ctx, string id) =>
         {
             Admin(ctx);
+            if (!PluginManifest.ValidId(id)) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             if (host.Find(id) == null && PluginPackages.PendingManifest(id) == null) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             PluginPackages.ScheduleRemoval(id);
             return Results.NoContent();
@@ -287,10 +305,10 @@ static class PluginAdmin
                 {
                     plugin = r["plugin"], pluginName = host.Find((string)r["plugin"]!)?.Manifest.Name ?? r["plugin"], file = r["file"],
                     fileName = Path.GetFileName((string)r["rel"]!), library = r["library"], libraryName = r["libraryName"],
-                    title = (string?)doc?["video"]?["title"], description = (string?)doc?["video"]?["description"],
-                    people = (doc?["people"] as JsonArray ?? []).Select(p => (string?)p?["name"]).OfType<string>().Take(10).ToArray(),
-                    studios = (doc?["studios"] as JsonArray ?? []).Select(p => (string?)p?["name"]).OfType<string>().Take(5).ToArray(),
-                    confidence = (string?)result["confidence"], note = (string?)result["note"], error = r["error"], at = r["at"]
+                    title = Text((doc?["video"] as JsonObject)?["title"]), description = Text((doc?["video"] as JsonObject)?["description"]),
+                    people = (doc?["people"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(10).ToArray(),
+                    studios = (doc?["studios"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(5).ToArray(),
+                    confidence = Text(result["confidence"]), note = Text(result["note"]), error = r["error"], at = r["at"]
                 };
             }).ToArray();
         });

@@ -53,6 +53,7 @@ public sealed partial class HashLookupMatcher(IPluginContext context, IHttpClien
 {
     [GeneratedRegex(@"\{([a-zA-Z0-9]+)\}")]
     private static partial Regex Placeholder();
+    const long MaxAnswerSize = 8 * 1024 * 1024;
 
     /// <summary>The lookup URL for a file, or null when the file lacks a value the template needs.</summary>
     public static Uri? Expand(string template, MediaFileInfo file)
@@ -83,12 +84,29 @@ public sealed partial class HashLookupMatcher(IPluginContext context, IHttpClien
         message.Headers.Accept.ParseAdd("application/json");
         if (context.Settings.GetString("apiKey") is { Length: > 0 } key)
             message.Headers.TryAddWithoutValidation(context.Settings.GetString("headerName") is { Length: > 0 } header ? header : "Authorization", key);
-        using var response = await clients.CreateClient(nameof(HashLookupMatcher)).SendAsync(message, cancel);
+        using var response = await clients.CreateClient(nameof(HashLookupMatcher)).SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancel);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent) return null;
         response.EnsureSuccessStatusCode();
-        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel)) as JsonObject
+        var body = JsonNode.Parse(await ReadLimited(response.Content, cancel)) as JsonObject
             ?? throw new InvalidDataException("The lookup service did not answer with a JSON object.");
         return Read(body, response.RequestMessage?.RequestUri ?? url, context.Settings.GetBoolean("probable"));
+    }
+
+    // Chunked answers have no Content-Length, so the limit is enforced while reading.
+    static async Task<MemoryStream> ReadLimited(HttpContent content, CancellationToken cancel)
+    {
+        if (content.Headers.ContentLength > MaxAnswerSize) throw new InvalidDataException("The lookup answer is larger than 8 MiB.");
+        await using var stream = await content.ReadAsStreamAsync(cancel);
+        var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancel)) > 0)
+        {
+            if (buffer.Length + read > MaxAnswerSize) throw new InvalidDataException("The lookup answer is larger than 8 MiB.");
+            buffer.Write(chunk, 0, read);
+        }
+        buffer.Position = 0;
+        return buffer;
     }
 
     /// <summary>Reads a service answer: a sidecar document, or the envelope around one.</summary>
