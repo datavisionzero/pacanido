@@ -14,6 +14,9 @@ PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$
 PACANIDO_BROWSER_TEST=1 sh tests/restore-proxy.sh "$image" > "$output/installation-test.log"
 sh tests/library-files.sh "$image" > "$output/library-files-test.log"
 sh tests/library-files-browser.sh "$image" > "$output/library-files-browser-test.log"
+sh tests/admin-browser.sh "$image" > "$output/admin-browser-test.log"
+sh tests/https.sh "$image" > "$output/https-test.log"
+sh tests/file-identity.sh "$image" > "$output/file-identity-test.log"
 sh tests/player-session.sh "$image" > "$output/player-session-test.log"
 sh tests/sdk-build.sh "$image" > "$output/sdk-test.log"
 python3 - <<'PY'

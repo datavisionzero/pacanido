@@ -42,6 +42,10 @@ jobs:
         run: PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$IMAGE"
       - name: Library files
         run: sh tests/library-files.sh "$IMAGE"
+      - name: File identity across moves and replacements
+        run: sh tests/file-identity.sh "$IMAGE"
+      - name: Sessions through a TLS proxy
+        run: sh tests/https.sh "$IMAGE"
       - name: Administration console in Chromium
         run: sh tests/admin-browser.sh "$IMAGE"
       - name: Player session in Chromium
