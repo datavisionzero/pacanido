@@ -21,7 +21,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfObjectAndstringAndbooleanAndDictionaryOfstringAndObject"
+                  "required": [
+                    "serverId",
+                    "version",
+                    "demoAdminPreview",
+                    "demo"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "serverId": { },
+                    "version": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "demoAdminPreview": {
+                      "type": "boolean"
+                    },
+                    "demo": {
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -58,7 +82,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfbooleanAndObject"
+                  "required": [
+                    "hasPlaybackData",
+                    "missingSince"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "hasPlaybackData": {
+                      "type": "boolean"
+                    },
+                    "missingSince": { }
+                  }
                 }
               }
             }
@@ -238,7 +272,50 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndstringAndstringAndintAndint"
+                  "required": [
+                    "device_code",
+                    "user_code",
+                    "verification_uri",
+                    "expires_in",
+                    "interval"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "device_code": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "user_code": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "verification_uri": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "expires_in": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "interval": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    }
+                  }
                 }
               }
             }
@@ -267,7 +344,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfObject"
+                  "required": [
+                    "deviceName"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "deviceName": { }
+                  }
                 }
               }
             }
@@ -318,7 +401,32 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndstringAndstring"
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "username"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "token_type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "username": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -347,7 +455,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstring"
+                  "required": [
+                    "token"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -386,7 +505,29 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/AnonymousTypeOfstringAndstringAndboolean"
+                    "required": [
+                      "id",
+                      "name",
+                      "writable"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "name": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "writable": {
+                        "type": "boolean"
+                      }
+                    }
                   }
                 }
               }
@@ -425,7 +566,90 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndObjectAndObjectAndbooleanAndAnonymousTypeOfstringAndbooleanAndintAndlongAndAnonymousTypeOfObjectAndObjectAndObjectAndDictionaryOfstringAndObject"
+                  "required": [
+                    "libraryId",
+                    "lastScan",
+                    "lastSuccessfulScan",
+                    "scanning",
+                    "processing",
+                    "folders",
+                    "files"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "libraryId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "lastScan": { },
+                    "lastSuccessfulScan": { },
+                    "scanning": {
+                      "type": "boolean"
+                    },
+                    "processing": {
+                      "required": [
+                        "state",
+                        "paused",
+                        "activeFiles",
+                        "pendingFiles"
+                      ],
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "paused": {
+                          "type": "boolean"
+                        },
+                        "activeFiles": {
+                          "pattern": "^-?(?:0|[1-9]\\d*)$",
+                          "type": [
+                            "integer",
+                            "string"
+                          ],
+                          "format": "int32"
+                        },
+                        "pendingFiles": {
+                          "pattern": "^-?(?:0|[1-9]\\d*)$",
+                          "type": [
+                            "integer",
+                            "string"
+                          ],
+                          "format": "int64"
+                        }
+                      }
+                    },
+                    "folders": {
+                      "required": [
+                        "total",
+                        "reachable",
+                        "unreachable"
+                      ],
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "total": { },
+                        "reachable": { },
+                        "unreachable": { }
+                      }
+                    },
+                    "files": {
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -609,7 +833,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfObjectAndObjectAndJsonNode"
+                  "required": [
+                    "providerProfileId",
+                    "revision",
+                    "definition"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "providerProfileId": { },
+                    "revision": { },
+                    "definition": {
+                      "$ref": "#/components/schemas/JsonNode"
+                    }
+                  }
                 }
               }
             }
@@ -768,7 +1004,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstring"
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -884,7 +1131,60 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfintAndString[]AndString[]AndString[]AndString[]"
+                  "required": [
+                    "apiMajor",
+                    "mediaExtensions",
+                    "hashAlgorithms",
+                    "enabledHashAlgorithms",
+                    "imageFormats"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "apiMajor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "mediaExtensions": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "hashAlgorithms": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "enabledHashAlgorithms": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imageFormats": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -918,7 +1218,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfObjectAndObjectAndJsonNode"
+                  "required": [
+                    "providerProfileId",
+                    "revision",
+                    "definition"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "providerProfileId": { },
+                    "revision": { },
+                    "definition": {
+                      "$ref": "#/components/schemas/JsonNode"
+                    }
+                  }
                 }
               }
             }
@@ -952,7 +1264,60 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfintAndString[]AndString[]AndString[]AndString[]"
+                  "required": [
+                    "apiMajor",
+                    "mediaExtensions",
+                    "hashAlgorithms",
+                    "enabledHashAlgorithms",
+                    "imageFormats"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "apiMajor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "mediaExtensions": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "hashAlgorithms": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "enabledHashAlgorithms": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imageFormats": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -2322,7 +2687,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndint"
+                  "required": [
+                    "id",
+                    "revision"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "revision": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    }
+                  }
                 }
               }
             }
@@ -2614,7 +2999,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfbooleanAndObjectAndObjectAndbooleanAndObjectAndObject"
+                  "required": [
+                    "favorite",
+                    "reaction",
+                    "rating",
+                    "watched",
+                    "playCount",
+                    "totalViewingMs"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "reaction": { },
+                    "rating": { },
+                    "watched": {
+                      "type": [
+                        "null",
+                        "boolean"
+                      ]
+                    },
+                    "playCount": { },
+                    "totalViewingMs": { }
+                  }
                 }
               }
             }
@@ -2679,7 +3087,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfbooleanAndObjectAndObjectAndbooleanAndObjectAndObject"
+                  "required": [
+                    "favorite",
+                    "reaction",
+                    "rating",
+                    "watched",
+                    "playCount",
+                    "totalViewingMs"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "reaction": { },
+                    "rating": { },
+                    "watched": {
+                      "type": [
+                        "null",
+                        "boolean"
+                      ]
+                    },
+                    "playCount": { },
+                    "totalViewingMs": { }
+                  }
                 }
               }
             }
@@ -2771,7 +3202,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndObject[]"
+                  "required": [
+                    "cursor",
+                    "nextOffset",
+                    "items"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "cursor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int64"
+                    },
+                    "nextOffset": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "items": {
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -2852,7 +3313,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndbooleanAndListOfObject"
+                  "required": [
+                    "nextCursor",
+                    "hasMore",
+                    "items"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "nextCursor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int64"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -2943,7 +3428,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndintAndObject[]"
+                  "required": [
+                    "cursor",
+                    "nextOffset",
+                    "items"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "cursor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int64"
+                    },
+                    "nextOffset": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "items": {
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -3023,7 +3538,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOflongAndbooleanAndListOfObject"
+                  "required": [
+                    "nextCursor",
+                    "hasMore",
+                    "items"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "nextCursor": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int64"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -3366,7 +3905,28 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/AnonymousTypeOfObjectAndObjectAndObjectAndJsonElementAndstring"
+                    "required": [
+                      "id",
+                      "sheetId",
+                      "origin",
+                      "tiles",
+                      "url"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": { },
+                      "sheetId": { },
+                      "origin": { },
+                      "tiles": {
+                        "$ref": "#/components/schemas/JsonElement"
+                      },
+                      "url": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    }
                   }
                 }
               }
@@ -3462,7 +4022,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstring"
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -3478,458 +4049,6 @@
   },
   "components": {
     "schemas": {
-      "AnonymousTypeOfbooleanAndObject": {
-        "required": [
-          "hasPlaybackData",
-          "missingSince"
-        ],
-        "type": "object",
-        "properties": {
-          "hasPlaybackData": {
-            "type": "boolean"
-          },
-          "missingSince": { }
-        }
-      },
-      "AnonymousTypeOfbooleanAndObjectAndObjectAndbooleanAndObjectAndObject": {
-        "required": [
-          "favorite",
-          "reaction",
-          "rating",
-          "watched",
-          "playCount",
-          "totalViewingMs"
-        ],
-        "type": "object",
-        "properties": {
-          "favorite": {
-            "type": "boolean"
-          },
-          "reaction": { },
-          "rating": { },
-          "watched": {
-            "type": [
-              "null",
-              "boolean"
-            ]
-          },
-          "playCount": { },
-          "totalViewingMs": { }
-        }
-      },
-      "AnonymousTypeOfintAndString[]AndString[]AndString[]AndString[]": {
-        "required": [
-          "apiMajor",
-          "mediaExtensions",
-          "hashAlgorithms",
-          "enabledHashAlgorithms",
-          "imageFormats"
-        ],
-        "type": "object",
-        "properties": {
-          "apiMajor": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "mediaExtensions": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "hashAlgorithms": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "enabledHashAlgorithms": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "imageFormats": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "AnonymousTypeOflongAndbooleanAndListOfObject": {
-        "required": [
-          "nextCursor",
-          "hasMore",
-          "items"
-        ],
-        "type": "object",
-        "properties": {
-          "nextCursor": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "hasMore": {
-            "type": "boolean"
-          },
-          "items": {
-            "type": [
-              "null",
-              "array"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOflongAndintAndObject[]": {
-        "required": [
-          "cursor",
-          "nextOffset",
-          "items"
-        ],
-        "type": "object",
-        "properties": {
-          "cursor": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "nextOffset": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "null",
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "items": {
-            "type": [
-              "null",
-              "array"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfObject": {
-        "required": [
-          "deviceName"
-        ],
-        "type": "object",
-        "properties": {
-          "deviceName": { }
-        }
-      },
-      "AnonymousTypeOfObjectAndObjectAndJsonNode": {
-        "required": [
-          "providerProfileId",
-          "revision",
-          "definition"
-        ],
-        "type": "object",
-        "properties": {
-          "providerProfileId": { },
-          "revision": { },
-          "definition": {
-            "$ref": "#/components/schemas/JsonNode"
-          }
-        }
-      },
-      "AnonymousTypeOfObjectAndObjectAndObject": {
-        "required": [
-          "total",
-          "reachable",
-          "unreachable"
-        ],
-        "type": "object",
-        "properties": {
-          "total": { },
-          "reachable": { },
-          "unreachable": { }
-        }
-      },
-      "AnonymousTypeOfObjectAndObjectAndObjectAndJsonElementAndstring": {
-        "required": [
-          "id",
-          "sheetId",
-          "origin",
-          "tiles",
-          "url"
-        ],
-        "type": "object",
-        "properties": {
-          "id": { },
-          "sheetId": { },
-          "origin": { },
-          "tiles": {
-            "$ref": "#/components/schemas/JsonElement"
-          },
-          "url": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfObjectAndstringAndbooleanAndDictionaryOfstringAndObject": {
-        "required": [
-          "serverId",
-          "version",
-          "demoAdminPreview",
-          "demo"
-        ],
-        "type": "object",
-        "properties": {
-          "serverId": { },
-          "version": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "demoAdminPreview": {
-            "type": "boolean"
-          },
-          "demo": {
-            "type": [
-              "null",
-              "object"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfstring": {
-        "required": [
-          "token"
-        ],
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndbooleanAndintAndlong": {
-        "required": [
-          "state",
-          "paused",
-          "activeFiles",
-          "pendingFiles"
-        ],
-        "type": "object",
-        "properties": {
-          "state": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "paused": {
-            "type": "boolean"
-          },
-          "activeFiles": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "pendingFiles": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndint": {
-        "required": [
-          "id",
-          "revision"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "revision": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndObjectAndObjectAndbooleanAndAnonymousTypeOfstringAndbooleanAndintAndlongAndAnonymousTypeOfObjectAndObjectAndObjectAndDictionaryOfstringAndObject": {
-        "required": [
-          "libraryId",
-          "lastScan",
-          "lastSuccessfulScan",
-          "scanning",
-          "processing",
-          "folders",
-          "files"
-        ],
-        "type": "object",
-        "properties": {
-          "libraryId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "lastScan": { },
-          "lastSuccessfulScan": { },
-          "scanning": {
-            "type": "boolean"
-          },
-          "processing": {
-            "$ref": "#/components/schemas/AnonymousTypeOfstringAndbooleanAndintAndlong"
-          },
-          "folders": {
-            "$ref": "#/components/schemas/AnonymousTypeOfObjectAndObjectAndObject"
-          },
-          "files": {
-            "type": [
-              "null",
-              "object"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndstringAndboolean": {
-        "required": [
-          "id",
-          "name",
-          "writable"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "name": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "writable": {
-            "type": "boolean"
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndstringAndstring": {
-        "required": [
-          "access_token",
-          "token_type",
-          "username"
-        ],
-        "type": "object",
-        "properties": {
-          "access_token": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "token_type": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "username": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
-      "AnonymousTypeOfstringAndstringAndstringAndintAndint": {
-        "required": [
-          "device_code",
-          "user_code",
-          "verification_uri",
-          "expires_in",
-          "interval"
-        ],
-        "type": "object",
-        "properties": {
-          "device_code": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "user_code": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "verification_uri": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "expires_in": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "interval": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          }
-        }
-      },
       "Assignment": {
         "required": [
           "providerProfileId",

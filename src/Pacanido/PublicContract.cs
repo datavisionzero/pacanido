@@ -6,6 +6,10 @@ static class PublicContract
     {
         services.AddOpenApi("v1", options =>
         {
+            // Anonymous response types are described inline. As shared components they were named by
+            // member types only, so { token } and { id } became one schema and one of them was wrong.
+            options.CreateSchemaReferenceId = type => type.Type.Name.Contains("AnonymousType")
+                ? null : Microsoft.AspNetCore.OpenApi.OpenApiOptions.CreateDefaultSchemaReferenceId(type);
             options.ShouldInclude = description => description.RelativePath is string path && (path.StartsWith("api/") || path.StartsWith("streams/") || path.StartsWith("subtitle-streams/"));
             options.AddDocumentTransformer((doc, _, _) =>
             {
