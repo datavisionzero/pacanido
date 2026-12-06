@@ -222,6 +222,25 @@ public class SessionTests
     }
 
     [Fact]
+    public void FailedSignInsFromOneAddressDoNotLockOutTheAccount()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        const string password = "correct horse battery staple";
+        Access.CreateUser(db, "admin", password, true);
+        static DefaultHttpContext From(string address) =>
+            new() { Connection = { RemoteIpAddress = System.Net.IPAddress.Parse(address) } };
+        var attacker = From("203.0.113.7");
+        for (var i = 0; i < 8; i++)
+        {
+            var error = Assert.Throws<ApiError>(() => Access.Login(db, new Login("admin", "wrong guess " + i), attacker));
+            Assert.Contains(error.Status, new[] { 401, 429 });
+        }
+        Assert.Equal(429, Assert.Throws<ApiError>(() => Access.Login(db, new Login("admin", password), attacker)).Status);
+        Assert.NotEmpty(Access.Login(db, new Login("admin", password), From("192.0.2.10")));
+    }
+
+    [Fact]
     public void IdleSessionExpiresAndActiveSessionIsRefreshed()
     {
         using var test = new TestStore();
@@ -282,5 +301,57 @@ public class WatchedTests
             var feedback = db.Rows("SELECT watched,watchedAt FROM feedback WHERE user='u' AND subject=$id", ("id", id)).FirstOrDefault();
             Assert.Equal(History.Watched(db, "u", id, feedback), all.Contains(id));
         }
+    }
+}
+
+public class DiscoveryTests
+{
+    [Fact]
+    public void EmptyRootIsUnreachableAndReturningFileKeepsItsIdentity()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        var media = Path.Combine(test.Directory, "media");
+        Directory.CreateDirectory(media);
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO folders(id,library,path) VALUES('d','lib',$path);
+            """, ("path", media));
+        var clip = Path.Combine(media, "clip.mp4");
+        File.WriteAllBytes(clip, new byte[4096]);
+        var stamp = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(clip, stamp);
+        void Scan() => Scanner.Discover(db, "d", media, [], 0, CancellationToken.None);
+        object? Field(string sql) => db.Rows(sql)[0].Values.First();
+
+        Scan();
+        var id = (string)Field("SELECT id FROM files")!;
+        Assert.Equal(1L, Field("SELECT reachable FROM folders"));
+
+        // The share drops and leaves an empty mount point: nothing is marked missing.
+        var parked = Path.Combine(test.Directory, "clip.mp4");
+        File.Move(clip, parked);
+        Scan();
+        Assert.Equal(0L, Field("SELECT reachable FROM folders"));
+        Assert.Equal(0L, Field("SELECT missing FROM files"));
+
+        // A genuinely removed file is marked missing when the folder still has content.
+        File.WriteAllBytes(Path.Combine(media, "other.mp4"), new byte[4096]);
+        Scan();
+        Assert.Equal(1L, Field("SELECT reachable FROM folders"));
+        Assert.Equal(1L, Field($"SELECT missing FROM files WHERE id='{id}'"));
+
+        // It returns unchanged and is revived instead of being recorded as a new file.
+        File.Move(parked, clip);
+        File.SetLastWriteTimeUtc(clip, stamp);
+        Scan();
+        Assert.Equal(0L, Field($"SELECT missing FROM files WHERE id='{id}'"));
+        Assert.Equal(2L, Field("SELECT count(*) FROM files"));
+
+        // Changed content at the same path is still a different file.
+        File.WriteAllBytes(clip, new byte[8192]);
+        Scan();
+        Assert.Equal(1L, Field($"SELECT missing FROM files WHERE id='{id}'"));
+        Assert.Equal(3L, Field("SELECT count(*) FROM files"));
     }
 }

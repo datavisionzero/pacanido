@@ -105,7 +105,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             await Task.Delay(idle ? 5000 : 1000, stop);
         }
     }
-    static void Discover(SqliteConnection db, string folder, string root, string[] exclusions, long generation, CancellationToken stop)
+    internal static void Discover(SqliteConnection db, string folder, string root, string[] exclusions, long generation, CancellationToken stop)
     {
         var scan = Guid.NewGuid().ToString();
         db.Run("UPDATE folders SET activeScan=$scan WHERE id=$id AND generation=$generation", ("id", folder), ("scan", scan), ("generation", generation));
@@ -113,6 +113,11 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         {
             if (!SafePath(root)) throw new IOException();
             var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
+            // An unmounted network share usually leaves an empty mount point behind. Treat an empty
+            // root as unreachable while the folder still has files, instead of marking them all missing.
+            if (!Directory.EnumerateFileSystemEntries(root, "*", options).Any()
+                && db.Rows("SELECT 1 FROM files WHERE folder=$folder AND NOT missing LIMIT 1", ("folder", folder)).Count > 0)
+                throw new IOException("The folder root is empty.");
             var subtitles = new List<string>();
             IEnumerable<string> Walk()
             {
@@ -136,6 +141,11 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 foreach (var (rel, size, modified) in batch)
                     db.Run("""
                         UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
+                        -- A file that returns unchanged to its path keeps its identity, history and links.
+                        UPDATE files SET missing=0,missingSince=NULL,seen=$scan,revision=revision+1 WHERE id=(
+                            SELECT id FROM files WHERE folder=$folder AND rel=$rel AND missing AND size=$size AND modified=$modified
+                            ORDER BY missingSince DESC LIMIT 1)
+                        AND NOT EXISTS(SELECT 1 FROM files WHERE folder=$folder AND rel=$rel AND NOT missing);
                         INSERT INTO files(id,folder,rel,size,modified,observed,seen) VALUES($id,$folder,$rel,$size,$modified,$now,$scan)
                         ON CONFLICT(folder,rel) WHERE missing=0 DO UPDATE SET seen=$scan
                         """, ("id", Guid.NewGuid().ToString()), ("folder", folder), ("rel", rel),
