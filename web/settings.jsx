@@ -1,6 +1,7 @@
 import {Badge,Button,Duration,formatDate} from './actions.jsx';
 import {folderStatus} from './library.jsx';
 import {QRCodeSVG} from 'qrcode.react';
+import {PhonePairing} from './phone-pairing.jsx';
 import React,{useEffect,useState} from 'react';
 
 function onSubmit(handler){return event=>{event.preventDefault();handler(new FormData(event.currentTarget));};}
@@ -114,13 +115,14 @@ export function ErrorLog({state,api,run}){
   </li>)}</ul>;
 }
 
-export function Server({state}){
+export function Server({state,api}){
   return <>
     <dl className="facts">
       <div><dt>Server address</dt><dd>{state.baseUrl?<code>{state.baseUrl}</code>:<Badge tone="warn">Not configured</Badge>}</dd></div>
       <div><dt>Media root</dt><dd><code>{state.mediaRoot}</code></dd></div>
       <div><dt>Version</dt><dd>{state.version}</dd></div>
     </dl>
+    <PhonePairing issue={()=>api('device/phone-code','POST')}/>
     {state.baseUrl?<figure className="qr"><QRCodeSVG value={state.baseUrl} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
       <p className="callout">Set <code>PACANIDO_BASE_URL</code> to the address other devices use to reach this server and restart it. Playback links and device pairing use this address.</p>}
   </>;

@@ -9,7 +9,7 @@ const output = fileURLToPath(new URL('dist/', import.meta.url));
 mkdirSync(join(output, 'assets'), { recursive: true });
 
 function versionAsset(attribute, name) {
-  const bytes = readFileSync(join(name === 'admin.js' ? output : source, name));
+  const bytes = readFileSync(join(['admin.js','player.js'].includes(name) ? output : source, name));
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 24);
   const ext = extname(name);
   const path = 'assets/' + basename(name, ext) + '.' + hash + ext;

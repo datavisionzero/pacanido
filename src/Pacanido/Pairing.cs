@@ -4,6 +4,28 @@ static class Pairing
 {
     public static void Map(WebApplication app, Database store)
     {
+        // The player authenticates with a bearer token. The administration UI uses its
+        // path-scoped cookie and the existing CSRF check on /admin requests.
+        PhonePairingCode IssuePhoneCode(HttpContext ctx)
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var user = Access.User(ctx, db);
+            var secret = Access.Token();
+            var now = Scanner.Now;
+            const int lifetime = 120;
+            db.Run("""
+                DELETE FROM pairing WHERE expires <= $now OR code=$code;
+                INSERT INTO pairing(device,code,name,expires,user,lastPoll)
+                VALUES ($device,$code,'Pacanido Android',$expires,$user,0)
+                """, ("now", now), ("user", user), ("device", Access.Digest("|" + secret)),
+                ("code", "phone:" + user), ("expires", now + lifetime));
+            tx.Commit();
+            ctx.Response.Headers.CacheControl = "no-store";
+            return new(secret, lifetime, Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"));
+        }
+        app.MapPost("/api/device/phone-code", IssuePhoneCode).RequireRateLimiting(Server.PairingLimit);
+        app.MapPost("/admin/device/phone-code", IssuePhoneCode).RequireRateLimiting(Server.PairingLimit);
         app.MapPost("/api/device/authorize", async (HttpContext ctx) =>
         {
             using var db = store.Open();
@@ -64,15 +86,18 @@ static class Pairing
                 tx.Commit();
                 throw new ApiError(400, "authorization_pending", "Waiting for confirmation.");
             }
+            var account = db.Rows("SELECT name FROM users WHERE id=$user AND active", ("user", row["user"])).SingleOrDefault()
+                ?? throw new ApiError(400, "expired_token", "Device request expired.");
             var token = Access.Token();
             db.Run("""
                 INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) SELECT $token,id,$id,$now,$name,$now FROM users WHERE id=$user AND active;
                 DELETE FROM pairing WHERE device=$key
                 """, ("user", row["user"]), ("token", Access.Digest(token)), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("name", row["name"]), ("key", key));
             tx.Commit();
-            return new { access_token = token, token_type = "Bearer" };
+            return new { access_token = token, token_type = "Bearer", username = (string)account["name"]! };
         });
     }
 }
 record DeviceCode(string UserCode);
 record DeviceToken(string DeviceCode);
+record PhonePairingCode(string DeviceCode, int ExpiresIn, string? BaseUrl);

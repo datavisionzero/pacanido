@@ -6,6 +6,18 @@ def check(base,api,admin):
     login={"username":"pairing-viewer","password":password}
     user=api(base,"/admin/users","POST",login,admin)["id"]
     token=api(base,"/api/login","POST",login)["token"]
+    def phone_code():
+        return api(base,"/api/device/phone-code","POST",{},token)["deviceCode"]
+    def redeem(code):
+        return api(base,"/api/device/token","POST",{"deviceCode":code})
+    old_code, current_code = phone_code(), phone_code()
+    mobile = redeem(current_code)
+    assert mobile["username"] == login["username"] and mobile["access_token"] != token
+    api(base,"/api/media/libraries",token=mobile["access_token"])
+    for invalid in [old_code, current_code]:
+        try:redeem(invalid)
+        except HTTPError as error:assert error.code == 400
+        else:raise AssertionError("Replaced or redeemed phone code accepted")
     pair=api(base,"/api/device/authorize","POST",{"name":"Test TV"})
     code={"userCode":pair["user_code"]}
     assert api(base,"/api/device/inspect","POST",code,token)["deviceName"]=="Test TV"

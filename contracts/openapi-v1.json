@@ -188,6 +188,30 @@
         }
       }
     },
+    "/api/device/phone-code": {
+      "post": {
+        "tags": [
+          "Pacanido"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePairingCode"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "userSession": [ ]
+          }
+        ]
+      }
+    },
     "/api/device/authorize": {
       "post": {
         "tags": [
@@ -279,7 +303,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndstring"
+                  "$ref": "#/components/schemas/AnonymousTypeOfstringAndstringAndstring"
                 }
               }
             }
@@ -3792,27 +3816,6 @@
           }
         }
       },
-      "AnonymousTypeOfstringAndstring": {
-        "required": [
-          "access_token",
-          "token_type"
-        ],
-        "type": "object",
-        "properties": {
-          "access_token": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "token_type": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "AnonymousTypeOfstringAndstringAndboolean": {
         "required": [
           "id",
@@ -3835,6 +3838,34 @@
           },
           "writable": {
             "type": "boolean"
+          }
+        }
+      },
+      "AnonymousTypeOfstringAndstringAndstring": {
+        "required": [
+          "access_token",
+          "token_type",
+          "username"
+        ],
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "token_type": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "username": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3996,6 +4027,33 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "PhonePairingCode": {
+        "required": [
+          "deviceCode",
+          "expiresIn",
+          "baseUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceCode": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "baseUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

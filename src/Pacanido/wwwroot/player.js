@@ -16,7 +16,7 @@ function flush(){
   return sending;
 }
 window.addEventListener('online',()=>flush().catch(error=>{status.textContent=error.message;}));
-async function api(path, method = 'GET', body) {
+export async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, headers: {'Content-Type':'application/json', Authorization:'Bearer '+token}, body:JSON.stringify(body)});
   if (!response.ok) {
     const problem = await response.json();
