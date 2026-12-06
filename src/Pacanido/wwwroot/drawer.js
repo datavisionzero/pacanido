@@ -13,4 +13,5 @@ drawer.addEventListener('close',()=>{
   drawer.after(status);
   trigger.focus({preventScroll:true});
 });
-openDrawer();
+// The player opens the form itself once it knows no saved session resumes.
+if(!drawer.hasAttribute('data-defer-open'))openDrawer();

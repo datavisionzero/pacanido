@@ -1,20 +1,21 @@
-import {Badge,Button,Duration,formatDate} from './actions.jsx';
+import {Badge,Button,Duration,formatDate,onSubmit} from './actions.jsx';
 import {folderStatus} from './library.jsx';
 import {QRCodeSVG} from 'qrcode.react';
 import {PhonePairing} from './phone-pairing.jsx';
-import React,{useEffect,useState} from 'react';
-
-function onSubmit(handler){return event=>{event.preventDefault();handler(new FormData(event.currentTarget));};}
+import React,{useEffect,useRef,useState} from 'react';
 
 function FolderBrowser({api,report,root,add,cancel}){
   const [path,setPath]=useState(null),[children,setChildren]=useState([]),[loading,setLoading]=useState(false);
+  // Only the folder opened last may update the list, whatever order the responses arrive in.
+  const generation=useRef(0);
   async function open(next){
+    const seq=++generation.current;
     setLoading(true);
-    try{setChildren(await api('folders?path='+encodeURIComponent(next)));setPath(next);}
-    catch(e){report(e.message,'error');}
-    finally{setLoading(false);}
+    try{const rows=await api('folders?path='+encodeURIComponent(next));if(seq===generation.current){setChildren(rows);setPath(next);}}
+    catch(e){if(seq===generation.current)report(e.message,'error');}
+    finally{if(seq===generation.current)setLoading(false);}
   }
-  useEffect(()=>{open(root);},[root]);
+  useEffect(()=>{open(root);return ()=>{generation.current++;};},[root]);
   const crumbs=path?[root,...path.slice(root.length).split('/').filter(Boolean)]:[];
   return <section className="browser" aria-label="Folder browser" aria-busy={loading}>
     <nav className="crumbs" aria-label="Folder location">{crumbs.map((part,index)=>{
@@ -122,7 +123,7 @@ export function Server({state,api}){
       <div><dt>Media root</dt><dd><code>{state.mediaRoot}</code></dd></div>
       <div><dt>Version</dt><dd>{state.version}</dd></div>
     </dl>
-    <PhonePairing issue={()=>api('device/phone-code','POST')} revoke={()=>api('device/phone-code','DELETE')}/>
+    <PhonePairing issue={()=>api('device/phone-code','POST')} revoke={keepalive=>api('device/phone-code','DELETE',undefined,keepalive)}/>
     {state.baseUrl?<figure className="qr"><QRCodeSVG value={state.baseUrl} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
       <p className="callout">Set <code>PACANIDO_BASE_URL</code> to the address other devices use to reach this server and restart it. Playback links and device pairing use this address.</p>}
   </>;

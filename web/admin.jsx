@@ -2,7 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {UserAccount} from './user.jsx';
 import {Directory} from './directory.jsx';
-import {Action,Button,Glyph,Tabs} from './actions.jsx';
+import {Action,Button,Glyph,Tabs,failure} from './actions.jsx';
+import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
@@ -18,10 +19,10 @@ const sections={
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
 };
 const detailPages=new Set(['libraries','providers']);
-async function api(path,method='GET',body) {
-  const r=await fetch('/admin/'+path,{method,headers:{'Content-Type':'application/json','X-Pacanido-Request':'admin'},body:JSON.stringify(body)});
+async function api(path,method='GET',body,keepalive=false) {
+  const r=await fetch('/admin/'+path,{method,headers:{'Content-Type':'application/json','X-Pacanido-Request':'admin'},body:JSON.stringify(body),keepalive});
+  if(!r.ok)throw await failure(r);
   const text=await r.text();
-  if(!r.ok)throw Object.assign(new Error(text&&r.headers.get('Content-Type')?.includes('json')?JSON.parse(text).message:'Request failed ('+r.status+').'),{status:r.status});
   return text?JSON.parse(text):null;
 }
 const icons={
@@ -62,7 +63,9 @@ function resolve(route,state){
     if(state.readOnly)return none;
     const tab=id||'installed';
     if(child)return none;
-    return Object.hasOwn(sections.plugins,tab)?{page,tab,valid:true,view:'page'}:{page,tab:'detail',pluginId:decodeURIComponent(id),valid:true,view:'page'};
+    if(Object.hasOwn(sections.plugins,tab))return {page,tab,valid:true,view:'page'};
+    // A malformed escape such as #plugins/% would otherwise throw during render.
+    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),valid:true,view:'page'};}catch{return none;}
   }
   if(state.readOnly&&(id==='new'||child==='setup'))return none;
   const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
@@ -139,7 +142,7 @@ function Console(){
     return e=>{e.preventDefault();const form=e.currentTarget,data=new FormData(form);
       run(async()=>{await work(Object.fromEntries(data),data);form.reset();},success);};
   }
-  async function logout(){try{await api('logout','POST');generation.current++;setState(null);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message,'error');}}
+  async function logout(){try{await revokeShown();await api('logout','POST');generation.current++;setState(null);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message,'error');}}
   function closeMenu(){setMenuOpen(false);menuButton.current?.focus();}
   const props={state,api,run,report,busy};
   const tabsFor=(base,current)=>sections[page]&&<Tabs label={entity?entity.name+' sections':pages[page]+' sections'} current={current}

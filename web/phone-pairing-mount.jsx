@@ -1,9 +1,10 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {PhonePairing} from './phone-pairing.jsx';
+import {PhonePairing,revokeShown} from './phone-pairing.jsx';
 
-export function mount(host,api){
+export function mount(host,api,signOutTasks){
+  signOutTasks.add(revokeShown);
   createRoot(host).render(
-    <PhonePairing autoStart issue={()=>api('/api/device/phone-code','POST')} revoke={()=>api('/api/device/phone-code','DELETE')}/>
+    <PhonePairing autoStart issue={()=>api('/api/device/phone-code','POST')} revoke={keepalive=>api('/api/device/phone-code','DELETE',undefined,keepalive)}/>
   );
 }

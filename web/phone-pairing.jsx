@@ -11,14 +11,24 @@ export function pairingServer(baseUrl,page){
   return page.origin;
 }
 
+// Revocations of the codes on screen. Signing out runs them first, since they need the session.
+const visible=new Set();
+export function revokeShown(){return Promise.all(Array.from(visible,end=>end()));}
+
 export function PhonePairing({issue,revoke,autoStart=false}){
   const [code,setCode]=useState(null), [busy,setBusy]=useState(false), [message,setMessage]=useState('');
-  const shown=useRef(false), mounted=useRef(false), hideButton=useRef(null), showButton=useRef(null);
+  const shown=useRef(false), alive=useRef(true), mounted=useRef(false), hideButton=useRef(null), showButton=useRef(null);
   // The code stays redeemable on the server until it expires, so hiding it revokes it.
+  // keepalive lets the request outlive a page that is being closed.
+  function end(keepalive=false){
+    if(!shown.current)return Promise.resolve();
+    shown.current=false;
+    return revoke(keepalive).catch(()=>{});
+  }
   function hide(text=''){
     setCode(null);
     setMessage(text);
-    if(shown.current){shown.current=false;revoke().catch(()=>{});}
+    end();
   }
   useEffect(()=>{
     if(!code)return;
@@ -30,8 +40,12 @@ export function PhonePairing({issue,revoke,autoStart=false}){
     return ()=>clearTimeout(timer);
   },[code]);
   useEffect(()=>{
+    alive.current=true;
+    const leave=()=>{if(shown.current){end(true);setCode(null);}};
+    window.addEventListener('pagehide',leave);
+    visible.add(end);
     if(autoStart)show();
-    return ()=>{if(shown.current)revoke().catch(()=>{});};
+    return ()=>{alive.current=false;window.removeEventListener('pagehide',leave);visible.delete(end);end();};
   },[]);
   // Keep keyboard focus on the control that replaced the one just used.
   useEffect(()=>{
@@ -44,6 +58,8 @@ export function PhonePairing({issue,revoke,autoStart=false}){
     try{
       const {deviceCode,expiresIn,baseUrl}=await issue();
       shown.current=true;
+      // Closed while the code was being issued: nobody can see it, so it must not stay valid.
+      if(!alive.current){end();return;}
       let server;
       try{server=pairingServer(baseUrl,location);}
       catch(error){hide(error.message);return;}

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,Glyph,formatDate} from './actions.jsx';
+import {Badge,Button,Glyph,failure,formatDate,onSubmit} from './actions.jsx';
 
 const statusLabels={running:['ok','Running'],disabled:['neutral','Disabled'],stopped:['warn','Stopped after errors'],
   failed:['warn','Failed to load'],pending:['accent','Installs at restart'],restart:['accent','Starts at restart']};
@@ -8,7 +8,6 @@ function Status({plugin}){
   const [tone,label]=statusLabels[plugin.status]||['neutral',plugin.status];
   return <Badge tone={tone}>{label}</Badge>;
 }
-function onSubmit(handler){return event=>{event.preventDefault();handler(new FormData(event.currentTarget),event.currentTarget);};}
 function plural(n,one,many){return n+' '+(n===1?one:many);}
 
 /** Loads the plugin overview and reloads it after each change. */
@@ -42,7 +41,7 @@ function Installed({api,run,report}){
   if(!data)return <p>Loading plugins …</p>;
   async function upload(file){
     const response=await fetch('/admin/plugins/upload',{method:'POST',headers:{'Content-Type':'application/zip','X-Pacanido-Request':'admin'},body:file});
-    if(!response.ok){const text=await response.text();throw new Error(text?JSON.parse(text).message:'Upload failed ('+response.status+').');}
+    if(!response.ok)throw await failure(response);
   }
   return <>
     <RestartNotice data={data} api={api} run={run} reload={reload}/>

@@ -83,3 +83,11 @@ export function formatDate(seconds,withTime=true){
   const date=new Date(seconds*1000);
   return withTime?date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):date.toLocaleDateString(undefined,{dateStyle:'medium'});
 }
+
+/** The error for a failed response. A proxy error page is not JSON, so the status keeps the message meaningful. */
+export async function failure(response){
+  const problem=response.headers.get('Content-Type')?.includes('json')?await response.json().catch(()=>null):null;
+  return Object.assign(new Error(problem?.message??'Request failed ('+response.status+').'),{status:response.status,code:problem?.code});
+}
+
+export function onSubmit(handler){return event=>{event.preventDefault();handler(new FormData(event.currentTarget),event.currentTarget);};}

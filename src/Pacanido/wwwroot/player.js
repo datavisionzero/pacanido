@@ -1,23 +1,38 @@
 const el = id => document.getElementById(id);
 const status = document.querySelector('[role=status]');
 const video = document.querySelector('video');
-let token, playback, intervalStart, lastPosition=0, username, serverId, selectionKey, activeFile, preferences;
+let token, playback, intervalStart, lastPosition=0, username, serverId, selectionKey, activeFile, preferences, recoveredAt=0;
+// The audio and subtitle choice in effect as JSON, so that only changes by the viewer are saved;
+// null while a source loads and the browser applies its own default tracks.
+let trackState=null, audioChoice=null;
+// Work that needs the session and runs before signing out, such as revoking a phone pairing code.
+export const signOutTasks=new Set();
+// A stream ticket lasts this long after the last playback request or progress report.
+const ticketLifetime=1800;
 const pending=[];
 let sending;
 function flush(){
   if(sending) return sending;
   sending=(async()=>{
     while(pending.length){
-      const item=pending[0];
-      await api('/api/media/playback/'+item.session+'/progress','PUT',item.report);
+      const item=pending[0], sentAt=Date.now();
+      try {
+        await api('/api/media/playback/'+item.session+'/progress','PUT',item.report);
+        if(playback?.sessionId===item.session) playback.expiresAt=Math.max(playback.expiresAt,Math.floor(sentAt/1000)+ticketLifetime);
+      } catch (error) {
+        // A rejected report fails again on every retry; keep only those that may still succeed,
+        // so that one bad report does not hold back later reports, leaving the video or signing out.
+        if(!(error.status>=400 && error.status<500) || [401,408,429].includes(error.status)) throw error;
+      }
       if(pending[0]===item) pending.shift();
     }
   })().finally(()=>{sending=null;});
   return sending;
 }
 window.addEventListener('online',()=>flush().catch(error=>{status.textContent=error.message;}));
-export async function api(path, method = 'GET', body) {
-  const response = await fetch(path, {method, headers: {'Content-Type':'application/json', Authorization:'Bearer '+token}, body:JSON.stringify(body)});
+const authorization = () => token ? {Authorization:'Bearer '+token} : {};
+export async function api(path, method = 'GET', body, keepalive = false) {
+  const response = await fetch(path, {method, headers: {'Content-Type':'application/json', ...authorization()}, body:JSON.stringify(body), keepalive});
   if (!response.ok) {
     // A proxy error page is not JSON; keep the status so that the message stays meaningful.
     const problem = response.headers.get('Content-Type')?.includes('json')
@@ -130,28 +145,59 @@ el('demo-login').onclick=action(()=>enterPlayer());
 
 async function save() {
   if(!playback || !Number.isFinite(video.currentTime)) return;
-  const position=Math.round(video.currentTime*1000);
-  const end=video.seeking?lastPosition:position;
+  // The server rejects positions past the end, which `ended` can report by a few milliseconds.
+  const limit=Number.isFinite(video.duration)?Math.floor(video.duration*1000):Infinity;
+  const position=Math.min(Math.round(video.currentTime*1000),limit);
+  const end=Math.min(video.seeking?lastPosition:position,limit);
   const intervals=intervalStart!=null && end>intervalStart?[{startMs:intervalStart,endMs:end}]:[];
   intervalStart=video.paused || video.seeking || video.readyState<3?null:position;
   const reportId=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
   pending.push({session:playback.sessionId,report:{positionMs:position,reportId,actionAt:new Date().toISOString(),intervals}});
   await flush();
 }
+// Autoplay may be refused until the viewer interacts with the page; the controls start playback then.
+const play=()=>video.play().catch(error=>{if(!['NotAllowedError','AbortError'].includes(error.name))throw error;});
+// The player is served by this server, so a same-origin path keeps subtitle tracks working without
+// CORS when PACANIDO_BASE_URL names another origin.
+function subtitleSource(url){
+  const source=new URL(url,location.href);
+  source.searchParams.set('webvtt','true');
+  return source.pathname+source.search;
+}
+function selectAudio(id){
+  const audio=Array.from(video.audioTracks||[]), chosen=audio.find(t=>t.id===id);
+  if(chosen) for(const t of audio)t.enabled=t===chosen;
+}
+function tracksNow(){
+  const showing=Array.from(video.querySelectorAll('track')).find(t=>t.track.mode==='showing');
+  return JSON.stringify({audio:Array.from(video.audioTracks||[]).find(t=>t.enabled)?.id??audioChoice??null,subtitle:showing?.dataset.id??'off'});
+}
+function saveChoice(){
+  if(!playback || trackState===null) return;
+  const state=tracksNow();
+  if(state===trackState) return;
+  trackState=state;
+  api(activeFile+'/tracks','PUT',JSON.parse(state)).catch(e=>status.textContent=e.message);
+}
+video.textTracks.onchange=saveChoice;
+if(video.audioTracks) video.audioTracks.onchange=saveChoice;
 async function startPlayback() {
   const selectedFile=prefix()+'/files/'+el('versions').value;
   if(selectedFile===activeFile && video.hasAttribute('src') && !video.error){
     // A pending metadata handler will seek to the saved position and start playback.
-    if(playback && video.paused)await video.play();
+    if(playback && video.paused)await play();
     return;
   }
   video.pause();
-  await save();
+  await save().catch(()=>{});
   const current = await api(selectedFile+'/play','POST');
   try { localStorage.setItem(selectionKey,el('versions').value); } catch { /* storage unavailable */ }
   const choice=await api(selectedFile+'/tracks');
   const selected=choice.subtitle==='off'?null:current.subtitles.find(t=>t.id===choice.subtitle)||
     current.subtitles.find(t=>t.language && t.language===preferences.subtitleLanguage && (preferences.subtitleMode==='preferred'||preferences.subtitleMode==='forced'&&t.forced));
+  trackState=null;
+  audioChoice=choice.audio;
+  recoveredAt=0;
   video.replaceChildren();
   for(const subtitle of current.subtitles.filter(track=>track.url)){
     const track=document.createElement('track');
@@ -160,7 +206,7 @@ async function startPlayback() {
     track.default=subtitle.id===selected?.id;
     track.srclang=subtitle.language||'und';
     track.label=(subtitle.language||'Unknown language')+(subtitle.forced?' (forced)':'');
-    track.src=subtitle.url+'?webvtt=true';
+    track.src=subtitleSource(subtitle.url);
     video.append(track);
   }
   playback=null;
@@ -171,31 +217,36 @@ async function startPlayback() {
     const audio=Array.from(video.audioTracks||[]);
     const chosen=audio.find(t=>t.id===choice.audio)||audio.find(t=>t.language===preferences.audioLanguage && t.enabled)||
       audio.find(t=>t.language===preferences.audioLanguage)||audio.find(t=>t.enabled)||audio[0];
-    if(chosen) for(const t of audio)t.enabled=t===chosen;
+    selectAudio(chosen?.id);
     video.currentTime = current.positionMs/1000 >= video.duration ? 0 : current.positionMs/1000;
     playback = current;
-    await video.play();
-    const saveChoice=()=>{
-      if(playback!==current) return;
-      const track=Array.from(video.querySelectorAll('track')).find(t=>t.track.mode==='showing');
-      api(activeFile+'/tracks','PUT',{audio:audio.find(t=>t.enabled)?.id??choice.audio??null,subtitle:track?.dataset.id??'off'}).catch(e=>status.textContent=e.message);
-    };
-    video.textTracks.onchange=saveChoice;
-    if(video.audioTracks) video.audioTracks.onchange=saveChoice;
+    trackState=JSON.stringify({audio:chosen?.id??choice.audio??null,subtitle:selected?.url?selected.id:'off'});
+    await play();
   });
 }
 el('play').onclick=action(()=>withPlayerLock(startPlayback));
-video.onplay=action(async()=>{
-  if(!playback || Date.now()<playback.expiresAt*1000) return;
-  const position=video.currentTime;
-  const renewed=await api('/api/media/playback/'+playback.sessionId+'/renew','POST');
+// Replace the stream ticket of the current session, keeping the position and the chosen tracks.
+async function renew(position,resume){
+  const session=playback, known=trackState;
+  const renewed=await api('/api/media/playback/'+session.sessionId+'/renew','POST');
+  if(playback!==session) return;
   playback=renewed;
-  video.onloadedmetadata=action(async()=>{video.currentTime=position;await video.play();});
+  trackState=null;
+  video.onloadedmetadata=action(async()=>{
+    if(known) selectAudio(JSON.parse(known).audio);
+    trackState=known;
+    video.currentTime=position;
+    if(resume) await play();
+  });
   for(const track of video.querySelectorAll('track')){
     const url=renewed.subtitles.find(t=>t.id===track.dataset.id)?.url;
-    if(url)track.src=url+'?webvtt=true';
+    if(url)track.src=subtitleSource(url);
   }
   video.src=renewed.url;
+}
+video.onplay=action(async()=>{
+  if(!playback || Date.now()<playback.expiresAt*1000) return;
+  await renew(video.currentTime,true);
 });
 video.onplaying=()=>{intervalStart=Math.round(video.currentTime*1000);};
 video.ontimeupdate=()=>{if(!video.seeking) lastPosition=Math.round(video.currentTime*1000);};
@@ -204,14 +255,29 @@ video.onpause=action(save);
 video.onwaiting=action(save);
 video.onended=action(save);
 setInterval(()=>{if(playback && !video.paused) save().catch(error=>{status.textContent=error.message;});},15000);
-video.onerror = () => { status.textContent = 'Unable to play this version. Try another available version.'; };
+video.onerror = action(async () => {
+  // A stream ticket that expired, for example during a long pause, fails the next request for the
+  // video. Renew it once; another error soon after is a problem with the file itself.
+  if(playback && Date.now()-recoveredAt>60000){
+    recoveredAt=Date.now();
+    try { await renew(video.currentTime||lastPosition/1000,!video.paused); return; }
+    catch { /* Report the playback error below. */ }
+  }
+  status.textContent = 'Unable to play this version. Try another available version.';
+});
 el('logout').onclick = action(async () => {
-  await save();
+  // A progress report that cannot be sent must not keep anyone signed in.
+  await save().catch(()=>{});
+  await Promise.allSettled(Array.from(signOutTasks,task=>task()));
   await api('/api/logout','POST');
   forget();
   location.reload();
 });
-resume().catch(error=>{status.textContent=error.message;}).then(()=>api('/api/discovery')).then(({demo})=>{
+resume().catch(error=>{status.textContent=error.message;}).then(()=>{
+  // The sign-in form opens only once no saved session could be resumed.
+  if(!el('login').hidden)document.querySelector('[data-open-drawer]').click();
+  return api('/api/discovery');
+}).then(({demo})=>{
   if(!demo || el('login').hidden)return;
   el('demo-login').hidden=false;
   if(location.hash==='#demo'){
@@ -233,7 +299,8 @@ async function withPlayerLock(work){
 }
 el('back').onclick=action(async()=>{
   await withPlayerLock(async()=>{
-    await save();
+    // An unsent report stays queued for the next attempt; it must not keep the viewer here.
+    await save().catch(()=>{});
     playback=null;
     video.pause();
     video.onloadedmetadata=null;
@@ -288,7 +355,7 @@ function clearGrid(){
 }
 async function cover(thumb,path,generation){
   try{
-    const response=await fetch(path,{headers:{Authorization:'Bearer '+token}});
+    const response=await fetch(path,{headers:authorization()});
     if(!response.ok)return;
     const blob=await response.blob();
     if(generation!==listGeneration)return;
@@ -364,21 +431,23 @@ async function list(append=false){
 }
 const facets=[['genres','Genre','genreId'],['categories','Category','categoryId'],['tags','Tag','tagId'],['studios','Studio','studioId'],['people','Person','personId'],['sources','Source','sourceId']];
 async function loadFacets(base,generation){
-  await Promise.all(facets.map(async([kind,label,key])=>{
+  const fields=await Promise.all(facets.map(async([kind,label,key])=>{
     const select=document.createElement('select');
     select.name=key;
     select.add(new Option('Any '+label.toLowerCase(),''));
     for(let start=0;;start+=500){
       const rows=await api(base+'/records/'+kind+'?limit=500&offset='+start);
-      if(generation!==libraryGeneration)return;
+      if(generation!==libraryGeneration)return null;
       for(const row of rows)select.add(new Option(row.name,row.id));
       if(rows.length<500)break;
     }
-    if(select.length===1)return;
+    if(select.length===1)return null;
     const field=document.createElement('label');
     field.append(label,select);
-    el('metadata').append(field);
+    return field;
   }));
+  // Filters appear together in a fixed order rather than in the order their lists arrive.
+  if(generation===libraryGeneration)el('metadata').append(...fields.filter(Boolean));
 }
 function clearFilters(){
   const library=el('libraries').value;
