@@ -2,6 +2,13 @@ using System.Security.Cryptography;
 
 static class Pairing
 {
+    // Device clients send either an OAuth form or JSON; anything else is a client error, not a 500.
+    static async Task<T?> Json<T>(HttpContext ctx)
+    {
+        if (!ctx.Request.HasJsonContentType())
+            throw new ApiError(415, "unsupported_media_type", "Send application/json or application/x-www-form-urlencoded.");
+        return await ctx.Request.ReadFromJsonAsync<T>();
+    }
     public static void Map(WebApplication app, Database store)
     {
         // The player authenticates with a bearer token. The administration UI uses its
@@ -53,7 +60,7 @@ static class Pairing
                 client = Access.Name(form["client_id"].ToString(), "client_id");
                 name = Access.Name(form["device_name"].FirstOrDefault() ?? client, "device_name");
             }
-            else name = Access.Name((await ctx.Request.ReadFromJsonAsync<Named>())?.Name, "name");
+            else name = Access.Name((await Json<Named>(ctx))?.Name, "name");
             ctx.Response.Headers.CacheControl = "no-store";
             string secret = Access.Token(), code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
             db.Run("DELETE FROM pairing WHERE expires<=$now; INSERT INTO pairing VALUES($device,$code,$name,$expires,NULL,0)",
@@ -66,7 +73,7 @@ static class Pairing
         {
             using var db = store.Open();
             Access.User(ctx, db);
-            var row = db.Rows("SELECT name FROM pairing WHERE code=$code AND expires>$now AND user IS NULL", ("code", Access.Digest(input.UserCode.Trim().ToUpperInvariant())), ("now", Scanner.Now)).FirstOrDefault()
+            var row = db.Rows("SELECT name FROM pairing WHERE code=$code AND expires>$now AND user IS NULL", ("code", Access.Digest(Access.Name(input.UserCode, "userCode").ToUpperInvariant())), ("now", Scanner.Now)).FirstOrDefault()
                 ?? throw new ApiError(400, "invalid_code", "Device code is invalid or expired.");
             return new { deviceName = row["name"] };
         });
@@ -74,7 +81,7 @@ static class Pairing
         {
             using var db = store.Open();
             var user = Access.User(ctx, db);
-            if (db.Run("UPDATE pairing SET user=$user WHERE code=$code AND expires>$now AND user IS NULL", ("user", user), ("now", Scanner.Now), ("code", Access.Digest(input.UserCode.Trim().ToUpperInvariant()))) != 1)
+            if (db.Run("UPDATE pairing SET user=$user WHERE code=$code AND expires>$now AND user IS NULL", ("user", user), ("now", Scanner.Now), ("code", Access.Digest(Access.Name(input.UserCode, "userCode").ToUpperInvariant()))) != 1)
                 throw new ApiError(400, "invalid_code", "Device code is invalid or expired.");
             return Results.NoContent();
         });
@@ -90,7 +97,7 @@ static class Pairing
                 client = Access.Name(form["client_id"].ToString(), "client_id");
                 device = Access.Name(form["device_code"].ToString(), "device_code");
             }
-            else device = Access.Name((await ctx.Request.ReadFromJsonAsync<DeviceToken>())?.DeviceCode, "deviceCode");
+            else device = Access.Name((await Json<DeviceToken>(ctx))?.DeviceCode, "deviceCode");
             ctx.Response.Headers.CacheControl = "no-store";
             var key = Access.Digest(client + "|" + device);
             var row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now", ("device", key), ("now", Scanner.Now)).FirstOrDefault()
@@ -114,6 +121,6 @@ static class Pairing
         });
     }
 }
-record DeviceCode(string UserCode);
+record DeviceCode(string? UserCode);
 record DeviceToken(string DeviceCode);
 record PhonePairingCode(string DeviceCode, int ExpiresIn, string? BaseUrl);

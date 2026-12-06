@@ -52,6 +52,17 @@ def check(base,api,admin):
     devices = api(base,"/api/media/sessions",token=token)
     assert [d["device"] for d in devices].count("Phone paired from Test laptop") == 1, devices
     check_admin_phone_code(base, login)
+    # Malformed device requests are client errors, not server errors.
+    from urllib.request import Request, urlopen
+    for path, body, headers, status in [
+        ("/api/device/authorize", None, {}, 415),
+        ("/api/device/token", b"device_code=x", {"Content-Type": "text/plain"}, 415),
+        ("/api/device/confirm", b"{}", {"Content-Type": "application/json", "Authorization": "Bearer " + token}, 400),
+        ("/api/device/inspect", b"{}", {"Content-Type": "application/json", "Authorization": "Bearer " + token}, 400),
+    ]:
+        try: urlopen(Request(base + path, data=body, headers=headers, method="POST"), timeout=15)
+        except HTTPError as error: assert error.code == status, (path, error.code)
+        else: raise AssertionError(path + " accepted a malformed request")
     pair=api(base,"/api/device/authorize","POST",{"name":"Test TV"})
     code={"userCode":pair["user_code"]}
     assert api(base,"/api/device/inspect","POST",code,token)["deviceName"]=="Test TV"
