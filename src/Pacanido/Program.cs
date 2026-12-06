@@ -34,6 +34,9 @@ if (args is [("create-admin" or "reset-admin"), var username])
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.AspNetCore.Routing", LogLevel.Warning);
+// Numbers are numbers. The web default also accepted quoted numbers, which made every integer
+// in the published contract "integer or string" and generated clients fall back to untyped values.
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict);
 PublicContract.Add(builder.Services);
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();

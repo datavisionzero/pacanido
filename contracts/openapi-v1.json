@@ -300,19 +300,11 @@
                       ]
                     },
                     "expires_in": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int32"
                     },
                     "interval": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int32"
                     }
                   }
@@ -610,19 +602,11 @@
                           "type": "boolean"
                         },
                         "activeFiles": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)$",
-                          "type": [
-                            "integer",
-                            "string"
-                          ],
+                          "type": "integer",
                           "format": "int32"
                         },
                         "pendingFiles": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)$",
-                          "type": [
-                            "integer",
-                            "string"
-                          ],
+                          "type": "integer",
                           "format": "int64"
                         }
                       }
@@ -904,11 +888,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -916,11 +896,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -935,11 +911,7 @@
             "name": "missingSince",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -1141,11 +1113,7 @@
                   "type": "object",
                   "properties": {
                     "apiMajor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int32"
                     },
                     "mediaExtensions": {
@@ -1274,11 +1242,7 @@
                   "type": "object",
                   "properties": {
                     "apiMajor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int32"
                     },
                     "mediaExtensions": {
@@ -1456,11 +1420,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -1468,11 +1428,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -1771,11 +1727,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -1783,11 +1735,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -2128,11 +2076,7 @@
             "name": "sortOrder",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           }
@@ -2196,11 +2140,7 @@
             "name": "sortOrder",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           }
@@ -2700,11 +2640,7 @@
                       ]
                     },
                     "revision": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int32"
                     }
                   }
@@ -2832,11 +2768,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -2844,11 +2776,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           }
@@ -3142,11 +3070,7 @@
             "name": "cursor",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
@@ -3154,11 +3078,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3166,11 +3086,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3210,19 +3126,13 @@
                   "type": "object",
                   "properties": {
                     "cursor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int64"
                     },
                     "nextOffset": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
                       "type": [
                         "null",
-                        "integer",
-                        "string"
+                        "integer"
                       ],
                       "format": "int32"
                     },
@@ -3265,11 +3175,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
@@ -3277,11 +3183,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3321,11 +3223,7 @@
                   "type": "object",
                   "properties": {
                     "nextCursor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int64"
                     },
                     "hasMore": {
@@ -3368,11 +3266,7 @@
             "name": "cursor",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
@@ -3380,11 +3274,7 @@
             "name": "offset",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3392,11 +3282,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3436,19 +3322,13 @@
                   "type": "object",
                   "properties": {
                     "cursor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int64"
                     },
                     "nextOffset": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
                       "type": [
                         "null",
-                        "integer",
-                        "string"
+                        "integer"
                       ],
                       "format": "int32"
                     },
@@ -3490,11 +3370,7 @@
             "in": "query",
             "required": true,
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           },
@@ -3502,11 +3378,7 @@
             "name": "limit",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           },
@@ -3546,11 +3418,7 @@
                   "type": "object",
                   "properties": {
                     "nextCursor": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)$",
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
+                      "type": "integer",
                       "format": "int64"
                     },
                     "hasMore": {
@@ -3722,11 +3590,7 @@
             "name": "size",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
-              "type": [
-                "integer",
-                "string"
-              ],
+              "type": "integer",
               "format": "int32"
             }
           }
@@ -4147,11 +4011,7 @@
             "type": "string"
           },
           "targetRevision": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int64"
           }
         }
@@ -4179,11 +4039,7 @@
             "type": "string"
           },
           "expiresIn": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int32"
           },
           "baseUrl": {
@@ -4202,19 +4058,11 @@
         "type": "object",
         "properties": {
           "startMs": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int64"
           },
           "endMs": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int64"
           }
         }
@@ -4231,11 +4079,7 @@
         "type": "object",
         "properties": {
           "revision": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int32"
           },
           "operation": {
@@ -4260,11 +4104,9 @@
             ]
           },
           "position": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "null",
-              "integer",
-              "string"
+              "integer"
             ],
             "format": "int32"
           }
@@ -4313,11 +4155,7 @@
         "type": "object",
         "properties": {
           "positionMs": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
+            "type": "integer",
             "format": "int64"
           },
           "reportId": {
