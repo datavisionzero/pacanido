@@ -1,0 +1,20 @@
+{
+  "id": "org.pacanido.hash-lookup",
+  "name": "HTTP hash lookup",
+  "version": "1.0.0",
+  "pluginApi": 1,
+  "minServerVersion": "0.1.0-rc.10",
+  "assembly": "Pacanido.Plugins.HashLookup.dll",
+  "author": "pacanido",
+  "sourceUrl": "https://github.com/datavisionzero/pacanido/tree/main/plugins/HashLookup",
+  "description": "Looks up new files by hash at a web service of your choice and imports the pacanido sidecar document it returns: title, people, studios, tags and images.",
+  "settings": [
+    { "key": "urlTemplate", "label": "Lookup URL", "type": "url", "required": true,
+      "description": "Placeholders: {oshash}, {sha256}, {size}, {fileName} and the names of other computed hashes. A file without a hash that the URL needs is skipped. 404 means no match." },
+    { "key": "headerName", "label": "Authentication header", "type": "text", "default": "Authorization",
+      "description": "Sent with the API key below, for example Authorization or X-Api-Key." },
+    { "key": "apiKey", "label": "API key", "type": "secret", "description": "Leave empty for services without authentication." },
+    { "key": "probable", "label": "Confirm every match", "type": "boolean", "default": false,
+      "description": "Show matches as suggestions instead of importing them, unless the service marks them as exact." }
+  ]
+}

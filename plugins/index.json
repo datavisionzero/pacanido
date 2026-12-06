@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "org.pacanido.hash-lookup",
+      "name": "HTTP hash lookup",
+      "description": "Looks up new files by hash at a web service of your choice and imports the pacanido sidecar document it returns: title, people, studios, tags and images.",
+      "author": "pacanido",
+      "sourceUrl": "https://github.com/datavisionzero/pacanido/tree/main/plugins/HashLookup",
+      "tags": ["metadata", "hash"],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "pluginApi": 1,
+          "minServerVersion": "0.1.0-rc.10",
+          "url": "https://github.com/datavisionzero/pacanido/releases/download/v0.1.0-rc.10/org.pacanido.hash-lookup-1.0.0.zip",
+          "sha256": "9db5ff1d0600e8a9ea5d043535292b1a622fc8c620f15931cd9494b02b6e8773"
+        }
+      ]
+    }
+  ]
+}

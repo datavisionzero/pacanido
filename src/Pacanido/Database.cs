@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -118,6 +118,16 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS intervals(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files,session TEXT NOT NULL,startMs INTEGER NOT NULL,endMs INTEGER NOT NULL,actionAt INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
+            CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
+                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT);
+            CREATE TABLE IF NOT EXISTS pluginMatches(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,
+                state TEXT NOT NULL,video TEXT,result TEXT,error TEXT,at INTEGER NOT NULL,PRIMARY KEY(plugin,file));
+            CREATE TABLE IF NOT EXISTS pluginTasks(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,name TEXT NOT NULL,lastRun INTEGER,lastError TEXT,PRIMARY KEY(plugin,name));
+            CREATE TABLE IF NOT EXISTS fileHashes(file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,algorithm TEXT NOT NULL,value TEXT,error TEXT,PRIMARY KEY(file,algorithm));
+            CREATE TABLE IF NOT EXISTS serverSettings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS pluginMatches_file ON pluginMatches(file);
+            CREATE INDEX IF NOT EXISTS pluginMatches_state ON pluginMatches(state);
+            CREATE INDEX IF NOT EXISTS fileHashes_value ON fileHashes(algorithm,value);
             CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
             CREATE INDEX IF NOT EXISTS files_video ON files(video);
             CREATE INDEX IF NOT EXISTS files_oshash ON files(oshash);

@@ -46,6 +46,10 @@ jobs:
         run: sh tests/file-identity.sh "$IMAGE"
       - name: Sessions through a TLS proxy
         run: sh tests/https.sh "$IMAGE"
+      - name: Plugin installation and matching
+        run: sh tests/plugins.sh "$IMAGE"
+      - name: Plugin template
+        run: sh tests/plugin-template.sh
       - name: Administration console in Chromium
         run: sh tests/admin-browser.sh "$IMAGE"
       - name: Player session in Chromium

@@ -1,0 +1,13 @@
+{
+  "id": "org.example.plugin",
+  "name": "Example.Plugin",
+  "version": "0.1.0",
+  "pluginApi": 1,
+  "minServerVersion": "0.1.0-rc.10",
+  "assembly": "Example.Plugin.dll",
+  "description": "Describe what the plugin does.",
+  "settings": [
+    { "key": "endpoint", "label": "Service URL", "type": "url", "required": true, "description": "{oshash} is replaced with the file's OSHash." },
+    { "key": "apiKey", "label": "API key", "type": "secret" }
+  ]
+}

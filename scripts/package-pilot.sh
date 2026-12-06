@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.9}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.10}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 mkdir -p "$output"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
@@ -19,6 +19,11 @@ sh tests/https.sh "$image" > "$output/https-test.log"
 sh tests/file-identity.sh "$image" > "$output/file-identity-test.log"
 sh tests/player-session.sh "$image" > "$output/player-session-test.log"
 sh tests/sdk-build.sh "$image" > "$output/sdk-test.log"
+sh tests/plugins.sh "$image" > "$output/plugins-test.log"
+sh tests/plugin-template.sh > "$output/plugin-template-test.log"
+# Plugin packages and the plugin API package are release assets; the plugin index points at them.
+sh scripts/package-plugin.sh plugins/HashLookup "$output" > "$output/plugin-packages.json"
+dotnet pack src/Pacanido.Plugins.Abstractions -c Release -o "$output" > /dev/null
 python3 - <<'PY'
 from pathlib import Path
 import json,jsonschema,hashlib,struct
@@ -42,5 +47,5 @@ docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$o
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
 tar --exclude=node_modules --exclude=.build --exclude=.gradle --exclude=.kotlin --exclude=build --exclude=bin --exclude=obj --exclude=__pycache__ -czf "$output/pacanido-developer-kit.tar.gz" \
-    LICENSE README.md ACCEPTANCE.md VISION.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples tests scripts deploy src web
-(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json > SHA256SUMS)
+    LICENSE README.md ACCEPTANCE.md VISION.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples plugins tests scripts deploy src web
+(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)

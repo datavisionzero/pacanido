@@ -15,6 +15,8 @@ External applications use two APIs that share the same library metadata model.
 
 The provider key identifies the provider making a request. The provider profile identifies the metadata standard used for submissions. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
 
+Plugins extend the server from the inside. A plugin is a .NET assembly that an administrator installs from a catalog of free plugins or as a package file. It can identify new files by asking external services about their hashes and import the metadata it finds, compute additional hashes, run scheduled tasks and add administration endpoints. A plugin acts as its own metadata provider, so its imports follow the same profile, validation and synchronization rules as those of external providers. Exact matches are imported automatically unless the administrator asks to confirm each one. See [PLUGINS.md](PLUGINS.md).
+
 The MVP supports **Direct Play** for home streaming on a fast local network. After checking library access, pacanido serves the original video file over HTTP(S). Clients can use HTTP byte-range requests to seek within the file. The client player decodes the selected media tracks, so playback depends on its support for the file's container and codecs. Server-side transcoding is a lower priority.
 
 ### Choosing a file version

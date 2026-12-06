@@ -1,0 +1,328 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+/// <summary>Administration of plugins: installed plugins, catalog, installation, settings and suggestions.</summary>
+static class PluginAdmin
+{
+    public const string DefaultRepository = "https://raw.githubusercontent.com/datavisionzero/pacanido/main/plugins/index.json";
+    const long MaxIndexSize = 4 * 1024 * 1024;
+
+    public static string[] Repositories(SqliteConnection db) =>
+        db.Rows("SELECT value FROM serverSettings WHERE key='pluginRepositories'").FirstOrDefault() is { } row
+            ? JsonSerializer.Deserialize<string[]>((string)row["value"]!) ?? [] : [DefaultRepository];
+
+    static PluginSetting[] SettingsOf(PluginHost host, string id) => host.Find(id)?.Manifest.Settings ?? PluginPackages.PendingManifest(id)?.Settings ?? [];
+
+    /// <summary>Checks a settings change against the manifest and merges it into the stored values.</summary>
+    public static JsonObject MergeSettings(PluginSetting[] declared, JsonObject stored, JsonObject changes)
+    {
+        var result = (JsonObject)stored.DeepClone();
+        foreach (var (key, value) in changes)
+        {
+            var setting = declared.FirstOrDefault(s => s.Key == key) ?? throw new ApiError(400, "invalid_field", "Unknown setting.", key);
+            if (value == null) { result.Remove(key); continue; }
+            // An empty secret keeps the stored one, because secrets are never sent back to the console.
+            if (setting.Type == "secret" && value is JsonValue blank && blank.TryGetValue<string>(out var s0) && s0 == "") continue;
+            bool valid = value is JsonValue v && setting.Type switch
+            {
+                "boolean" => v.TryGetValue<bool>(out _),
+                "number" => v.TryGetValue<double>(out var n) && double.IsFinite(n),
+                "url" => v.TryGetValue<string>(out var u) && (u == "" || Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") && u.Length <= 2000,
+                _ => v.TryGetValue<string>(out var t) && t.Length <= 4000
+            };
+            if (!valid) throw new ApiError(400, "invalid_field", "Invalid value for " + setting.Label + ".", key);
+            if (value is JsonValue text && text.TryGetValue<string>(out var str) && str == "") result.Remove(key);
+            else result[key] = value.DeepClone();
+        }
+        return result;
+    }
+
+    static object Describe(PluginHost host, SqliteConnection db, string id)
+    {
+        var plugin = host.Find(id);
+        var row = db.Rows("SELECT * FROM plugins WHERE id=$id", ("id", id)).FirstOrDefault();
+        var pending = PluginPackages.PendingManifest(id);
+        var manifest = plugin?.Manifest ?? pending!;
+        var values = row == null ? new JsonObject() : JsonNode.Parse((string)row["settings"]!)!.AsObject();
+        var enabled = row == null || (long)row["enabled"]! != 0;
+        string status = plugin == null ? "pending" : plugin.Error != null ? "failed" : !enabled && row?["disabledReason"] != null ? "stopped"
+            : !enabled ? "disabled" : plugin.Loaded ? "running" : "restart";
+        var stats = row == null ? [] : db.Rows("SELECT state,count(*) AS n FROM pluginMatches WHERE plugin=$id GROUP BY state", ("id", id))
+            .ToDictionary(r => (string)r["state"]!, r => (long)r["n"]!);
+        return new
+        {
+            id,
+            name = manifest.Name,
+            version = plugin?.Manifest.Version,
+            pendingVersion = pending?.Version,
+            removalPending = PluginPackages.RemovalPending(id),
+            description = manifest.Description,
+            author = manifest.Author,
+            sourceUrl = manifest.SourceUrl,
+            status,
+            error = plugin?.Error,
+            disabledReason = (string?)row?["disabledReason"],
+            enabled,
+            autoApply = row == null || (long)row["autoApply"]! != 0,
+            capabilities = new
+            {
+                matchers = plugin?.Matchers.Length ?? 0,
+                tasks = plugin?.Tasks.Select(t => t.Name).ToArray() ?? [],
+                hashes = plugin?.Hashes.Select(h => h.Name).ToArray() ?? [],
+                endpoints = plugin?.Endpoints ?? false
+            },
+            settings = manifest.Settings?.Select(s => new
+            {
+                key = s.Key, label = s.Label, type = s.Type, required = s.Required, description = s.Description,
+                value = s.Type == "secret" ? null : values[s.Key]?.DeepClone() ?? s.Default?.DeepClone(),
+                isSet = values.ContainsKey(s.Key)
+            }).ToArray() ?? [],
+            libraries = row == null ? [] : db.Rows("SELECT library FROM providerAccess WHERE provider=$p AND writable", ("p", row["provider"])).Select(r => (string)r["library"]!).ToArray(),
+            stats = new { applied = stats.GetValueOrDefault("applied"), suggested = stats.GetValueOrDefault("suggested"), none = stats.GetValueOrDefault("none"), failed = stats.GetValueOrDefault("failed") },
+            tasks = db.Rows("SELECT name,lastRun,lastError FROM pluginTasks WHERE plugin=$id ORDER BY name", ("id", id)),
+            recentErrors = db.Rows("SELECT m.file,f.rel,m.error,m.at FROM pluginMatches m JOIN files f ON f.id=m.file WHERE m.plugin=$id AND m.state='failed' ORDER BY m.at DESC LIMIT 10", ("id", id))
+                .Select(r => new { file = r["file"], fileName = Path.GetFileName((string)r["rel"]!), error = r["error"], at = r["at"] })
+        };
+    }
+
+    static bool RestartRequired(PluginHost host, SqliteConnection db) =>
+        PluginPackages.PendingIds().Any() || host.Plugins.Any(p => PluginPackages.RemovalPending(p.Id))
+        || host.Plugins.Any(p => p.Error == null && !p.Loaded && db.Rows("SELECT 1 FROM plugins WHERE id=$id AND enabled", ("id", p.Id)).Count > 0);
+
+    static async Task<JsonObject> FetchIndex(PluginHost host, string url, CancellationToken cancel)
+    {
+        using var client = host.Http.CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(20);
+        try
+        {
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
+            if (!response.IsSuccessStatusCode) throw new ApiError(502, "repository_unavailable", "The plugin repository answered " + (int)response.StatusCode + ": " + url);
+            if (response.Content.Headers.ContentLength > MaxIndexSize) throw new ApiError(502, "repository_invalid", "The plugin index is too large: " + url);
+            var text = await response.Content.ReadAsStringAsync(cancel);
+            return JsonNode.Parse(text) as JsonObject is { } index && index["plugins"] is JsonArray ? index
+                : throw new ApiError(502, "repository_invalid", "The plugin index has no plugin list: " + url);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            throw new ApiError(502, "repository_unavailable", "The plugin repository could not be read: " + url);
+        }
+    }
+
+    /// <summary>The newest version of an index entry that this server can run.</summary>
+    public static JsonObject? Latest(JsonObject entry) =>
+        (entry["versions"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(v => SemanticVersion.TryParse((string?)v["version"], out _) && (int?)v["pluginApi"] == Pacanido.Plugins.PluginApi.Major
+                && ((string?)v["minServerVersion"] is not { } min || SemanticVersion.Compare(Server.Version, min) >= 0))
+            .OrderByDescending(v => (string)v["version"]!, Comparer<string>.Create(SemanticVersion.Compare)).FirstOrDefault();
+
+    public static void Map(WebApplication app, Database store)
+    {
+        var host = app.Services.GetRequiredService<PluginHost>();
+        string Admin(HttpContext ctx) { using var db = store.Open(); return Access.User(ctx, db, true); }
+        app.MapGet("/admin/plugins", (HttpContext ctx) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            var ids = host.Plugins.Select(p => p.Id).Union(PluginPackages.PendingIds()).Order().ToArray();
+            return new
+            {
+                safeMode = host.SafeMode,
+                restartRequired = RestartRequired(host, db),
+                plugins = ids.Select(id => Describe(host, db, id)).ToArray(),
+                repositories = Repositories(db),
+                suggestions = db.Rows("SELECT count(*) AS n FROM pluginMatches WHERE state='suggested'")[0]["n"]
+            };
+        });
+        app.MapPut("/admin/plugins/repositories", (HttpContext ctx, RepositoryInput body) =>
+        {
+            Admin(ctx);
+            var urls = (body.Urls ?? []).Select(u => u.Trim()).Where(u => u != "").Distinct().ToArray();
+            if (urls.Length > 20 || urls.Any(u => !Uri.TryCreate(u, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
+                throw new ApiError(400, "invalid_field", "Use up to 20 http or https index URLs.", "urls");
+            using var db = store.Open();
+            db.Run("INSERT OR REPLACE INTO serverSettings VALUES('pluginRepositories',$value)", ("value", JsonSerializer.Serialize(urls)));
+            return Results.NoContent();
+        });
+        app.MapGet("/admin/plugins/catalog", async (HttpContext ctx, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            string[] repositories;
+            using (var db = store.Open()) repositories = Repositories(db);
+            var entries = new List<object>();
+            var errors = new List<string>();
+            foreach (var repository in repositories)
+            {
+                JsonObject index;
+                try { index = await FetchIndex(host, repository, cancel); }
+                catch (ApiError e) { errors.Add(e.Message); continue; }
+                foreach (var entry in (index["plugins"] as JsonArray ?? []).OfType<JsonObject>())
+                {
+                    if ((string?)entry["id"] is not { } id || (string?)entry["name"] is not { } name) continue;
+                    var latest = Latest(entry);
+                    var installed = host.Find(id)?.Manifest.Version;
+                    entries.Add(new
+                    {
+                        repository, id, name,
+                        description = (string?)entry["description"],
+                        author = (string?)entry["author"],
+                        sourceUrl = (string?)entry["sourceUrl"],
+                        tags = entry["tags"]?.DeepClone(),
+                        latestVersion = (string?)latest?["version"],
+                        installedVersion = installed,
+                        pendingVersion = PluginPackages.PendingManifest(id)?.Version,
+                        compatible = latest != null,
+                        updateAvailable = latest != null && installed != null && SemanticVersion.Compare((string)latest["version"]!, installed) > 0
+                    });
+                }
+            }
+            return new { plugins = entries, errors };
+        });
+        app.MapPost("/admin/plugins/install", async (HttpContext ctx, InstallInput body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            using (var db = store.Open())
+                if (!Repositories(db).Contains(body.Repository)) throw new ApiError(400, "unknown_repository", "Add the repository first.", "repository");
+            var index = await FetchIndex(host, body.Repository, cancel);
+            var entry = (index["plugins"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == body.Id)
+                ?? throw new ApiError(404, "unknown_plugin", "The repository does not list this plugin.");
+            var version = (body.Version == null ? Latest(entry) : (entry["versions"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(v => (string?)v["version"] == body.Version))
+                ?? throw new ApiError(404, "unknown_version", "No compatible version is listed.");
+            if ((string?)version["url"] is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+                || (string?)version["sha256"] is not { Length: 64 } expected)
+                throw new ApiError(502, "repository_invalid", "The listed version has no download URL and SHA-256.");
+            byte[] package;
+            using (var client = host.Http.CreateClient())
+            {
+                client.Timeout = TimeSpan.FromMinutes(5);
+                try
+                {
+                    using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel);
+                    response.EnsureSuccessStatusCode();
+                    if (response.Content.Headers.ContentLength > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "The package exceeds 64 MiB.");
+                    package = await response.Content.ReadAsByteArrayAsync(cancel);
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+                {
+                    throw new ApiError(502, "download_failed", "The package could not be downloaded.");
+                }
+            }
+            if (package.Length > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "The package exceeds 64 MiB.");
+            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(package)), expected, StringComparison.OrdinalIgnoreCase))
+                throw new ApiError(409, "checksum_mismatch", "The downloaded package does not match the listed SHA-256.");
+            var manifest = PluginPackages.Stage(new MemoryStream(package), body.Id);
+            return new { manifest.Id, manifest.Version, restartRequired = true };
+        });
+        app.MapPost("/admin/plugins/upload", async (HttpContext ctx, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            if (ctx.Request.ContentLength is null or <= 0 or > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "Upload a plugin package of up to 64 MiB.");
+            using var buffer = new MemoryStream();
+            await ctx.Request.Body.CopyToAsync(buffer, cancel);
+            buffer.Position = 0;
+            var manifest = PluginPackages.Stage(buffer);
+            return new { manifest.Id, manifest.Version, restartRequired = true };
+        });
+        app.MapDelete("/admin/plugins/{id}", (HttpContext ctx, string id) =>
+        {
+            Admin(ctx);
+            if (host.Find(id) == null && PluginPackages.PendingManifest(id) == null) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            PluginPackages.ScheduleRemoval(id);
+            return Results.NoContent();
+        });
+        app.MapPatch("/admin/plugins/{id}", (HttpContext ctx, string id, PluginInput body) =>
+        {
+            Admin(ctx);
+            var manifest = host.Find(id)?.Manifest ?? throw new ApiError(404, "unknown_plugin", "Restart the server to finish installing the plugin.");
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            PluginHost.Register(db, manifest);
+            if (body.Settings != null)
+            {
+                var stored = JsonNode.Parse((string)db.Rows("SELECT settings FROM plugins WHERE id=$id", ("id", id))[0]["settings"]!)!.AsObject();
+                db.Run("UPDATE plugins SET settings=$s WHERE id=$id", ("s", MergeSettings(SettingsOf(host, id), stored, body.Settings).ToJsonString()), ("id", id));
+            }
+            if (body.AutoApply != null) db.Run("UPDATE plugins SET autoApply=$v WHERE id=$id", ("v", body.AutoApply), ("id", id));
+            // Enabling clears an automatic stop; failed files get another attempt.
+            if (body.Enabled == true) db.Run("UPDATE plugins SET enabled=1,failures=0,disabledReason=NULL WHERE id=$id; DELETE FROM pluginMatches WHERE plugin=$id AND state='failed'", ("id", id));
+            if (body.Enabled == false) db.Run("UPDATE plugins SET enabled=0,disabledReason=NULL WHERE id=$id", ("id", id));
+            tx.Commit();
+            host.SettingsChanged(id);
+            PluginRunner.Wake();
+            return Results.NoContent();
+        });
+        app.MapPut("/admin/plugins/{id}/libraries/{library}", (HttpContext ctx, string id, string library, Grant body) =>
+        {
+            Admin(ctx);
+            var manifest = host.Find(id)?.Manifest ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            using var db = store.Open();
+            if (db.Rows("SELECT 1 FROM libraries WHERE id=$id", ("id", library)).Count == 0) throw new ApiError(404, "unknown_library", "Library was not found.");
+            var provider = PluginHost.Register(db, manifest);
+            db.Run(body.Enabled ? "INSERT INTO providerAccess VALUES($p,$lib,1) ON CONFLICT DO UPDATE SET writable=1" : "DELETE FROM providerAccess WHERE provider=$p AND library=$lib",
+                ("p", provider), ("lib", library));
+            PluginRunner.Wake();
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/plugins/{id}/recheck", (HttpContext ctx, string id) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            var count = db.Run("DELETE FROM pluginMatches WHERE plugin=$id AND state IN('none','failed','dismissed')", ("id", id));
+            PluginRunner.Wake();
+            return new { count };
+        });
+        app.MapGet("/admin/plugins/suggestions", (HttpContext ctx) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            return db.Rows("""
+                SELECT m.plugin,m.file,m.result,m.error,m.at,f.rel,d.library,l.name AS libraryName FROM pluginMatches m JOIN files f ON f.id=m.file
+                JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library WHERE m.state='suggested' ORDER BY m.at,m.file LIMIT 200
+                """).Select(r =>
+            {
+                var result = JsonNode.Parse((string)r["result"]!)!;
+                var doc = result["document"];
+                return new
+                {
+                    plugin = r["plugin"], pluginName = host.Find((string)r["plugin"]!)?.Manifest.Name ?? r["plugin"], file = r["file"],
+                    fileName = Path.GetFileName((string)r["rel"]!), library = r["library"], libraryName = r["libraryName"],
+                    title = (string?)doc?["video"]?["title"], description = (string?)doc?["video"]?["description"],
+                    people = (doc?["people"] as JsonArray ?? []).Select(p => (string?)p?["name"]).OfType<string>().Take(10).ToArray(),
+                    studios = (doc?["studios"] as JsonArray ?? []).Select(p => (string?)p?["name"]).OfType<string>().Take(5).ToArray(),
+                    confidence = (string?)result["confidence"], note = (string?)result["note"], error = r["error"], at = r["at"]
+                };
+            }).ToArray();
+        });
+        app.MapPost("/admin/plugins/suggestions/{plugin}/{file}", async (HttpContext ctx, string plugin, string file, SuggestionInput body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            Dictionary<string, object?> row;
+            using (var db = store.Open())
+                row = db.Rows("SELECT m.result,d.library FROM pluginMatches m JOIN files f ON f.id=m.file JOIN folders d ON d.id=f.folder WHERE m.plugin=$p AND m.file=$f AND m.state='suggested'",
+                    ("p", plugin), ("f", file)).FirstOrDefault() ?? throw new ApiError(404, "unknown_suggestion", "The suggestion is no longer open.");
+            if (!body.Accept)
+            {
+                using var db = store.Open();
+                db.Run("UPDATE pluginMatches SET state='dismissed',at=$now WHERE plugin=$p AND file=$f", ("p", plugin), ("f", file), ("now", Scanner.Now));
+                return Results.NoContent();
+            }
+            var loaded = host.Find(plugin) is { Loaded: true } p ? p : throw new ApiError(409, "plugin_unavailable", "The plugin is not running.");
+            if (await PluginRunner.ApplyStored(host, loaded, (string)row["library"]!, file, JsonNode.Parse((string)row["result"]!)!.AsObject(), cancel) is { } error)
+                throw new ApiError(409, "match_failed", error);
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/server/restart", (HttpContext ctx) =>
+        {
+            Admin(ctx);
+            var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+            // Answer first; Docker's restart policy starts the server again.
+            ctx.Response.OnCompleted(() => { _ = Task.Delay(500).ContinueWith(_ => lifetime.StopApplication()); return Task.CompletedTask; });
+            return Results.Accepted();
+        });
+    }
+}
+record RepositoryInput(string[]? Urls);
+record InstallInput(string Repository, string Id, string? Version = null);
+record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null);
+record SuggestionInput(bool Accept);

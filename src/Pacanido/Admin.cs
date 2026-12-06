@@ -65,10 +65,10 @@ static class Admin
                     FROM libraries l
                     """ + visible + " ORDER BY l.name", ("user", user)),
                 users = db.Rows("SELECT id,name,admin,active FROM users" + (readOnly ? " WHERE id=$user" : "") + " ORDER BY name", ("user", user)),
-                grants = readOnly ? [] : db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
+                grants = readOnly ? [] : db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider WHERE p.id NOT IN(SELECT provider FROM plugins) ORDER BY p.name"),
                 userGrants = db.Rows("SELECT library,user AS id FROM userAccess" + (readOnly ? " WHERE user=$user" : ""), ("user", user)),
                 demoSettings = db.Rows("SELECT user,interval,nextReset FROM demo").FirstOrDefault(),
-                providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers ORDER BY name"),
+                providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers WHERE id NOT IN(SELECT provider FROM plugins) ORDER BY name"),
                 folders,
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],
                 errors = readOnly ? [] : db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
