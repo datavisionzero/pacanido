@@ -49,6 +49,12 @@ static class Admin
             var user = Access.User(ctx, db);
             var readOnly = Demo.AdminPreviewEnabled && db.Rows("SELECT 1 FROM demo WHERE user=$user", ("user", user)).Count > 0;
             if (!readOnly) Access.User(ctx, db, true);
+            // The read-only demo preview is open to anyone with the published demo password. It shows
+            // only the showcase libraries and leaves out accounts, providers, absolute paths and file names.
+            var visible = readOnly ? " WHERE l.id IN(SELECT library FROM userAccess WHERE user=$user)" : "";
+            var folders = db.Rows("SELECT id,library,path,reachable,lastScan,lastSuccessfulScan,removed,exclusions,activeScan,(SELECT count(*) FROM files f WHERE f.folder=folders.id AND f.seen=folders.activeScan) AS scanFiles FROM folders" +
+                (readOnly ? " WHERE library IN(SELECT library FROM userAccess WHERE user=$user)" : "") + " ORDER BY path", ("user", user));
+            if (readOnly) foreach (var folder in folders) folder["path"] = Path.GetFileName(((string)folder["path"]!).TrimEnd('/'));
             return new
             {
                 readOnly,
@@ -56,20 +62,20 @@ static class Admin
                     SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
                     (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.video IS NOT NULL) AS assigned,
                     (SELECT count(DISTINCT f.video) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.analysis IS NOT NULL AND NOT f.missing AND d.reachable) AS playable
-                    FROM libraries l ORDER BY l.name
-                    """),
-                users = db.Rows("SELECT id,name,admin,active FROM users ORDER BY name"),
-                grants = db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
-                userGrants = db.Rows("SELECT library,user AS id FROM userAccess"),
+                    FROM libraries l
+                    """ + visible + " ORDER BY l.name", ("user", user)),
+                users = db.Rows("SELECT id,name,admin,active FROM users" + (readOnly ? " WHERE id=$user" : "") + " ORDER BY name", ("user", user)),
+                grants = readOnly ? [] : db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider ORDER BY p.name"),
+                userGrants = db.Rows("SELECT library,user AS id FROM userAccess" + (readOnly ? " WHERE user=$user" : ""), ("user", user)),
                 demoSettings = db.Rows("SELECT user,interval,nextReset FROM demo").FirstOrDefault(),
-                providers = db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers ORDER BY name"),
-                folders = db.Rows("SELECT id,library,path,reachable,lastScan,lastSuccessfulScan,removed,exclusions,activeScan,(SELECT count(*) FROM files f WHERE f.folder=folders.id AND f.seen=folders.activeScan) AS scanFiles FROM folders ORDER BY path"),
+                providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers ORDER BY name"),
+                folders,
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],
-                errors = db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
+                errors = readOnly ? [] : db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
                 worker = db.Rows("SELECT paused,concurrency FROM worker")[0],
                 setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
                 baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"),
-                mediaRoot = Server.MediaRoot,
+                mediaRoot = readOnly ? null : Server.MediaRoot,
                 version = Server.Version
             };
         });

@@ -174,6 +174,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_label("Reset every value")).to_be_disabled()
     page.get_by_label("Enable demo").check()
     expect(page.get_by_label("Reset every value")).to_be_enabled()
+    page.get_by_role("group", name="Showcase libraries").get_by_label("UI pilot").check()
     button("Save demo settings").click()
     expect(page.get_by_role("status")).to_contain_text("Demo settings saved")
     page.goto(base + "/#libraries/missing")
@@ -193,6 +194,11 @@ with sync_playwright() as playwright:
     page.goto(base)
     button("Explore read-only demo").click()
     expect(page.get_by_text("Demo · Read-only administration")).to_be_visible()
+    # The public preview shows showcase libraries only, without accounts, providers or absolute paths.
+    preview = page.request.get(base + "/admin/status").json()
+    assert [l["name"] for l in preview["libraries"]] == ["UI pilot"], preview["libraries"]
+    assert len(preview["users"]) == 1 and preview["providers"] == [] and preview["grants"] == []
+    assert preview["mediaRoot"] is None and all("/" not in f["path"] for f in preview["folders"])
     expect(link("Add library")).to_have_count(0)
     page.goto(library)
     expect(button("Scan now")).to_be_disabled()
