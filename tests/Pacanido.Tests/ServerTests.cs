@@ -307,7 +307,7 @@ public class WatchedTests
 public class DiscoveryTests
 {
     [Fact]
-    public void EmptyRootIsUnreachableAndReturningFileKeepsItsIdentity()
+    public void ReturningFileKeepsItsIdentity()
     {
         using var test = new TestStore();
         using var db = test.Open();
@@ -328,15 +328,9 @@ public class DiscoveryTests
         var id = (string)Field("SELECT id FROM files")!;
         Assert.Equal(1L, Field("SELECT reachable FROM folders"));
 
-        // The share drops and leaves an empty mount point: nothing is marked missing.
+        // The share drops and leaves an empty mount point; the scan succeeds and the file is missing.
         var parked = Path.Combine(test.Directory, "clip.mp4");
         File.Move(clip, parked);
-        Scan();
-        Assert.Equal(0L, Field("SELECT reachable FROM folders"));
-        Assert.Equal(0L, Field("SELECT missing FROM files"));
-
-        // A genuinely removed file is marked missing when the folder still has content.
-        File.WriteAllBytes(Path.Combine(media, "other.mp4"), new byte[4096]);
         Scan();
         Assert.Equal(1L, Field("SELECT reachable FROM folders"));
         Assert.Equal(1L, Field($"SELECT missing FROM files WHERE id='{id}'"));
@@ -346,13 +340,13 @@ public class DiscoveryTests
         File.SetLastWriteTimeUtc(clip, stamp);
         Scan();
         Assert.Equal(0L, Field($"SELECT missing FROM files WHERE id='{id}'"));
-        Assert.Equal(2L, Field("SELECT count(*) FROM files"));
+        Assert.Equal(1L, Field("SELECT count(*) FROM files"));
 
         // Changed content at the same path is still a different file.
         File.WriteAllBytes(clip, new byte[8192]);
         Scan();
         Assert.Equal(1L, Field($"SELECT missing FROM files WHERE id='{id}'"));
-        Assert.Equal(3L, Field("SELECT count(*) FROM files"));
+        Assert.Equal(2L, Field("SELECT count(*) FROM files"));
     }
 }
 

@@ -113,11 +113,6 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         {
             if (!SafePath(root)) throw new IOException();
             var options = new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
-            // An unmounted network share usually leaves an empty mount point behind. Treat an empty
-            // root as unreachable while the folder still has files, instead of marking them all missing.
-            if (!Directory.EnumerateFileSystemEntries(root, "*", options).Any()
-                && db.Rows("SELECT 1 FROM files WHERE folder=$folder AND NOT missing LIMIT 1", ("folder", folder)).Count > 0)
-                throw new IOException("The folder root is empty.");
             var subtitles = new List<string>();
             IEnumerable<string> Walk()
             {
