@@ -72,6 +72,7 @@ static class GeneratedImages
                     WHERE NOT EXISTS(SELECT 1 FROM previews WHERE video=$video)
                     """, ("id", id), ("video", row["video"]), ("file", row["id"]), ("width", stream.GetProperty("width").GetInt32()),
                     ("height", stream.GetProperty("height").GetInt32()), ("size", new FileInfo(output).Length)) != 0;
+                if (published) db.Run("UPDATE videos SET revision=revision+1 WHERE id=$video", ("video", row["video"]));
             }
             else
             {

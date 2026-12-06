@@ -239,6 +239,7 @@ static class Metadata
             if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
                 throw new ApiError(409, "category_has_children", "Move or delete the subcategories first.");
             var portraits = db.Rows("SELECT id FROM portraits WHERE person=$id", ("id", id));
+            var unlinked = db.Rows("SELECT DISTINCT video FROM associations WHERE record=$id", ("id", id));
             db.Run("""
                 UPDATE records SET data=json_remove(data,'$.ownerPersonId'),revision=revision+1 WHERE kind='studios' AND library=$lib AND json_extract(data,'$.ownerPersonId')=$id;
                 UPDATE videos SET data=json_remove(data,'$.sourceId'),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
@@ -246,6 +247,8 @@ static class Metadata
                 DELETE FROM associations WHERE record=$id;
                 DELETE FROM records WHERE id=$id
                 """, ("lib", library), ("id", id));
+            // Videos that lost the association changed as well; publish them to the sync journal.
+            foreach (var video in unlinked) db.Run("UPDATE videos SET revision=revision+1 WHERE id=$id", ("id", video["video"]));
             tx.Commit();
             foreach (var portrait in portraits) Artwork.Delete((string)portrait["id"]!);
             return Results.NoContent();

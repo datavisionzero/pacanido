@@ -124,6 +124,7 @@ static class Sidecars
                 db.Run("DELETE FROM staged WHERE id=$id", args);
                 return asset;
             }
+            var portraitTargets = new List<string>();
             foreach (var (kind, local, fields) in writes.OrderBy(w => w.Kind switch { "people" or "sources" => 0, "categories" when w.Fields["parentId"] == null => 0, "videos" => 2, _ => 1 }))
             {
                 var id = mapping[local];
@@ -156,7 +157,7 @@ static class Sidecars
                     db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,1) ON CONFLICT(id) DO UPDATE SET data=$data,revision=revision+1",
                         ("id", id), ("lib", library), ("kind", kind), ("data", data.ToJsonString()));
                 }
-                if (portrait != null) Attach(portrait, id, true);
+                if (portrait != null) { Attach(portrait, id, true); portraitTargets.Add(id); }
             }
             foreach (var credit in doc["credits"] as JsonArray ?? [])
             {
@@ -201,6 +202,10 @@ static class Sidecars
             }
             if (doc["video"]?["primaryPreviewImageId"] is JsonValue coverId && mapping.TryGetValue(coverId.GetValue<string>(), out var imageId))
                 db.Run("INSERT OR REPLACE INTO covers VALUES($v,$id)", ("v", videoId), ("id", imageId));
+            // The sync journal entry is written when the row changes, before credits, previews, cover and
+            // portraits exist. Touch the rows once more so the journal holds the complete import.
+            db.Run("UPDATE videos SET revision=revision WHERE id=$v", ("v", videoId));
+            foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
             var result = new JsonObject { ["mapping"] = System.Text.Json.JsonSerializer.SerializeToNode(mapping), ["unresolved"] = System.Text.Json.JsonSerializer.SerializeToNode(issues) };
             if (validateOnly == true) return result;
             if (issues.Count > 0 && (bool?)plan["acceptMissing"] != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));

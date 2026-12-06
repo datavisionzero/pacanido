@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(command,env=env,check=True,stdout=subprocess.DEVNULL)
     retry=subprocess.run(command,env=env,check=True,capture_output=True,text=True)
     video=json.loads(retry.stdout)["mapping"]["v1"]
+    # The sync journal must hold the complete import, not the video as it was before its
+    # credits, associations, previews, cover and portraits were attached.
+    snapshot=api(base,prefix+"/snapshot?limit=500",token=provider["token"])["items"]
+    synced=next(item["data"] for item in snapshot if item["id"]==video)
+    assert synced["associations"] and synced["previews"] and synced["primaryPreviewImageId"], synced
+    assert any(item.get("kind")=="people" and item["data"].get("portraitId") for item in snapshot), snapshot
     output=Path(tmp)/"export"
     subprocess.run([sys.executable,str(root/"examples/export-sidecar.py"),base,library,video,str(output)],env=env,check=True,stdout=subprocess.DEVNULL)
     doc=json.loads(next(output.glob("*.pacanido.json")).read_text())
