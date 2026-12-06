@@ -38,7 +38,7 @@ Image paths in the document are absolute URLs or relative to the lookup URL, unl
 A matcher returns a sidecar document. The server turns it into one atomic import through the metadata management API, with the plugin acting as its own provider:
 
 - **Profile.** A library without a profile gets the document's profile. If the profile is new on this server, the definition from the result registers it. A document for another profile than the library's is rejected.
-- **Versions.** Each entry in `versions` is looked up by hash among the library's present files. Unassigned files become versions of the video. If one of them already belongs to a video, the others are added to it and its metadata stays as it is. Without `versions`, the matched file is the only version.
+- **Versions.** Each entry in `versions` is looked up by hash among the library's present files. Unassigned files become versions of the video. If one of them already belongs to a video, the others are added to it and that video stays as it is: the result's metadata, people, studios, tags, images and cover are not applied to it. Without `versions`, the matched file is the only version.
 - **Records.** People, studios and categories with the same `externalId1` are reused, as are records of the same kind with the same name. Everything else is created.
 - **Images.** Preview images, portraits and sprite sheet images are downloaded or taken from the result, staged and attached in the same import. An image that cannot be loaded is left out; the metadata is imported anyway.
 

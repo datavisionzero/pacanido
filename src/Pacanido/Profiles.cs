@@ -28,7 +28,7 @@ static class Profiles
                 {
                     if (definition is not JsonObject table) throw new ApiError(400, "invalid_profile", "Expected a code table.", field);
                     foreach (var (code, details) in table)
-                        if (!int.TryParse(code, out _) || details is not JsonObject obj || obj["meaning"] is not JsonValue v || !v.TryGetValue<string>(out _))
+                        if (!int.TryParse(code, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out _) || details is not JsonObject obj || obj["meaning"] is not JsonValue v || !v.TryGetValue<string>(out _))
                             throw new ApiError(400, "invalid_profile", "Each numeric code needs a meaning.", field + "." + code);
                 }
                 else if (definition is not JsonValue label || !label.TryGetValue<string>(out _))

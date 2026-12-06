@@ -34,7 +34,7 @@ static class GeneratedImages
         if (row == null) return false;
         using var activity = Scanner.TrackProcessing((string)row["id"]!, (string)row["libraryId"]!);
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
-        var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
+        var directory = Path.Combine(Server.DataDirectory, "assets");
         var id = Guid.NewGuid().ToString();
         var output = Path.Combine(directory, id);
         var step = (string)row["step"]!;
@@ -130,7 +130,7 @@ static class GeneratedImages
             var row = db.Rows("SELECT s.id,s.format FROM sprites s JOIN files f ON f.id=s.file JOIN folders d ON f.folder=d.id WHERE s.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
             if (row == null)
                 throw new ApiError(404, "unknown_sprite", "Sprite sheet was not found.");
-            return Results.File(Path.GetFullPath(Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets", id)), "image/" + row["format"]);
+            return Results.File(Path.GetFullPath(Path.Combine(Server.DataDirectory, "assets", id)), "image/" + row["format"]);
         });
     }
 }

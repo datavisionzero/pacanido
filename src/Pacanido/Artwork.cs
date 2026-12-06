@@ -47,7 +47,7 @@ static class Artwork
     static string Demuxer(string format) => format == "jpeg" ? "jpeg_pipe" : format + "_pipe";
     public static void Delete(string id)
     {
-        var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
+        var directory = Path.Combine(Server.DataDirectory, "assets");
         foreach (var suffix in new[] { "", "-320.png", "-1280.png" }) File.Delete(Path.Combine(directory, id + suffix));
     }
     public static void Cleanup(Microsoft.Data.Sqlite.SqliteConnection db)
@@ -62,7 +62,7 @@ static class Artwork
     }
     public static void Map(WebApplication app, Database store)
     {
-        var directory = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", "assets");
+        var directory = Path.Combine(Server.DataDirectory, "assets");
         Directory.CreateDirectory(directory);
         async Task<IResult> Upload(HttpContext ctx, string library, string providerProfileId, string? video, string? person, CancellationToken cancel)
         {
