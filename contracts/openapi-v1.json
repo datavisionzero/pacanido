@@ -210,6 +210,21 @@
             "userSession": [ ]
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "Pacanido"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "userSession": [ ]
+          }
+        ]
       }
     },
     "/api/device/authorize": {

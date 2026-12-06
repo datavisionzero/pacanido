@@ -1,11 +1,39 @@
 """Check pairing, individual revocation and offline account recovery."""
 from urllib.error import HTTPError
 
+def check_admin_phone_code(base, login):
+    """The console issues codes with its cookie, which requires the CSRF header."""
+    import json
+    from http.cookiejar import CookieJar
+    from urllib.request import HTTPCookieProcessor, Request, build_opener
+    opener = build_opener(HTTPCookieProcessor(CookieJar()))
+    def call(path, method, csrf=True, body=None):
+        headers = {"Content-Type": "application/json"}
+        if csrf: headers["X-Pacanido-Request"] = "admin"
+        data = json.dumps(body).encode() if body is not None else None
+        with opener.open(Request(base + path, data=data, headers=headers, method=method), timeout=15) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+    call("/admin/login", "POST", body=login)
+    try: call("/admin/device/phone-code", "POST", csrf=False)
+    except HTTPError as error: assert error.code == 403
+    else: raise AssertionError("Phone code issued without the CSRF header")
+    issued = call("/admin/device/phone-code", "POST")
+    assert issued["expiresIn"] == 120 and len(issued["deviceCode"]) == 64
+    call("/admin/device/phone-code", "DELETE")
+    try: api_redeem(base, issued["deviceCode"])
+    except HTTPError as error: assert error.code == 400
+    else: raise AssertionError("Revoked console phone code accepted")
+
+def api_redeem(base, code):
+    from provider import api
+    return api(base,"/api/device/token","POST",{"deviceCode":code})
+
 def check(base,api,admin):
     password="A distinct pilot test passphrase 34"
     login={"username":"pairing-viewer","password":password}
     user=api(base,"/admin/users","POST",login,admin)["id"]
-    token=api(base,"/api/login","POST",login)["token"]
+    token=api(base,"/api/login","POST",{**login,"deviceName":"Test laptop"})["token"]
     def phone_code():
         return api(base,"/api/device/phone-code","POST",{},token)["deviceCode"]
     def redeem(code):
@@ -14,10 +42,16 @@ def check(base,api,admin):
     mobile = redeem(current_code)
     assert mobile["username"] == login["username"] and mobile["access_token"] != token
     api(base,"/api/media/libraries",token=mobile["access_token"])
-    for invalid in [old_code, current_code]:
+    # Hiding a code on screen revokes it on the server.
+    hidden_code = phone_code()
+    api(base,"/api/device/phone-code","DELETE",token=token)
+    for invalid in [old_code, current_code, hidden_code]:
         try:redeem(invalid)
         except HTTPError as error:assert error.code == 400
-        else:raise AssertionError("Replaced or redeemed phone code accepted")
+        else:raise AssertionError("Replaced, redeemed or revoked phone code accepted")
+    devices = api(base,"/api/media/sessions",token=token)
+    assert [d["device"] for d in devices].count("Phone paired from Test laptop") == 1, devices
+    check_admin_phone_code(base, login)
     pair=api(base,"/api/device/authorize","POST",{"name":"Test TV"})
     code={"userCode":pair["user_code"]}
     assert api(base,"/api/device/inspect","POST",code,token)["deviceName"]=="Test TV"

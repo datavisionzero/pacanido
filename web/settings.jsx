@@ -122,7 +122,7 @@ export function Server({state,api}){
       <div><dt>Media root</dt><dd><code>{state.mediaRoot}</code></dd></div>
       <div><dt>Version</dt><dd>{state.version}</dd></div>
     </dl>
-    <PhonePairing issue={()=>api('device/phone-code','POST')}/>
+    <PhonePairing issue={()=>api('device/phone-code','POST')} revoke={()=>api('device/phone-code','DELETE')}/>
     {state.baseUrl?<figure className="qr"><QRCodeSVG value={state.baseUrl} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
       <p className="callout">Set <code>PACANIDO_BASE_URL</code> to the address other devices use to reach this server and restart it. Playback links and device pairing use this address.</p>}
   </>;
