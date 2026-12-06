@@ -1,7 +1,7 @@
 #!/bin/sh
 # All database edits and filesystem changes target an isolated temporary fixture.
 set -eu
-image=${1:-pacanido:0.1.0-rc.8}
+image=${1:-pacanido:0.1.0-rc.9}
 work=$(mktemp -d)
 server=
 cleanup() {
