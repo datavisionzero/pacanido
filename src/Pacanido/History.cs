@@ -103,7 +103,10 @@ static class History
             tx.Commit();
             return Results.NoContent();
         });
-        app.MapMethods(root + "/{kind}/{id}/feedback", ["GET", "PATCH"], (HttpContext ctx, string library, string kind, string id, [Microsoft.AspNetCore.Mvc.FromBody] JsonObject? patch) =>
+        // GET and PATCH are mapped separately so the contract shows a request body only on PATCH.
+        app.MapGet(root + "/{kind}/{id}/feedback", (HttpContext ctx, string library, string kind, string id) => Feedback(ctx, library, kind, id, null));
+        app.MapPatch(root + "/{kind}/{id}/feedback", (HttpContext ctx, string library, string kind, string id, JsonObject patch) => Feedback(ctx, library, kind, id, patch));
+        FeedbackView Feedback(HttpContext ctx, string library, string kind, string id, JsonObject? patch)
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
@@ -114,7 +117,7 @@ static class History
                 : "SELECT id FROM records WHERE kind=$kind AND library=$lib AND id=$id",
                 ("lib", library), ("id", id), ("kind", kind)).Count == 0)
                 throw new ApiError(404, "unknown_target", "Feedback target was not found.");
-            if (ctx.Request.Method == "PATCH")
+            if (patch != null)
             {
                 db.Run("INSERT OR IGNORE INTO feedback(user,subject) VALUES($user,$id)", ("user", user), ("id", id));
                 foreach (var (field, node) in patch ?? new JsonObject())
@@ -138,18 +141,12 @@ static class History
                 SELECT coalesce(sum(duration),0) AS totalViewingMs,count(CASE WHEN duration>10000 THEN 1 END) AS playCount FROM
                 (SELECT sum(i.endMs-i.startMs) AS duration FROM intervals i JOIN files f ON i.file=f.id WHERE i.user=$user AND f.video=$id GROUP BY i.session)
                 """, ("user", user), ("id", id))[0] : null;
-            var result = new
-            {
-                favorite = feedback?["favorite"] is long f && f != 0,
-                reaction = feedback?["reaction"],
-                rating = feedback?["rating"],
-                watched = video ? (bool?)Watched(db, user, id, feedback) : null,
-                playCount = stats?["playCount"],
-                totalViewingMs = stats?["totalViewingMs"]
-            };
+            var result = new FeedbackView(feedback?["favorite"] is long f && f != 0, (string?)feedback?["reaction"], (long?)feedback?["rating"],
+                video ? Watched(db, user, id, feedback) : (bool?)null, (long?)stats?["playCount"], (long?)stats?["totalViewingMs"]);
             tx.Commit();
             return result;
-        });
+        }
     }
 }
 record PlayedInterval(long StartMs, long EndMs);
+record FeedbackView(bool Favorite, string? Reaction, long? Rating, bool? Watched, long? PlayCount, long? TotalViewingMs);

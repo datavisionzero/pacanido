@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "pacanido metadata and media API",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "servers": [
     {
@@ -29,7 +29,12 @@
                   ],
                   "type": "object",
                   "properties": {
-                    "serverId": { },
+                    "serverId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "version": {
                       "type": [
                         "null",
@@ -91,7 +96,13 @@
                     "hasPlaybackData": {
                       "type": "boolean"
                     },
-                    "missingSince": { }
+                    "missingSince": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ],
+                      "format": "int64"
+                    }
                   }
                 }
               }
@@ -266,6 +277,44 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show user_code and verification_uri, then poll /api/device/token.",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "required": [
+                  "client_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "client_id": {
+                    "type": "string",
+                    "description": "Client identifier."
+                  },
+                  "device_name": {
+                    "type": "string",
+                    "description": "Name shown for the session; defaults to client_id."
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "required": [
+                  "name"
+                ],
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Name shown for the session."
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -341,7 +390,12 @@
                   ],
                   "type": "object",
                   "properties": {
-                    "deviceName": { }
+                    "deviceName": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
                   }
                 }
               }
@@ -387,6 +441,50 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Polls for the session token. Device codes from /api/device/authorize are redeemed with the same client_id they were requested with (form) or as JSON {deviceCode}. A phone pairing code from /api/device/phone-code is redeemed as JSON {deviceCode} or as a form with any client_id. Errors use the RFC 8628 codes authorization_pending, slow_down and expired_token.",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "required": [
+                  "grant_type",
+                  "client_id",
+                  "device_code"
+                ],
+                "type": "object",
+                "properties": {
+                  "grant_type": {
+                    "type": "string",
+                    "description": "urn:ietf:params:oauth:grant-type:device_code"
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "The client_id used to request the code."
+                  },
+                  "device_code": {
+                    "type": "string",
+                    "description": "The device_code to redeem."
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "required": [
+                  "deviceCode"
+                ],
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "type": "string",
+                    "description": "The device_code or phone pairing deviceCode."
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -575,8 +673,20 @@
                         "string"
                       ]
                     },
-                    "lastScan": { },
-                    "lastSuccessfulScan": { },
+                    "lastScan": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ],
+                      "format": "int64"
+                    },
+                    "lastSuccessfulScan": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ],
+                      "format": "int64"
+                    },
                     "scanning": {
                       "type": "boolean"
                     },
@@ -622,16 +732,64 @@
                         "object"
                       ],
                       "properties": {
-                        "total": { },
-                        "reachable": { },
-                        "unreachable": { }
+                        "total": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "reachable": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "unreachable": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
                       }
                     },
                     "files": {
+                      "required": [
+                        "total",
+                        "available",
+                        "missing",
+                        "folderUnavailable",
+                        "readyOsHash",
+                        "withoutOsHash",
+                        "availableWithOsHash"
+                      ],
                       "type": [
                         "null",
                         "object"
-                      ]
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "available": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "folderUnavailable": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "readyOsHash": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "withoutOsHash": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "availableWithOsHash": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      }
                     }
                   }
                 }
@@ -824,8 +982,16 @@
                   ],
                   "type": "object",
                   "properties": {
-                    "providerProfileId": { },
-                    "revision": { },
+                    "providerProfileId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
                     "definition": {
                       "$ref": "#/components/schemas/JsonNode"
                     }
@@ -1193,8 +1359,16 @@
                   ],
                   "type": "object",
                   "properties": {
-                    "providerProfileId": { },
-                    "revision": { },
+                    "providerProfileId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
                     "definition": {
                       "$ref": "#/components/schemas/JsonNode"
                     }
@@ -1430,6 +1604,17 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Only name, the default, is accepted; other values return 400 invalid_sort.",
+            "schema": {
+              "enum": [
+                "name"
+              ],
+              "type": "string"
             }
           },
           {
@@ -1742,16 +1927,24 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "Viewer studios: playCount (default, descending, then videoCount descending), videoCount (descending), or name. Ties use name then ID before pagination.",
+            "description": "Every kind accepts name (case-insensitive, the default except for studios). Studios also accept playCount (default, descending, then videoCount descending) and videoCount (descending). Ties use name then ID before pagination; other values return 400 invalid_sort.",
             "schema": {
+              "enum": [
+                "playCount",
+                "videoCount",
+                "name"
+              ],
               "type": "string"
             }
           },
           {
             "name": "include",
             "in": "query",
-            "description": "For studios, use studioStats to include videoCount and the signed-in viewer's playCount.",
+            "description": "For studios only, studioStats adds videoCount and the signed-in viewer's playCount. Any other value, or include on another kind, returns 400 invalid_include.",
             "schema": {
+              "enum": [
+                "studioStats"
+              ],
               "type": "string"
             }
           },
@@ -2275,7 +2468,9 @@
             "description": "OK",
             "content": {
               "application/json": {
-                "schema": { }
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackUrls"
+                }
               }
             }
           }
@@ -2307,7 +2502,9 @@
             "description": "OK",
             "content": {
               "application/json": {
-                "schema": { }
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackUrls"
+                }
               }
             }
           }
@@ -2905,52 +3102,13 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/JsonObject"
-                  }
-                ]
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "required": [
-                    "favorite",
-                    "reaction",
-                    "rating",
-                    "watched",
-                    "playCount",
-                    "totalViewingMs"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "favorite": {
-                      "type": "boolean"
-                    },
-                    "reaction": { },
-                    "rating": { },
-                    "watched": {
-                      "type": [
-                        "null",
-                        "boolean"
-                      ]
-                    },
-                    "playCount": { },
-                    "totalViewingMs": { }
-                  }
+                  "$ref": "#/components/schemas/FeedbackView"
                 }
               }
             }
@@ -2997,17 +3155,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/JsonObject"
-                  }
-                ]
+                "$ref": "#/components/schemas/JsonObject"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -3015,30 +3167,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "required": [
-                    "favorite",
-                    "reaction",
-                    "rating",
-                    "watched",
-                    "playCount",
-                    "totalViewingMs"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "favorite": {
-                      "type": "boolean"
-                    },
-                    "reaction": { },
-                    "rating": { },
-                    "watched": {
-                      "type": [
-                        "null",
-                        "boolean"
-                      ]
-                    },
-                    "playCount": { },
-                    "totalViewingMs": { }
-                  }
+                  "$ref": "#/components/schemas/FeedbackView"
                 }
               }
             }
@@ -3110,6 +3239,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3121,6 +3257,7 @@
                   "required": [
                     "cursor",
                     "nextOffset",
+                    "nextAfter",
                     "items"
                   ],
                   "type": "object",
@@ -3135,6 +3272,12 @@
                         "integer"
                       ],
                       "format": "int32"
+                    },
+                    "nextAfter": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
                     },
                     "items": {
                       "type": [
@@ -3306,6 +3449,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3317,6 +3467,7 @@
                   "required": [
                     "cursor",
                     "nextOffset",
+                    "nextAfter",
                     "items"
                   ],
                   "type": "object",
@@ -3331,6 +3482,12 @@
                         "integer"
                       ],
                       "format": "int32"
+                    },
+                    "nextAfter": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
                     },
                     "items": {
                       "type": [
@@ -3778,9 +3935,24 @@
                     ],
                     "type": "object",
                     "properties": {
-                      "id": { },
-                      "sheetId": { },
-                      "origin": { },
+                      "id": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "sheetId": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "origin": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
                       "tiles": {
                         "$ref": "#/components/schemas/JsonElement"
                       },
@@ -3970,6 +4142,55 @@
           }
         }
       },
+      "FeedbackView": {
+        "required": [
+          "favorite",
+          "reaction",
+          "rating",
+          "watched",
+          "playCount",
+          "totalViewingMs"
+        ],
+        "type": "object",
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          },
+          "reaction": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "rating": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "watched": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "playCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "totalViewingMs": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "JsonElement": { },
       "JsonNode": { },
       "JsonObject": {
@@ -4047,6 +4268,38 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "PlaybackUrls": {
+        "required": [
+          "sessionId",
+          "url",
+          "positionMs",
+          "expiresAt",
+          "subtitles"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "positionMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleTrack"
+            }
           }
         }
       },
@@ -4194,6 +4447,49 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "SubtitleTrack": {
+        "required": [
+          "id",
+          "language",
+          "format",
+          "forced",
+          "valid",
+          "origin",
+          "url"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "language": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "format": {
+            "type": "string"
+          },
+          "forced": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "valid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

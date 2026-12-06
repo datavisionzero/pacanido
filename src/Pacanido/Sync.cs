@@ -138,7 +138,7 @@ static class Sync
         foreach (bool provider in new[] { true, false })
         {
             var root = provider ? "/api/provider/libraries/{library}" : "/api/media/libraries/{library}";
-            app.MapGet(root + "/snapshot", (HttpContext ctx, string library, long? cursor, int? offset, int? limit, bool? assigned, string? hash, string? view) =>
+            app.MapGet(root + "/snapshot", (HttpContext ctx, string library, long? cursor, int? offset, int? limit, bool? assigned, string? hash, string? view, string? after) =>
             {
                 using var db = store.Open();
                 using var tx = db.BeginTransaction(deferred: true);
@@ -152,12 +152,33 @@ static class Sync
                 var filter = compact || assigned != null || hash != null ? " AND kind='files'" : "";
                 if (assigned != null) filter += " AND (json_extract(raw,'$.videoId') IS NOT NULL)=$assigned";
                 if (hash != null) filter += " AND json_extract(raw,'$." + hash + "') IS NOT NULL";
+                // after continues from the previous page's last item through the (library,kind,id,seq) index,
+                // so a page costs the same however long the history is. offset is kept for existing clients.
+                string? afterKind = null, afterId = null;
+                if (after != null)
+                {
+                    if (offset != null) throw new ApiError(400, "invalid_field", "Use either after or offset.", "after");
+                    var parts = after.Split('/', 2);
+                    if (parts.Length != 2 || parts[0] == "" || parts[1] == "") throw new ApiError(400, "invalid_field", "Use the nextAfter value of the previous page.", "after");
+                    (afterKind, afterId) = (parts[0], parts[1]);
+                }
+                // Each item's latest entry at the cursor; a deleted item's entry has no data.
                 var page = db.Rows("SELECT kind,id," + (compact ? HashData("raw") : "raw") + """
-                     AS data FROM (SELECT kind,id,data AS raw,row_number() OVER(PARTITION BY kind,id ORDER BY seq DESC) AS n
-                    FROM changes WHERE library=$lib AND seq<=$seq AND ($compact=0 OR kind='files')) WHERE n=1 AND raw IS NOT NULL
+                     AS data FROM (SELECT c.kind,c.id,c.data AS raw FROM changes c
+                    WHERE c.library=$lib AND c.seq<=$seq AND ($compact=0 OR c.kind='files') AND ($afterKind IS NULL OR (c.kind,c.id)>($afterKind,$afterId))
+                    AND c.seq=(SELECT max(m.seq) FROM changes m WHERE m.library=c.library AND m.kind=c.kind AND m.id=c.id AND m.seq<=$seq))
+                    WHERE raw IS NOT NULL
                     """ + filter + " ORDER BY kind,id LIMIT $limit OFFSET $offset",
-                    ("lib", library), ("seq", at), ("compact", compact), ("assigned", assigned), ("limit", size + 1), ("offset", skip));
-                return new { cursor = at, nextOffset = page.Count > size ? (int?)(skip + size) : null, items = page.Take(size).Select(r => Item(r, compact)).ToArray() };
+                    ("lib", library), ("seq", at), ("compact", compact), ("assigned", assigned), ("limit", size + 1), ("offset", skip),
+                    ("afterKind", afterKind), ("afterId", afterId));
+                var last = page.Count > size ? page[size - 1] : null;
+                return new
+                {
+                    cursor = at,
+                    nextOffset = last != null && after == null ? (int?)(skip + size) : null,
+                    nextAfter = last == null ? null : (string)last["kind"]! + "/" + (string)last["id"]!,
+                    items = page.Take(size).Select(r => Item(r, compact)).ToArray()
+                };
             });
             app.MapGet(root + "/changes", (HttpContext ctx, string library, long cursor, int? limit, bool? assigned, string? hash, string? view) =>
             {

@@ -105,7 +105,7 @@ static class GeneratedImages
         }
         catch (Exception ex) when (!cancel.IsCancellationRequested)
         {
-            db.Run("INSERT OR REPLACE INTO imageErrors VALUES($file,$step,$reason)", ("file", row["id"]), ("step", step), ("reason", ex.Message));
+            db.Run("INSERT OR REPLACE INTO imageErrors VALUES($file,$step,$reason)", ("file", row["id"]), ("step", step), ("reason", ex.Data[Artwork.ToolOutput] as string ?? ex.Message));
         }
         finally
         {
@@ -121,7 +121,7 @@ static class GeneratedImages
             using var db = store.Open();
             Access.Library(ctx, db, library);
             return db.Page(ctx, "SELECT s.id,s.map,coalesce(s.sheet,s.id) AS sheet,s.origin FROM sprites s JOIN files f ON f.id=s.file JOIN folders d ON f.folder=d.id WHERE s.file=$id AND d.library=$lib",
-                ("id", id), ("lib", library)).Select(r => new { id = r["id"], sheetId = r["sheet"], origin = r["origin"], tiles = JsonSerializer.Deserialize<JsonElement>((string)r["map"]!), url = $"/api/media/libraries/{library}/sprites/{r["id"]}" });
+                ("id", id), ("lib", library)).Select(r => new { id = (string)r["id"]!, sheetId = (string)r["sheet"]!, origin = (string)r["origin"]!, tiles = JsonSerializer.Deserialize<JsonElement>((string)r["map"]!), url = $"/api/media/libraries/{library}/sprites/{r["id"]}" });
         });
         app.MapGet("/api/media/libraries/{library}/sprites/{id}", (HttpContext ctx, string library, string id) =>
         {

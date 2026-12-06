@@ -14,7 +14,7 @@ static class PublicContract
             options.AddDocumentTransformer((doc, _, _) =>
             {
                 doc.Info.Title = "pacanido metadata and media API";
-                doc.Info.Version = "1.1.0";
+                doc.Info.Version = "1.2.0";
                 doc.Components ??= new OpenApiComponents();
                 doc.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
@@ -26,21 +26,22 @@ static class PublicContract
                     if (path.EndsWith("/records/{kind}") && item.Operations!.TryGetValue(HttpMethod.Get, out var records))
                     {
                         records.Parameters ??= [];
-                        if (path.StartsWith("/api/media/"))
+                        var viewer = path.StartsWith("/api/media/");
+                        records.Parameters.Add(new OpenApiParameter
                         {
-                            records.Parameters.Add(new OpenApiParameter
-                            {
-                                Name = "sort", In = ParameterLocation.Query,
-                                Description = "Viewer studios: playCount (default, descending, then videoCount descending), videoCount (descending), or name. Ties use name then ID before pagination.",
-                                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
-                            });
+                            Name = "sort", In = ParameterLocation.Query,
+                            Description = viewer
+                                ? "Every kind accepts name (case-insensitive, the default except for studios). Studios also accept playCount (default, descending, then videoCount descending) and videoCount (descending). Ties use name then ID before pagination; other values return 400 invalid_sort."
+                                : "Only name, the default, is accepted; other values return 400 invalid_sort.",
+                            Schema = new OpenApiSchema { Type = JsonSchemaType.String, Enum = viewer ? ["playCount", "videoCount", "name"] : ["name"] }
+                        });
+                        if (viewer)
                             records.Parameters.Add(new OpenApiParameter
                             {
                                 Name = "include", In = ParameterLocation.Query,
-                                Description = "For studios, use studioStats to include videoCount and the signed-in viewer's playCount.",
-                                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                                Description = "For studios only, studioStats adds videoCount and the signed-in viewer's playCount. Any other value, or include on another kind, returns 400 invalid_include.",
+                                Schema = new OpenApiSchema { Type = JsonSchemaType.String, Enum = ["studioStats"] }
                             });
-                        }
                         foreach (var slot in new[] { "externalId1", "externalId2" })
                             records.Parameters.Add(new OpenApiParameter
                             {
@@ -49,6 +50,38 @@ static class PublicContract
                                 Style = ParameterStyle.Form, Explode = true,
                                 Schema = new OpenApiSchema { Type = JsonSchemaType.Array, Items = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = 36 } }
                             });
+                    }
+                    // These read either an OAuth form or JSON by hand, so the generator cannot see their bodies.
+                    if (path is "/api/device/authorize" or "/api/device/token")
+                    {
+                        var authorize = path == "/api/device/authorize";
+                        OpenApiSchema Body(params (string Name, string Description, bool Required)[] fields) => new()
+                        {
+                            Type = JsonSchemaType.Object,
+                            Required = fields.Where(f => f.Required).Select(f => f.Name).ToHashSet(),
+                            Properties = fields.ToDictionary(f => f.Name, f => (IOpenApiSchema)new OpenApiSchema { Type = JsonSchemaType.String, Description = f.Description })
+                        };
+                        var operation = item.Operations![HttpMethod.Post];
+                        operation.Description = authorize
+                            ? "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show user_code and verification_uri, then poll /api/device/token."
+                            : "Polls for the session token. Device codes from /api/device/authorize are redeemed with the same client_id they were requested with (form) or as JSON {deviceCode}. A phone pairing code from /api/device/phone-code is redeemed as JSON {deviceCode} or as a form with any client_id. Errors use the RFC 8628 codes authorization_pending, slow_down and expired_token.";
+                        operation.RequestBody = new OpenApiRequestBody
+                        {
+                            Required = true,
+                            Content = new Dictionary<string, OpenApiMediaType>
+                            {
+                                ["application/x-www-form-urlencoded"] = new()
+                                {
+                                    Schema = authorize
+                                        ? Body(("client_id", "Client identifier.", true), ("device_name", "Name shown for the session; defaults to client_id.", false))
+                                        : Body(("grant_type", "urn:ietf:params:oauth:grant-type:device_code", true), ("client_id", "The client_id used to request the code.", true), ("device_code", "The device_code to redeem.", true))
+                                },
+                                ["application/json"] = new()
+                                {
+                                    Schema = authorize ? Body(("name", "Name shown for the session.", true)) : Body(("deviceCode", "The device_code or phone pairing deviceCode.", true))
+                                }
+                            }
+                        };
                     }
                     if (path.EndsWith("/{kind}/{id}/feedback"))
                         foreach (var operation in item.Operations!.Values)

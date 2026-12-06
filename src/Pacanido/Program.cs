@@ -99,7 +99,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/api/discovery", () =>
 {
     using var db = store.Open();
-    return new { serverId = db.Rows("SELECT id FROM installation")[0]["id"], version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
+    return new { serverId = (string)db.Rows("SELECT id FROM installation")[0]["id"]!, version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
 Folders.Map(app, store);

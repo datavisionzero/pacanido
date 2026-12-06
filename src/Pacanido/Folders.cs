@@ -29,7 +29,15 @@ static class Folders
                     UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE NOT missing AND folder IN
                     (SELECT id FROM folders WHERE id=$id AND library=$lib AND path<>$path)
                     """, ("now", Scanner.Now), ("id", id), ("lib", library), ("path", path));
-            if (ctx.Request.Method == "POST" && id == null)
+            // Adding a folder that was removed earlier brings the old entry back, so its files keep their identity and history.
+            if (ctx.Request.Method == "POST" && id == null &&
+                db.Rows("SELECT id FROM folders WHERE library=$lib AND path=$path AND removed", ("lib", library), ("path", path)).FirstOrDefault() is { } removed)
+            {
+                id = (string)removed["id"]!;
+                db.Run("UPDATE folders SET exclusions=$exclude,lastScan=NULL,reachable=0,removed=0,generation=generation+1 WHERE id=$id",
+                    ("id", id), ("exclude", JsonSerializer.Serialize(exclusions)));
+            }
+            else if (ctx.Request.Method == "POST" && id == null)
             {
                 id = Guid.NewGuid().ToString();
                 db.Run("INSERT INTO folders(id,library,path,exclusions) VALUES($id,$lib,$path,$exclude)", ("id", id), ("lib", library), ("path", path), ("exclude", JsonSerializer.Serialize(exclusions)));

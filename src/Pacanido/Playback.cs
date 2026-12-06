@@ -15,22 +15,23 @@ static class Playback
             throw new ApiError(409, "analysis_unavailable", "File analysis is unavailable.");
         return path;
     }
-    static object Urls(SqliteConnection db, string id, string sessionId, string ticket, object position)
+    static PlaybackUrls Urls(SqliteConnection db, string id, string sessionId, string ticket, object position)
     {
         var baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL")?.TrimEnd('/') ?? "";
         var url = baseUrl + "/streams/" + ticket;
-        var subtitles = db.Rows("SELECT id,language,format,forced,valid FROM subtitles WHERE file=$file ORDER BY rel", ("file", id));
-        foreach (var track in subtitles)
+        var subtitles = new List<SubtitleTrack>();
+        foreach (var track in db.Rows("SELECT id,language,format,forced,valid FROM subtitles WHERE file=$file ORDER BY rel", ("file", id)))
         {
-            track["origin"] = "external";
+            string? link = null;
             if ((long)track["valid"]! != 0)
             {
                 var secret = Access.Token();
                 db.Run("INSERT INTO subtitleTickets VALUES($ticket,$session,$track)", ("ticket", Access.Digest(secret)), ("session", sessionId), ("track", track["id"]));
-                track["url"] = baseUrl + "/subtitle-streams/" + secret;
+                link = baseUrl + "/subtitle-streams/" + secret;
             }
+            subtitles.Add(new((string)track["id"]!, (string?)track["language"], (string)track["format"]!, (long)track["forced"]!, (long)track["valid"]!, "external", link));
         }
-        return new { sessionId, url, positionMs = position, expiresAt = Scanner.Now + 1800, subtitles };
+        return new(sessionId, url, Convert.ToInt64(position), Scanner.Now + 1800, subtitles);
     }
     public static void Map(WebApplication app, Database store)
     {
@@ -85,3 +86,6 @@ static class Playback
     }
 }
 record ProgressInput(long PositionMs, string? ReportId = null, DateTimeOffset? ActionAt = null, PlayedInterval[]? Intervals = null);
+// Subtitle tracks that failed validation are listed without a url.
+record SubtitleTrack(string Id, string? Language, string Format, long Forced, long Valid, string Origin, string? Url);
+record PlaybackUrls(string SessionId, string Url, long PositionMs, long ExpiresAt, List<SubtitleTrack> Subtitles);

@@ -23,7 +23,7 @@ static class Personal
         {
             using var db = store.Open();
             var user = Access.Library(ctx, db, library);
-            var list = db.Rows("SELECT id,name,revision FROM playlists WHERE id=$id AND user=$user AND library=$lib", ("id", id), ("user", user), ("lib", library)).FirstOrDefault() ?? throw Access.Forbidden();
+            var list = db.Rows("SELECT id,name,revision FROM playlists WHERE id=$id AND user=$user AND library=$lib", ("id", id), ("user", user), ("lib", library)).FirstOrDefault() ?? throw UnknownPlaylist();
             list["entries"] = db.Page(ctx, "SELECT id AS entryId,video AS videoId FROM entries WHERE playlist=$id ORDER BY position", ("id", id));
             return list;
         });
@@ -32,7 +32,7 @@ static class Personal
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var user = Access.Library(ctx, db, library);
-            var row = db.Rows("SELECT revision FROM playlists WHERE id=$id AND user=$user AND library=$lib", ("id", id), ("user", user), ("lib", library)).FirstOrDefault() ?? throw Access.Forbidden();
+            var row = db.Rows("SELECT revision FROM playlists WHERE id=$id AND user=$user AND library=$lib", ("id", id), ("user", user), ("lib", library)).FirstOrDefault() ?? throw UnknownPlaylist();
             var key = ctx.Request.Headers["Idempotency-Key"].ToString();
             var payload = JsonSerializer.Serialize(edit);
             if (key != "" && db.Rows("SELECT payload,result FROM playlistRetries WHERE playlist=$id AND key=$key", ("id", id), ("key", key)).FirstOrDefault() is { } previous)
@@ -87,5 +87,6 @@ static class Personal
             return result;
         });
     }
+    static ApiError UnknownPlaylist() => new(404, "unknown_playlist", "Playlist was not found.");
 }
 record PlaylistEdit(int Revision, string Operation, string? Name, string? VideoId, string? EntryId, int? Position);

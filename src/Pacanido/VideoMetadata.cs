@@ -56,7 +56,7 @@ static class VideoMetadata
                 return fields;
             });
         }
-        app.MapPatch(root, (HttpContext ctx, string library, string id, JsonObject body, bool? validateOnly) =>
+        app.MapPatch(root, IResult (HttpContext ctx, string library, string id, JsonObject body, bool? validateOnly) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
@@ -68,11 +68,11 @@ static class VideoMetadata
             fields["title"] = (string)row["title"]!;
             if (body.ContainsKey("files")) throw new ApiError(400, "invalid_field", "Use file assignment to change versions.", "files");
             Validate(db, library, body, fields);
-            if (validateOnly != true)
-            {
-                db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data WHERE id=$id", ("id", id), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()));
-                tx.Commit();
-            }
+            // Like record edits: a dry run reports validity, and a real edit returns the new ETag for the next If-Match.
+            if (validateOnly == true) return Results.Ok(new { valid = true });
+            db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data WHERE id=$id", ("id", id), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()));
+            tx.Commit();
+            ctx.Response.Headers.ETag = "\"" + ((long)row["revision"]! + 1) + "\"";
             return Results.NoContent();
         });
         app.MapMethods(root + "/associations/{record}", ["PUT", "DELETE"], (HttpContext ctx, string library, string id, string record, string providerProfileId, string? role, int? sortOrder) =>
@@ -81,7 +81,8 @@ static class VideoMetadata
             using var tx = db.BeginTransaction();
             Access.Library(ctx, db, library, true, true);
             Metadata.RequireProfile(db, library, providerProfileId);
-            Metadata.Match(ctx, (long)Video(db, library, id)["revision"]!);
+            var revision = (long)Video(db, library, id)["revision"]!;
+            Metadata.Match(ctx, revision);
             var target = db.Rows("SELECT kind FROM records WHERE library=$lib AND id=$id", ("lib", library), ("id", record)).FirstOrDefault();
             if (target == null || (string)target["kind"]! == "sources") throw new ApiError(400, "invalid_target", "Select a related record in this library.", "record");
             if ((string)target["kind"]! == "people" ? role is not ("Actor" or "Director") : role != null)
@@ -90,8 +91,9 @@ static class VideoMetadata
             var sql = ctx.Request.Method == "DELETE" ? "DELETE FROM associations WHERE video=$video AND record=$record AND role=$role" :
                 "INSERT INTO associations VALUES($video,$record,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort WHERE sortOrder IS NOT $sort";
             if (db.Run(sql, ("video", id), ("record", record), ("role", role ?? ""), ("sort", sortOrder)) != 0)
-                db.Run("UPDATE videos SET revision=revision+1 WHERE id=$id", ("id", id));
+                db.Run("UPDATE videos SET revision=$revision WHERE id=$id", ("id", id), ("revision", ++revision));
             tx.Commit();
+            ctx.Response.Headers.ETag = "\"" + revision + "\"";
             return Results.NoContent();
         });
     }

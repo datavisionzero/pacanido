@@ -52,11 +52,11 @@ static class ProviderStatus
             return new
             {
                 libraryId = library,
-                lastScan = folders["lastScan"], lastSuccessfulScan = folders["lastSuccessfulScan"],
+                lastScan = (long?)folders["lastScan"], lastSuccessfulScan = (long?)folders["lastSuccessfulScan"],
                 scanning = (long)folders["scanning"]! > 0,
                 processing = new { state = active > 0 ? "running" : paused ? "paused" : pending > 0 ? "pending" : "idle", paused, activeFiles = active, pendingFiles = pending },
-                folders = new { total = folders["total"], reachable = folders["reachable"], unreachable = folders["unreachable"] },
-                files
+                folders = new { total = (long)folders["total"]!, reachable = (long)folders["reachable"]!, unreachable = (long)folders["unreachable"]! },
+                files = new { total = (long)files["total"]!, available = (long)files["available"]!, missing = (long)files["missing"]!, folderUnavailable = (long)files["folderUnavailable"]!, readyOsHash = (long)files["readyOsHash"]!, withoutOsHash = (long)files["withoutOsHash"]!, availableWithOsHash = (long)files["availableWithOsHash"]! }
             };
         });
     }

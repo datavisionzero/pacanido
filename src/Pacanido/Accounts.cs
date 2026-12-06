@@ -4,16 +4,19 @@ static class Accounts
 {
     public static void Map(WebApplication app, Database store)
     {
+        // Demo visitors share one account, so each visitor sees and can end only the session it signed in with.
         app.MapGet("/api/media/sessions", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            return db.Page(ctx, "SELECT id,createdAt,device,token=$current AS current FROM sessions WHERE user=$user ORDER BY createdAt DESC",
-                ("user", Access.User(ctx, db)), ("current", Access.Credential(ctx)));
+            var user = Access.User(ctx, db);
+            return db.Page(ctx, "SELECT id,createdAt,device,token=$current AS current FROM sessions WHERE user=$user AND (token=$current OR NOT EXISTS(SELECT 1 FROM demo WHERE user=$user)) ORDER BY createdAt DESC",
+                ("user", user), ("current", Access.Credential(ctx)));
         });
         app.MapDelete("/api/media/sessions/{id}", (HttpContext ctx, string id) =>
         {
             using var db = store.Open();
-            db.Run("DELETE FROM sessions WHERE user=$user AND id=$id", ("user", Access.User(ctx, db)), ("id", id));
+            db.Run("DELETE FROM sessions WHERE user=$user AND id=$id AND (token=$current OR NOT EXISTS(SELECT 1 FROM demo WHERE user=$user))",
+                ("user", Access.User(ctx, db)), ("id", id), ("current", Access.Credential(ctx)));
             return Results.NoContent();
         });
         app.MapPost("/admin/users/{id}/recovery", (HttpContext ctx, string id, Confirm input) =>
@@ -21,9 +24,17 @@ static class Accounts
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var admin = Access.User(ctx, db, true);
+            // A stolen admin session must not be able to guess the administrator's password at full speed.
+            var key = "recovery:" + admin;
+            Access.Throttle(db, key);
             var account = db.Rows("SELECT name,password FROM users WHERE id=$id", ("id", admin))[0];
             if (Access.Passwords.VerifyHashedPassword((string)account["name"]!, (string)account["password"]!, input.Password) == PasswordVerificationResult.Failed)
+            {
+                Access.Failed(db, key);
+                tx.Commit();
                 throw Access.Forbidden();
+            }
+            db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
             var code = Access.Token()[..20];
             db.Run("INSERT INTO recovery VALUES($id,$code,$expires) ON CONFLICT(user) DO UPDATE SET code=excluded.code,expires=excluded.expires",
                 ("id", id), ("code", Access.Digest(code)), ("expires", Scanner.Now + 600));

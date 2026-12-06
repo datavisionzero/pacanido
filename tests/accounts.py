@@ -49,8 +49,15 @@ def check(base,api,admin):
         try:redeem(invalid)
         except HTTPError as error:assert error.code == 400
         else:raise AssertionError("Replaced, redeemed or revoked phone code accepted")
+    # A standard OAuth client can redeem a phone code with the form grant and its own client_id.
+    from urllib.parse import urlencode
+    from urllib.request import Request as FormRequest, urlopen as form_open
+    import json as form_json
+    form = urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "client_id": "phone-app", "device_code": phone_code()}).encode()
+    with form_open(FormRequest(base + "/api/device/token", data=form, headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST"), timeout=15) as response:
+        assert form_json.loads(response.read())["username"] == login["username"]
     devices = api(base,"/api/media/sessions",token=token)
-    assert [d["device"] for d in devices].count("Phone paired from Test laptop") == 1, devices
+    assert [d["device"] for d in devices].count("Phone paired from Test laptop") == 2, devices
     check_admin_phone_code(base, login)
     # Malformed device requests are client errors, not server errors.
     from urllib.request import Request, urlopen
@@ -82,4 +89,11 @@ def check(base,api,admin):
     try:api(base,"/api/media/libraries",token=token)
     except HTTPError as error:assert error.code==401
     else:raise AssertionError("Pre-recovery session accepted")
+    # Wrong administrator passwords on the recovery endpoint are throttled.
+    statuses=[]
+    for attempt in range(4):
+        try:api(base,"/admin/users/"+user+"/recovery","POST",{"password":"Not the admin passphrase "+str(attempt)},admin)
+        except HTTPError as error:statuses.append(error.code)
+        else:raise AssertionError("Wrong password created a recovery code")
+    assert statuses[0]==403 and 429 in statuses, statuses
     print("Device pairing, individual session revocation and local recovery passed.")

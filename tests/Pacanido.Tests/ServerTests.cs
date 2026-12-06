@@ -241,6 +241,22 @@ public class SessionTests
     }
 
     [Fact]
+    public void OlderPasswordHashIsUpgradedAtSignIn()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        const string password = "correct horse battery staple";
+        var id = Access.CreateUser(db, "viewer", password, false);
+        var legacy = new Microsoft.AspNetCore.Identity.PasswordHasher<string>(Microsoft.Extensions.Options.Options.Create(
+            new Microsoft.AspNetCore.Identity.PasswordHasherOptions { CompatibilityMode = Microsoft.AspNetCore.Identity.PasswordHasherCompatibilityMode.IdentityV2 }));
+        db.Run("UPDATE users SET password=$hash WHERE id=$id", ("hash", legacy.HashPassword("VIEWER", password)), ("id", id));
+        Assert.NotEmpty(Access.Login(db, new Login("viewer", password), new DefaultHttpContext()));
+        var stored = (string)db.Rows("SELECT password FROM users WHERE id=$id", ("id", id))[0]["password"]!;
+        Assert.Equal(0x01, Convert.FromBase64String(stored)[0]);
+        Assert.Equal(Microsoft.AspNetCore.Identity.PasswordVerificationResult.Success, Access.Passwords.VerifyHashedPassword("VIEWER", stored, password));
+    }
+
+    [Fact]
     public void IdleSessionExpiresAndActiveSessionIsRefreshed()
     {
         using var test = new TestStore();
@@ -342,11 +358,53 @@ public class DiscoveryTests
         Assert.Equal(0L, Field($"SELECT missing FROM files WHERE id='{id}'"));
         Assert.Equal(1L, Field("SELECT count(*) FROM files"));
 
-        // Changed content at the same path is still a different file.
+        // Changed content at the same path is a different file once something refers to the old one.
+        db.Run("UPDATE files SET oshash='0123456789abcdef'");
         File.WriteAllBytes(clip, new byte[8192]);
         Scan();
         Assert.Equal(1L, Field($"SELECT missing FROM files WHERE id='{id}'"));
         Assert.Equal(2L, Field("SELECT count(*) FROM files"));
+    }
+
+    [Fact]
+    public void FileStillBeingCopiedIsUpdatedInPlace()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        var media = Path.Combine(test.Directory, "media");
+        Directory.CreateDirectory(media);
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO folders(id,library,path) VALUES('d','lib',$path);
+            """, ("path", media));
+        var clip = Path.Combine(media, "clip.mp4");
+        File.WriteAllBytes(clip, new byte[4096]);
+        void Scan() => Scanner.Discover(db, "d", media, [], 0, CancellationToken.None);
+        object? Field(string sql) => db.Rows(sql)[0].Values.First();
+        Scan();
+        var id = (string)Field("SELECT id FROM files")!;
+        db.Run("UPDATE files SET analysisError='analysis_failed'");
+
+        // The copy grows between scans. Nothing refers to the row yet, so it keeps its ID,
+        // leaves no missing row behind and is analyzed again once it is stable.
+        File.WriteAllBytes(clip, new byte[16384]);
+        Scan();
+        Assert.Equal(1L, Field("SELECT count(*) FROM files"));
+        Assert.Equal(16384L, Field($"SELECT size FROM files WHERE id='{id}' AND NOT missing"));
+        Assert.Null(Field($"SELECT analysisError FROM files WHERE id='{id}'"));
+        Assert.Equal(0L, Field("SELECT count(*) FROM folders WHERE lastScan IS NULL"));
+    }
+}
+
+public class QueryTests
+{
+    [Fact]
+    public void ListParametersMustBeNumbers()
+    {
+        var query = new QueryCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues> { ["limit"] = "abc" });
+        Assert.Equal("limit", Assert.Throws<ApiError>(() => Queries.Paging(query)).Field);
+        Assert.Equal((500, 0), Queries.Paging(new QueryCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues> { ["limit"] = "9999" })));
+        Assert.Equal((100, 0), Queries.Paging(new QueryCollection()));
     }
 }
 

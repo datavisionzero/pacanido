@@ -83,6 +83,8 @@ Open a library in the administration console and select **Files**. Search paths 
 
 Stop the service with `docker compose stop`. Copy the entire contents of the named volume mounted at `/data` before restarting. The SQLite database, server ID and uploaded artwork are stored there. Back up the source video and subtitle folders separately. To restore, stop the destination service, restore the data volume and mount the media at the same paths inside the container. Set the destination client-facing URL before starting the service.
 
+Open the database only through the server. The server replaces SQLite's `NOCASE` collation and `lower()` with Unicode-aware versions, and the unique indexes on user and library names are built with them. The `sqlite3` tool and other SQLite programs use the ASCII-only built-ins, so for names with non-ASCII letters they report those indexes as corrupt, and writes made with them can corrupt the indexes. Back up by copying the stopped volume as described above, not with `sqlite3 .backup`.
+
 ## Developer interfaces
 
 The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).

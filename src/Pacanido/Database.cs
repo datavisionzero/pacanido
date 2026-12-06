@@ -169,11 +169,19 @@ static class Queries
     }
     public static List<Dictionary<string, object?>> Page(this SqliteConnection db, HttpContext ctx, string query, params (string, object?)[] parameters)
     {
-        int size = Math.Clamp(int.TryParse(ctx.Request.Query["limit"], out var limit) ? limit : 100, 1, 500);
-        int skip = Math.Max(0, int.TryParse(ctx.Request.Query["offset"], out var offset) ? offset : 0);
+        var (size, skip) = Paging(ctx.Request.Query);
         return db.Rows(query + " LIMIT $pageSize OFFSET $pageOffset", [.. parameters, ("pageSize", size), ("pageOffset", skip)]);
     }
-    public static int Run(this SqliteConnection db, string sql, params (string, object?)[] args)
+    // Every list reads limit and offset the same way as the typed int? parameters elsewhere:
+    // a value that is not a number is rejected, and the limit is clamped to 1-500.
+    public static (int Size, int Skip) Paging(IQueryCollection query)
+    {
+        static int? Number(IQueryCollection query, string key) =>
+            query[key].ToString() is "" ? null : int.TryParse(query[key], out var value) ? value
+                : throw new ApiError(400, "invalid_field", "Use a whole number.", key);
+        return (Math.Clamp(Number(query, "limit") ?? 100, 1, 500), Math.Max(0, Number(query, "offset") ?? 0));
+    }
+    public static int Run(this SqliteConnection db,string sql, params (string, object?)[] args)
     {
         using var command = Command(db, sql, args);
         return command.ExecuteNonQuery();

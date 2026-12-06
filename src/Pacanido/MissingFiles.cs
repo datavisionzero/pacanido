@@ -21,7 +21,7 @@ static class MissingFiles
             Access.Library(ctx, db, library, true, true);
             var row = Load(db, library, id);
             ctx.Response.Headers.ETag = "\"" + row["revision"] + "\"";
-            return new { hasPlaybackData = (long)row["hasPlaybackData"]! != 0, missingSince = row["missingSince"] };
+            return new { hasPlaybackData = (long)row["hasPlaybackData"]! != 0, missingSince = (long?)row["missingSince"] };
         });
         app.MapDelete(root, (HttpContext ctx, string library, string id, string providerProfileId) =>
         {

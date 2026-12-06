@@ -4,6 +4,7 @@ using System.Text.Json;
 static class Artwork
 {
     const long MaxSize = 16 * 1024 * 1024;
+    public const string ToolOutput = "toolOutput";
     public static async Task<string> Tool(string executable, string[] arguments, CancellationToken cancel, int timeoutSeconds = 30)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -15,8 +16,15 @@ static class Artwork
         var err = process.StandardError.ReadToEndAsync(timeout.Token);
         var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
         await process.WaitForExitAsync(timeout.Token);
-        await err;
-        if (process.ExitCode != 0) throw new ApiError(415, "unsupported_image", "Upload a valid JPEG, PNG or static WebP.");
+        var errors = await err;
+        if (process.ExitCode != 0)
+        {
+            // Uploads only learn that the image is unusable; background generation records the tool output.
+            var failure = new ApiError(415, "unsupported_image", "Upload a valid JPEG, PNG or static WebP.");
+            var detail = errors.Trim().Split('\n').LastOrDefault(line => line.Trim() != "")?.Trim();
+            failure.Data[ToolOutput] = $"{executable} exited with code {process.ExitCode}" + (detail is { Length: > 0 } ? ": " + detail[..Math.Min(detail.Length, 300)] : "");
+            throw failure;
+        }
         return output;
     }
     static bool IsAnimated(byte[] bytes, string format)

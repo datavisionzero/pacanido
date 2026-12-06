@@ -135,20 +135,12 @@ static class Metadata
                     clauses.Add("(" + string.Join(" OR ", values) + ")");
                 }
                 if (!provider)
-                    foreach (var key in new[] { "favorite", "rating", "reaction" })
-                        if (ctx.Request.Query.TryGetValue(key, out var vals))
-                        {
-                            var conditions = new List<string>();
-                            foreach (var v in vals)
-                            {
-                                string n = "personal" + args.Count;
-                                object? parsed = v == "null" ? null : key == "favorite" && bool.TryParse(v, out var f) ? f :
-                                    key == "rating" && int.TryParse(v, out var rating) && rating is >= 0 and <= 5 ? rating :
-                                    key == "reaction" && v is "like" or "dislike" ? v : throw Invalid(key, "Invalid feedback filter.");
-                                args.Add((n, parsed)); conditions.Add((key == "favorite" ? "coalesce(b.favorite,0)" : "b." + key) + " IS $" + n);
-                            }
-                            clauses.Add("(" + string.Join(" OR ", conditions) + ")");
-                        }
+                    Browse.FeedbackFilters(ctx.Request.Query, value =>
+                    {
+                        string n = "personal" + args.Count;
+                        args.Add((n, value));
+                        return "$" + n;
+                    }, clauses, "invalid_field");
                 if (ctx.Request.Query["unreferenced"] == "true")
                     clauses.Add("""
                         NOT EXISTS(SELECT 1 FROM associations WHERE record=r.id) AND NOT EXISTS(SELECT 1 FROM records other
@@ -160,7 +152,13 @@ static class Metadata
                 var statsTable = "";
                 // Alphabetical order ignores case, like the video title sort.
                 var order = "json_extract(r.data,'$.name') COLLATE NOCASE,r.id";
-                if (!provider && kind == "studios")
+                // Every list is sorted by name; only the viewer's studio list knows the statistics sorts and include.
+                bool studioStats = !provider && kind == "studios";
+                if (ctx.Request.Query["include"].ToString() is not "" and var include && !(studioStats && include == "studioStats"))
+                    throw new ApiError(400, "invalid_include", "Only viewer studio lists support include=studioStats.", "include");
+                if (!studioStats && ctx.Request.Query["sort"].ToString() is not ("" or "name"))
+                    throw new ApiError(400, "invalid_sort", "This list can only be sorted by name.", "sort");
+                if (studioStats)
                 {
                     // Plays per video for this viewer are computed once per request and summed per studio,
                     // instead of re-evaluating every studio's videos in correlated subqueries.

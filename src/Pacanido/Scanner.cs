@@ -13,6 +13,16 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     const int DiscoveryBatch = 500;
     const long HousekeepingInterval = 6 * 3600, ReconcileInterval = 60;
     static readonly ConcurrentDictionary<string, string> ProcessingFiles = new();
+    // A file row that nothing refers to yet: no video, no hash and no playback history. When such a file
+    // changes, for example while it is still being copied, the row is updated in place. Replacing it would
+    // leave a missing row behind for every change.
+    internal const string Unreferenced = """
+        files.video IS NULL AND files.oshash IS NULL AND files.sha256 IS NULL
+        AND NOT EXISTS(SELECT 1 FROM progress WHERE file=files.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM playback WHERE file=files.id)
+        """;
+    // Clears what was learned from the old content, so the changed file is analyzed again once it is stable.
+    const string Changed = "size=$size,modified=$modified,observed=$now,analysis=NULL,analysisError=NULL,hashError=NULL,shaError=NULL,revision=revision+1";
     // Set whenever the inventory changed in a way that can produce a moved-file match.
     static int reconcileDue = 1;
     public static void RequestReconcile() => Interlocked.Exchange(ref reconcileDue, 1);
@@ -35,6 +45,8 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         using (var db = store.Open()) db.Run("UPDATE folders SET activeScan=NULL WHERE activeScan IS NOT NULL");
         return Task.WhenAll(DiscoverLoop(stop), ProcessLoop(stop));
     }
+    const long FailedScanDelay = 60;
+    readonly ConcurrentDictionary<string, long> retryAfter = new();
     async Task DiscoverLoop(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
@@ -44,7 +56,20 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 using var db = store.Open();
                 foreach (var folder in db.Rows("SELECT d.* FROM folders d JOIN libraries l ON d.library=l.id WHERE NOT d.removed AND (lastScan IS NULL OR lastScan <= $now-l.scanInterval)", ("now", Now)))
                 {
-                    Discover(db, (string)folder["id"]!, (string)folder["path"]!, JsonSerializer.Deserialize<string[]>((string)folder["exclusions"]!)!, (long)folder["generation"]!, stop);
+                    var id = (string)folder["id"]!;
+                    if (retryAfter.TryGetValue(id, out var retry) && retry > Now) continue;
+                    // A folder whose scan fails, for example on a busy database, is retried after a pause
+                    // and does not hold up the folders after it.
+                    try
+                    {
+                        Discover(db, id, (string)folder["path"]!, JsonSerializer.Deserialize<string[]>((string)folder["exclusions"]!)!, (long)folder["generation"]!, stop);
+                        retryAfter.TryRemove(id, out _);
+                    }
+                    catch (Exception ex) when (!stop.IsCancellationRequested)
+                    {
+                        log.LogError(ex, "Discovery failed for folder {Folder}", id);
+                        retryAfter[id] = Now + FailedScanDelay;
+                    }
                     RequestReconcile();
                 }
             }
@@ -148,7 +173,8 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 using var tx = db.BeginTransaction();
                 if (!Current()) return false;
                 foreach (var (rel, size, modified) in batch)
-                    db.Run("""
+                    db.Run($$"""
+                        UPDATE files SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{Unreferenced}};
                         UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
                         -- A file that returns unchanged to its path keeps its identity, history and links.
                         UPDATE files SET missing=0,missingSince=NULL,seen=$scan,revision=revision+1 WHERE id=(
@@ -254,7 +280,10 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         var info = new FileInfo(path);
         if (!info.Exists || !SafePath(path) || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!)
         {
-            db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
+            // A file that is still growing is rechecked on its own; anything else needs the folder rescanned.
+            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files SET {Changed} WHERE id=$id AND NOT missing AND {Unreferenced}",
+                ("id", row["id"]), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
+                db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
             return;
         }
         object? analysis = row["analysis"], error = row["analysisError"], hash = row["oshash"], hashError = row["hashError"], sha = row["sha256"];

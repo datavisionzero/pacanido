@@ -70,7 +70,13 @@ def denied(path, token, method="GET", body=None):
     raise AssertionError("Request unexpectedly succeeded")
 
 denied("/admin/status",visitor)
-demo_play = api(base,prefix+"/files/"+file+"/play","POST",token=visitor)
+# Visitors share the demo account but see and end only their own session.
+other_visitor = api(base,"/api/login","POST",demo_login)["token"]
+own = api(base,"/api/media/sessions",token=visitor)
+assert len(own)==1 and own[0]["current"], own
+api(base,"/api/media/sessions/"+own[0]["id"],"DELETE",token=other_visitor)
+assert api(base,"/api/media/sessions",token=visitor)==own
+demo_play =api(base,prefix+"/files/"+file+"/play","POST",token=visitor)
 with urlopen(Request(urljoin(base,demo_play["url"]),headers={"Range":"bytes=0-15"})) as response:
     assert response.status == 206
 api(base,"/api/media/playback/"+demo_play["sessionId"]+"/progress","PUT",{"positionMs":3000},visitor)
@@ -96,6 +102,8 @@ new_login = {"username": "studio-viewer", "password": secrets.token_urlsafe(24)}
 new_user = api(base, "/admin/users", "POST", new_login, admin)["id"]
 api(base, grant+"user/"+new_user, "PUT", {"enabled": True}, admin)
 check_studios(base, library, provider["token"], second, api(base, "/api/login", "POST", new_login)["token"], video)
+from rules import check as check_rules
+check_rules(base, api, library, provider["token"], second, video)
 from sidecars import check as check_sidecars
 check_sidecars(base,library,provider["token"],api)
 from processing import check as check_processing

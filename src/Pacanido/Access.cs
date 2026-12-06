@@ -77,30 +77,38 @@ static class Access
         // Failures are throttled per client address only. A per-account key would let anyone
         // keep a known account, including the administrator, locked out with one guess a minute.
         // The passphrase rules make distributed guessing against a single account impractical.
-        var keys = new[] { "ip:" + source };
-        foreach (var key in keys)
-            if (db.Rows("SELECT 1 FROM attempts WHERE id=$id AND retryAfter>$now", ("id", key), ("now", Scanner.Now)).Count > 0)
-                throw new ApiError(429, "sign_in_throttled", "Wait before trying again.");
+        var key = "ip:" + source;
+        Throttle(db, key);
         var row = db.Rows("SELECT * FROM users WHERE active AND name=$name", ("name", input.Username)).FirstOrDefault();
         var result = Passwords.VerifyHashedPassword(name, (string?)row?["password"] ?? DummyHash, input.Password ?? "");
         if (row == null || result == PasswordVerificationResult.Failed)
         {
-            foreach (var key in keys)
-                db.Run("""
-                    INSERT INTO attempts VALUES($id,1,$now+1) ON CONFLICT(id) DO UPDATE SET
-                    count=CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(count+1,6) END,
-                    retryAfter=$now+CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(60,1<<count) END
-                    """, ("id", key), ("now", Scanner.Now));
+            Failed(db, key);
             tx.Commit();
             throw new ApiError(401, "invalid_credentials", "Invalid username or password.");
         }
-        foreach (var key in keys) db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
+        db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
+        // A hash made with older, weaker parameters is replaced while the plain password is at hand.
+        if (result == PasswordVerificationResult.SuccessRehashNeeded)
+            db.Run("UPDATE users SET password=$password WHERE id=$id", ("password", Passwords.HashPassword(name, input.Password!)), ("id", row["id"]));
         var token = Token();
         db.Run("INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) VALUES($token,$user,$id,$now,$device,$now)", ("token", Digest(token)), ("user", row["id"]), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", input.DeviceName));
         tx.Commit();
         return token;
     }
-    static readonly string DummyHash = Passwords.HashPassword("", Token());
+    // Rejects a caller whose last failure under this key has not yet waited out its delay.
+    public static void Throttle(SqliteConnection db, string key)
+    {
+        if (db.Rows("SELECT 1 FROM attempts WHERE id=$id AND retryAfter>$now", ("id", key), ("now", Scanner.Now)).Count > 0)
+            throw new ApiError(429, "sign_in_throttled", "Wait before trying again.");
+    }
+    // Records a failure. The delay doubles with each failure up to one minute and resets after five quiet minutes.
+    public static void Failed(SqliteConnection db, string key) => db.Run("""
+        INSERT INTO attempts VALUES($id,1,$now+1) ON CONFLICT(id) DO UPDATE SET
+        count=CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(count+1,6) END,
+        retryAfter=$now+CASE WHEN retryAfter<$now-300 THEN 1 ELSE min(60,1<<count) END
+        """, ("id", key), ("now", Scanner.Now));
+    static readonly string DummyHash =Passwords.HashPassword("", Token());
     public static void SetPassword(SqliteConnection db, string id, string name, string password)
     {
         ValidatePassword(password);

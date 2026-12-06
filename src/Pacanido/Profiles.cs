@@ -54,7 +54,7 @@ static class Profiles
                 var row = db.Rows("SELECT p.* FROM profiles p JOIN libraries l ON p.id=l.profile WHERE l.id=$lib", ("lib", library)).FirstOrDefault()
                     ?? throw new ApiError(404, "profile_unassigned", "No profile has been assigned.");
                 ctx.Response.Headers.ETag = "\"" + row["revision"] + "\"";
-                return new { providerProfileId = row["id"], revision = row["revision"], definition = JsonNode.Parse((string)row["definition"]!) };
+                return new { providerProfileId = (string)row["id"]!, revision = (long)row["revision"]!, definition = JsonNode.Parse((string)row["definition"]!) };
             });
             app.MapGet(prefix + "/capabilities", (HttpContext ctx, string library) =>
             {
