@@ -1,6 +1,6 @@
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.10
+    image: pacanido:0.1.0-rc.11
     build: .
     # Also brings the server back after a restart from the console, for example to load plugins.
     restart: unless-stopped

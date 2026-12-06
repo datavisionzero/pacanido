@@ -28,7 +28,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.10
+          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.11
       - name: Verify the package is unchanged
         env:
           SHA256: ${{ steps.package.outputs.sha256 }}

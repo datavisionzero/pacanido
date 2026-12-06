@@ -8,4 +8,4 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/node -v "$PWD/sdk/typesc
     mkdir -p /tmp/ts && cp /sdk/package.json /sdk/*.ts /tmp/ts && cd /tmp/ts
     npm install --silent --no-save --no-package-lock --no-audit --no-fund typescript@5 @types/node@24
     npx tsc --noEmit --strict --target es2022 --module nodenext --allowImportingTsExtensions --types node client.ts examples.ts'
-PACANIDO_TEST_SCRIPT=tests/sdk-examples.py sh tests/docker-playback.sh "${1:-pacanido:0.1.0-rc.10}"
+PACANIDO_TEST_SCRIPT=tests/sdk-examples.py sh tests/docker-playback.sh "${1:-pacanido:0.1.0-rc.11}"

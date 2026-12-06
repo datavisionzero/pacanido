@@ -1,7 +1,7 @@
 {
   "id": "org.pacanido.hash-lookup",
   "name": "HTTP hash lookup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "pluginApi": 1,
   "minServerVersion": "0.1.0-rc.10",
   "assembly": "Pacanido.Plugins.HashLookup.dll",

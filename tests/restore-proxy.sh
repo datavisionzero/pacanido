@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.10}
+image=${1:-pacanido:0.1.0-rc.11}
 work=$(mktemp -d)
 network=$(docker network create "pacanido-test-$(basename "$work")")
 volume=$(docker volume create)
