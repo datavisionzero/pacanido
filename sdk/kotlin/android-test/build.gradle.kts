@@ -13,7 +13,7 @@ android {
 }
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8) }
 dependencies {
-    implementation("io.github.datavisionzero:pacanido-client:0.1.0-rc.3")
+    implementation("io.github.datavisionzero:pacanido-client:0.1.0-rc.4")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     androidTestImplementation("junit:junit:4.13.2")

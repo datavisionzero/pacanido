@@ -14,7 +14,7 @@ static class PublicContract
             options.AddDocumentTransformer((doc, _, _) =>
             {
                 doc.Info.Title = "pacanido metadata and media API";
-                doc.Info.Version = "1.0.0";
+                doc.Info.Version = "1.1.0";
                 doc.Components ??= new OpenApiComponents();
                 doc.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {

@@ -4,7 +4,7 @@ plugins {
     `maven-publish`
 }
 group = "io.github.datavisionzero"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 repositories { mavenCentral() }
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
