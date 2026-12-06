@@ -1,7 +1,16 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http.Features;
 
 static class Pairing
 {
+    // Device requests are small and unauthenticated. Their bodies are read with a tight limit and
+    // before the database write lock is taken, so a slow client cannot hold up other writers.
+    const long MaxBody = 16 * 1024;
+    static void Limit(HttpContext ctx)
+    {
+        if (ctx.Request.ContentLength > MaxBody) throw new ApiError(413, "request_too_large", "The request body is too large.");
+        if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature) feature.MaxRequestBodySize = MaxBody;
+    }
     // Device clients send either an OAuth form or JSON; anything else is a client error, not a 500.
     static async Task<T?> Json<T>(HttpContext ctx)
     {
@@ -9,50 +18,52 @@ static class Pairing
             throw new ApiError(415, "unsupported_media_type", "Send application/json or application/x-www-form-urlencoded.");
         return await ctx.Request.ReadFromJsonAsync<T>();
     }
+    // The player authenticates with a bearer token. The administration UI uses its
+    // path-scoped cookie and the existing CSRF check on /admin requests.
+    // A phone code signs in without a confirmation step, so it is short-lived, one per session,
+    // revoked as soon as the page hides it, and the resulting session names where it came from.
+    // Keying it by session, not by account, keeps visitors of the shared demo account from replacing each other's codes.
+    const int phoneCodeLifetime = 120;
+    internal static PhonePairingCode IssuePhoneCode(HttpContext ctx, Database store)
+    {
+        var baseUrl = Server.BaseUrl;
+        // Playback links are built from the base URL, so a phone could sign in but never play.
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var configured) && configured.IsLoopback)
+            throw new ApiError(409, "base_url_not_reachable", "PACANIDO_BASE_URL is a local-only address. Set it to the address phones use to reach this server and restart it.");
+        using var db = store.Open();
+        using var tx = db.BeginTransaction();
+        var user = Access.User(ctx, db);
+        var session = db.Rows("SELECT id,device FROM sessions WHERE token=$token", ("token", Access.Credential(ctx))).Single();
+        var issuer = session["device"] as string;
+        var name = "Phone paired from " + (string.IsNullOrWhiteSpace(issuer) ? (ctx.Request.Path.StartsWithSegments("/admin") ? "the admin console" : "the player") : issuer);
+        var secret = Access.Token();
+        var now = Scanner.Now;
+        db.Run("""
+            DELETE FROM pairing WHERE expires <= $now OR code=$code;
+            INSERT INTO pairing(device,code,name,expires,user,lastPoll)
+            VALUES ($device,$code,$name,$expires,$user,0)
+            """, ("now", now), ("user", user), ("device", Access.Digest("|" + secret)), ("name", name[..Math.Min(name.Length, 255)]),
+            ("code", "phone:" + session["id"]), ("expires", now + phoneCodeLifetime));
+        tx.Commit();
+        ctx.Response.Headers.CacheControl = "no-store";
+        return new(secret, phoneCodeLifetime, baseUrl);
+    }
+    internal static IResult RevokePhoneCode(HttpContext ctx, Database store)
+    {
+        using var db = store.Open();
+        Access.User(ctx, db);
+        db.Run("DELETE FROM pairing WHERE code='phone:'||(SELECT id FROM sessions WHERE token=$token)", ("token", Access.Credential(ctx)));
+        return Results.NoContent();
+    }
     public static void Map(WebApplication app, Database store)
     {
-        // The player authenticates with a bearer token. The administration UI uses its
-        // path-scoped cookie and the existing CSRF check on /admin requests.
-        // A phone code signs in without a confirmation step, so it is short-lived, one per account,
-        // revoked as soon as the page hides it, and the resulting session names where it came from.
-        const int phoneCodeLifetime = 120;
-        PhonePairingCode IssuePhoneCode(HttpContext ctx)
-        {
-            var baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL");
-            // Playback links are built from the base URL, so a phone could sign in but never play.
-            if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var configured) && configured.IsLoopback)
-                throw new ApiError(409, "base_url_not_reachable", "PACANIDO_BASE_URL is a local-only address. Set it to the address phones use to reach this server and restart it.");
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            var user = Access.User(ctx, db);
-            var issuer = db.Rows("SELECT device FROM sessions WHERE token=$token", ("token", Access.Credential(ctx))).Single()["device"] as string;
-            var name = "Phone paired from " + (string.IsNullOrWhiteSpace(issuer) ? (ctx.Request.Path.StartsWithSegments("/admin") ? "the admin console" : "the player") : issuer);
-            var secret = Access.Token();
-            var now = Scanner.Now;
-            db.Run("""
-                DELETE FROM pairing WHERE expires <= $now OR code=$code;
-                INSERT INTO pairing(device,code,name,expires,user,lastPoll)
-                VALUES ($device,$code,$name,$expires,$user,0)
-                """, ("now", now), ("user", user), ("device", Access.Digest("|" + secret)), ("name", name[..Math.Min(name.Length, 255)]),
-                ("code", "phone:" + user), ("expires", now + phoneCodeLifetime));
-            tx.Commit();
-            ctx.Response.Headers.CacheControl = "no-store";
-            return new(secret, phoneCodeLifetime, baseUrl);
-        }
-        IResult RevokePhoneCode(HttpContext ctx)
-        {
-            using var db = store.Open();
-            db.Run("DELETE FROM pairing WHERE code=$code", ("code", "phone:" + Access.User(ctx, db)));
-            return Results.NoContent();
-        }
-        app.MapPost("/api/device/phone-code", IssuePhoneCode).RequireRateLimiting(Server.PairingLimit);
-        app.MapPost("/admin/device/phone-code", IssuePhoneCode).RequireRateLimiting(Server.PairingLimit);
-        app.MapDelete("/api/device/phone-code", RevokePhoneCode);
-        app.MapDelete("/admin/device/phone-code", RevokePhoneCode);
+        app.MapPost("/api/device/phone-code", (HttpContext ctx) => IssuePhoneCode(ctx, store)).RequireRateLimiting(Server.PairingLimit);
+        app.MapPost("/admin/device/phone-code", (HttpContext ctx) => IssuePhoneCode(ctx, store)).RequireRateLimiting(Server.PairingLimit);
+        app.MapDelete("/api/device/phone-code", (HttpContext ctx) => RevokePhoneCode(ctx, store));
+        app.MapDelete("/admin/device/phone-code", (HttpContext ctx) => RevokePhoneCode(ctx, store));
         app.MapPost("/api/device/authorize", async (HttpContext ctx) =>
         {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
+            Limit(ctx);
             string name, client = "";
             if (ctx.Request.HasFormContentType)
             {
@@ -63,10 +74,10 @@ static class Pairing
             else name = Access.Name((await Json<Named>(ctx))?.Name, "name");
             ctx.Response.Headers.CacheControl = "no-store";
             string secret = Access.Token(), code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
-            db.Run("DELETE FROM pairing WHERE expires<=$now; INSERT INTO pairing VALUES($device,$code,$name,$expires,NULL,0)",
-                ("now", Scanner.Now), ("device", Access.Digest(client + "|" + secret)), ("code", Access.Digest(code)), ("name", name), ("expires", Scanner.Now + 600));
-            tx.Commit();
-            var url = (Environment.GetEnvironmentVariable("PACANIDO_BASE_URL") ?? (ctx.Request.Scheme + "://" + ctx.Request.Host)).TrimEnd('/') + "/pair.html";
+            using (var db = store.Open())
+                db.Run("DELETE FROM pairing WHERE expires<=$now; INSERT INTO pairing VALUES($device,$code,$name,$expires,NULL,0)",
+                    ("now", Scanner.Now), ("device", Access.Digest(client + "|" + secret)), ("code", Access.Digest(code)), ("name", name), ("expires", Scanner.Now + 600));
+            var url = (Server.BaseUrl ?? (ctx.Request.Scheme + "://" + ctx.Request.Host)).TrimEnd('/') + "/pair.html";
             return new { device_code = secret, user_code = code, verification_uri = url, expires_in = 600, interval = 5 };
         }).RequireRateLimiting(Server.PairingLimit);
         app.MapPost("/api/device/inspect", (HttpContext ctx, DeviceCode input) =>
@@ -87,8 +98,7 @@ static class Pairing
         });
         app.MapPost("/api/device/token", async (HttpContext ctx) =>
         {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
+            Limit(ctx);
             string client = "", device;
             if (ctx.Request.HasFormContentType)
             {
@@ -99,6 +109,8 @@ static class Pairing
             }
             else device = Access.Name((await Json<DeviceToken>(ctx))?.DeviceCode, "deviceCode");
             ctx.Response.Headers.CacheControl = "no-store";
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
             var key = Access.Digest(client + "|" + device);
             var row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now", ("device", key), ("now", Scanner.Now)).FirstOrDefault();
             // A phone code is not bound to a client, so a standard OAuth client may redeem it with any client_id.
@@ -117,14 +129,11 @@ static class Pairing
             }
             var account = db.Rows("SELECT name FROM users WHERE id=$user AND active", ("user", row["user"])).SingleOrDefault()
                 ?? throw new ApiError(400, "expired_token", "Device request expired.");
-            var token = Access.Token();
-            db.Run("""
-                INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) SELECT $token,id,$id,$now,$name,$now FROM users WHERE id=$user AND active;
-                DELETE FROM pairing WHERE device=$key
-                """, ("user", row["user"]), ("token", Access.Digest(token)), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("name", row["name"]), ("key", key));
+            var token = Access.StartSession(db, (string)row["user"]!, row["name"]);
+            db.Run("DELETE FROM pairing WHERE device=$key", ("key", key));
             tx.Commit();
             return new { access_token = token, token_type = "Bearer", username = (string)account["name"]! };
-        });
+        }).RequireRateLimiting(Server.PollLimit);
     }
 }
 record DeviceCode(string? UserCode);

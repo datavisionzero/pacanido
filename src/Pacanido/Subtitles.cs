@@ -68,9 +68,8 @@ static class Subtitles
         app.MapGet("/subtitle-streams/{ticket}", (string ticket, bool? webvtt) =>
         {
             using var db = store.Open();
-            var row = db.Rows("""
-                SELECT t.rel,t.format,d.path FROM playback p JOIN sessions s ON s.token=p.session JOIN files f ON f.id=p.file
-                JOIN folders d ON d.id=f.folder JOIN userAccess a ON a.user=s.user AND a.library=d.library
+            var row = db.Rows("SELECT t.rel,t.format,d.path FROM " + Playback.Authorized + """
+
                 JOIN subtitleTickets st ON st.session=p.id JOIN subtitles t ON t.id=st.subtitle AND t.file=f.id WHERE t.valid AND d.reachable AND NOT f.missing
                 AND st.ticket=$ticket AND p.expires>$now
                 """, ("ticket", Access.Digest(ticket)), ("now", Scanner.Now)).FirstOrDefault() ?? throw Access.Forbidden();

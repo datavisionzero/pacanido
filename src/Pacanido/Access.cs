@@ -23,6 +23,13 @@ static class Access
     }
     public static string User(HttpContext ctx, SqliteConnection db, bool admin = false)
     {
+        var (id, isAdmin) = Account(ctx, db);
+        if (admin && !isAdmin) throw Forbidden();
+        return id;
+    }
+    // The signed-in user and whether it administers the server.
+    public static (string Id, bool Admin) Account(HttpContext ctx, SqliteConnection db)
+    {
         var token = Credential(ctx);
         var row = db.Rows("SELECT u.id,u.admin,coalesce(s.lastUsed,s.createdAt) AS lastUsed FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=$token AND u.active", ("token", token)).FirstOrDefault()
             ?? throw new ApiError(401, "invalid_session", "Please sign in again.");
@@ -34,14 +41,18 @@ static class Access
         }
         // Refresh at most hourly so that ordinary requests stay read-only.
         if (lastUsed <= Scanner.Now - 3600) db.Run("UPDATE sessions SET lastUsed=$now WHERE token=$token", ("now", Scanner.Now), ("token", token));
-        if (admin && (long)row["admin"]! == 0) throw Forbidden();
-        return (string)row["id"]!;
+        return ((string)row["id"]!, (long)row["admin"]! != 0);
     }
     // A session ends after this long without use. Playback tickets belong to the session and end with it.
     public const long SessionIdleSeconds = 90 * 86400;
+    // Expired playback is kept a week so that late progress reports and renewals still find it.
+    public const long PlaybackRetentionSeconds = 7 * 86400;
+    // Removing playback also removes its subtitle tickets and report IDs (foreign keys cascade); intervals stay as history.
     public static void PurgeSessions(SqliteConnection db) =>
-        db.Run("DELETE FROM sessions WHERE coalesce(lastUsed,createdAt)<=$limit; DELETE FROM attempts WHERE retryAfter<$now-3600",
-            ("limit", Scanner.Now - SessionIdleSeconds), ("now", Scanner.Now));
+        db.Run("""
+            DELETE FROM sessions WHERE coalesce(lastUsed,createdAt)<=$limit; DELETE FROM attempts WHERE retryAfter<$now-3600;
+            DELETE FROM subtitleTickets WHERE session IN(SELECT id FROM playback WHERE expires<$playback); DELETE FROM playback WHERE expires<$playback
+            """, ("limit", Scanner.Now - SessionIdleSeconds), ("now", Scanner.Now), ("playback", Scanner.Now - PlaybackRetentionSeconds));
     public static string Provider(HttpContext ctx, SqliteConnection db)
     {
         var row = db.Rows("SELECT id FROM providers WHERE active AND token=$token", ("token", Credential(ctx))).FirstOrDefault()
@@ -72,28 +83,44 @@ static class Access
     public static string Login(SqliteConnection db, Login input, HttpContext ctx)
     {
         var source = ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
-        var name = input.Username?.ToUpperInvariant() ?? "";
-        using var tx = db.BeginTransaction();
+        var name = input.Username?.Trim() ?? "";
+        var device = input.DeviceName?.Trim() is { Length: > 0 } named ? named[..Math.Min(named.Length, 255)] : null;
         // Failures are throttled per client address only. A per-account key would let anyone
         // keep a known account, including the administrator, locked out with one guess a minute.
         // The passphrase rules make distributed guessing against a single account impractical.
+        // A success does not clear the counter, so correct sign-ins to a published demo account
+        // cannot be interleaved with guesses; the delay still lapses after five quiet minutes.
         var key = "ip:" + source;
         Throttle(db, key);
-        var row = db.Rows("SELECT * FROM users WHERE active AND name=$name", ("name", input.Username)).FirstOrDefault();
+        // The deliberately slow hash is checked before the write lock is taken.
+        var row = db.Rows("SELECT * FROM users WHERE active AND name=$name", ("name", name)).FirstOrDefault();
         var result = Passwords.VerifyHashedPassword(name, (string?)row?["password"] ?? DummyHash, input.Password ?? "");
+        using var tx = db.BeginTransaction();
+        // Parallel guesses all passed the first check; only the first to record its failure counts.
+        Throttle(db, key);
         if (row == null || result == PasswordVerificationResult.Failed)
         {
             Failed(db, key);
             tx.Commit();
             throw new ApiError(401, "invalid_credentials", "Invalid username or password.");
         }
-        db.Run("DELETE FROM attempts WHERE id=$id", ("id", key));
         // A hash made with older, weaker parameters is replaced while the plain password is at hand.
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
             db.Run("UPDATE users SET password=$password WHERE id=$id", ("password", Passwords.HashPassword(name, input.Password!)), ("id", row["id"]));
-        var token = Token();
-        db.Run("INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) VALUES($token,$user,$id,$now,$device,$now)", ("token", Digest(token)), ("user", row["id"]), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", input.DeviceName));
+        var token = StartSession(db, (string)row["id"]!, device);
         tx.Commit();
+        return token;
+    }
+    // A user keeps at most this many sessions: visitors of the shared demo account sign in again and again.
+    public const int SessionsPerUser = 100;
+    // Creates a session and ends the least recently used ones beyond the limit. Returns the bearer token.
+    public static string StartSession(SqliteConnection db, string user, object? device)
+    {
+        var token = Token();
+        db.Run("""
+            INSERT INTO sessions(token,user,id,createdAt,device,lastUsed) VALUES($token,$user,$id,$now,$device,$now);
+            DELETE FROM sessions WHERE user=$user AND token NOT IN(SELECT token FROM sessions WHERE user=$user ORDER BY coalesce(lastUsed,createdAt) DESC,createdAt DESC,rowid DESC LIMIT $keep)
+            """, ("token", Digest(token)), ("user", user), ("id", Guid.NewGuid().ToString()), ("now", Scanner.Now), ("device", device), ("keep", SessionsPerUser));
         return token;
     }
     // Rejects a caller whose last failure under this key has not yet waited out its delay.

@@ -3,7 +3,7 @@ static class Admin
     static bool Executable(string tool) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Any(p => File.Exists(Path.Combine(p, tool)));
     static bool Writable()
     {
-        var probe = Path.Combine(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data", Guid.NewGuid() + ".check");
+        var probe = Path.Combine(Server.DataDirectory, Guid.NewGuid() + ".check");
         try { using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); return true; }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
@@ -32,10 +32,10 @@ static class Admin
                 SameSite = SameSiteMode.Strict,
                 Path = "/admin",
                 IsEssential = true,
-                Secure = (Environment.GetEnvironmentVariable("PACANIDO_BASE_URL") ?? "").StartsWith("https://") || ctx.Request.IsHttps
+                Secure = (Server.BaseUrl ?? "").StartsWith("https://") || ctx.Request.IsHttps
             });
             return Results.NoContent();
-        });
+        }).RequireRateLimiting(Server.LoginLimit);
         app.MapPost("/admin/logout", (HttpContext ctx) =>
         {
             using var db = store.Open();
@@ -46,9 +46,9 @@ static class Admin
         app.MapGet("/admin/status", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            var user = Access.User(ctx, db);
+            var (user, admin) = Access.Account(ctx, db);
             var readOnly = Demo.AdminPreviewEnabled && db.Rows("SELECT 1 FROM demo WHERE user=$user", ("user", user)).Count > 0;
-            if (!readOnly) Access.User(ctx, db, true);
+            if (!readOnly && !admin) throw Access.Forbidden();
             // The read-only demo preview is open to anyone with the published demo password. It shows
             // only the showcase libraries and leaves out accounts, providers, absolute paths and file names.
             var visible = readOnly ? " WHERE l.id IN(SELECT library FROM userAccess WHERE user=$user)" : "";
@@ -74,7 +74,7 @@ static class Admin
                 errors = readOnly ? [] : db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
                 worker = db.Rows("SELECT paused,concurrency FROM worker")[0],
                 setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
-                baseUrl = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"),
+                baseUrl = Server.BaseUrl,
                 mediaRoot = readOnly ? null : Server.MediaRoot,
                 version = Server.Version
             };

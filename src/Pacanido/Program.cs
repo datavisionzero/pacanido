@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 
-var store = new Database(Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data");
+var store = new Database(Server.DataDirectory);
 if (args is [("create-admin" or "reset-admin"), var username])
 {
     using var db = store.Open();
@@ -47,11 +47,24 @@ builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o =
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
-    options.OnRejected = async (rejected, cancel) => await rejected.HttpContext.Response.WriteAsJsonAsync(
-        new { code = "slow_down", message = "Wait before requesting another device code.", error = "slow_down", error_description = "Wait before requesting another device code." }, cancel);
+    options.OnRejected = async (rejected, cancel) =>
+    {
+        if (rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait))
+            rejected.HttpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString();
+        var (code, message) = rejected.HttpContext.Request.Path.Value?.EndsWith("/login") == true || rejected.HttpContext.Request.Path == "/api/recover"
+            ? ("sign_in_throttled", "Wait before trying again.") : ("slow_down", "Wait before requesting another device code.");
+        await rejected.HttpContext.Response.WriteAsJsonAsync(new { code, message, error = code, error_description = message }, cancel);
+    };
+    static string Address(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
     // Device codes are requested without credentials, so bound them per client address.
-    options.AddPolicy(Server.PairingLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "local",
+    options.AddPolicy(Server.PairingLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(Address(ctx),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    // Devices poll every 5 seconds while they wait (RFC 8628); this leaves room for several at one address.
+    options.AddPolicy(Server.PollLimit, ctx => RateLimitPartition.GetTokenBucketLimiter(Address(ctx),
+        _ => new TokenBucketRateLimiterOptions { TokenLimit = 60, TokensPerPeriod = 12, ReplenishmentPeriod = TimeSpan.FromSeconds(12) }));
+    // Sign-in hashes the password, so bound the work an address can cause. Failures are throttled separately.
+    options.AddPolicy(Server.LoginLimit, ctx => RateLimitPartition.GetTokenBucketLimiter(Address(ctx),
+        _ => new TokenBucketRateLimiterOptions { TokenLimit = 30, TokensPerPeriod = 10, ReplenishmentPeriod = TimeSpan.FromSeconds(20) }));
 });
 var app = builder.Build();
 // Behind a reverse proxy every request arrives from the proxy's address. Without this, sign-in
@@ -67,7 +80,7 @@ if (proxies.Length > 0)
         else forwarded.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
     app.UseForwardedHeaders(forwarded);
 }
-var mediaOrigin = Uri.TryCreate(Environment.GetEnvironmentVariable("PACANIDO_BASE_URL"), UriKind.Absolute, out var baseUri) ? " " + baseUri.GetLeftPart(UriPartial.Authority) : "";
+var mediaOrigin = Uri.TryCreate(Server.BaseUrl, UriKind.Absolute, out var baseUri) ? " " + baseUri.GetLeftPart(UriPartial.Authority) : "";
 var contentPolicy = $"default-src 'self'; img-src 'self' data: blob:{mediaOrigin}; media-src 'self' blob:{mediaOrigin}; connect-src 'self'{mediaOrigin}; " +
     "style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 app.Use(async (ctx, next) =>
@@ -83,10 +96,19 @@ app.UseRateLimiter();
 app.Use(async (ctx, next) =>
 {
     try { await next(); }
-    catch (ApiError e) { ctx.Response.StatusCode = e.Status; await ctx.Response.WriteAsJsonAsync(new { code = e.Code, message = e.Message, field = e.Field, error = e.Code, error_description = e.Message }); }
-    catch (BadHttpRequestException e) { ctx.Response.StatusCode = e.StatusCode; await ctx.Response.WriteAsJsonAsync(new { code = "invalid_request", message = "Check the request content and required parameters." }); }
-    catch (JsonException e) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { code = "invalid_field", message = "Invalid JSON value.", field = e.Path }); }
-    catch (SqliteException e) when (e.SqliteErrorCode == 19) { ctx.Response.StatusCode = 409; await ctx.Response.WriteAsJsonAsync(new { code = "conflict", message = "A record conflicts with this change." }); }
+    catch (ApiError e) { await Server.Problem(ctx, e.Status, e.Code, e.Message, e.Field); }
+    catch (BadHttpRequestException e) when (e.StatusCode == 413) { await Server.Problem(ctx, 413, "request_too_large", "The request body is too large."); }
+    catch (BadHttpRequestException e) { await Server.Problem(ctx, e.StatusCode, "invalid_request", "Check the request content and required parameters."); }
+    // Form reading reports exceeded value, count and multipart limits this way.
+    catch (InvalidDataException e) when (ctx.Request.HasFormContentType) { await Server.Problem(ctx, e.Message.Contains("limit") ? 413 : 400, "invalid_request", "Check the form content and its size."); }
+    catch (JsonException e) { await Server.Problem(ctx, 400, "invalid_field", "Invalid JSON value.", e.Path); }
+    catch (SqliteException e) when (e.SqliteErrorCode == 19) { await Server.Problem(ctx, 409, "conflict", "A record conflicts with this change."); }
+    // A long write elsewhere (a scan, a restore) can hold the database; the client may simply retry.
+    catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6)
+    {
+        ctx.Response.Headers.RetryAfter = "2";
+        await Server.Problem(ctx, 503, "database_busy", "The server is busy. Try again shortly.");
+    }
 });
 Demo.Map(app, store);
 app.UseDefaultFiles();
@@ -116,7 +138,7 @@ app.MapPost("/api/login", (HttpContext ctx, Login body) =>
 {
     using var db = store.Open();
     return new { token = Access.Login(db, body, ctx) };
-});
+}).RequireRateLimiting(Server.LoginLimit);
 app.MapPost("/api/logout", (HttpContext ctx) =>
 {
     using var db = store.Open();
@@ -143,6 +165,8 @@ app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
     using var db = store.Open();
     Access.User(ctx, db, true);
     var root = Server.MediaRoot;
+    if (body.Folders?.Any(p => string.IsNullOrEmpty(p) || p.Contains((char)0)) == true)
+        throw new ApiError(400, "invalid_folders", "Select distinct, readable, non-overlapping media folders.", "folders");
     var paths = (body.Folders ?? []).Select(Path.GetFullPath).Select(Path.TrimEndingDirectorySeparator).ToArray();
     if (paths.Length == 0 || paths.Distinct().Count() != paths.Length || paths.Any(p =>
         !Server.Inside(p, root) || !Directory.Exists(p) || !Scanner.SafePath(p) ||
@@ -193,7 +217,16 @@ app.Run();
 
 static class Server
 {
-    public const string PairingLimit = "pairing";
+    public const string PairingLimit = "pairing", PollLimit = "device-poll", LoginLimit = "login";
+    // Read on use, so tests and the command line see the current environment.
+    public static string? BaseUrl => Environment.GetEnvironmentVariable("PACANIDO_BASE_URL");
+    public static string DataDirectory => Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data";
+    // The JSON error shape of ApiError, for errors raised outside an endpoint.
+    public static Task Problem(HttpContext ctx, int status, string code, string message, string? field = null)
+    {
+        ctx.Response.StatusCode = status;
+        return ctx.Response.WriteAsJsonAsync(new { code, message, field, error = code, error_description = message });
+    }
     // The project file is the single source of the server version.
     public static readonly string Version = (typeof(Server).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
     public static string MediaRoot => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.GetEnvironmentVariable("PACANIDO_MEDIA") ?? "/media"));

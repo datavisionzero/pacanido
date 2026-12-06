@@ -3,24 +3,31 @@ using Microsoft.Data.Sqlite;
 
 static class History
 {
+    // A player reports every 15 seconds; this bounds the work and storage of a single report.
+    public const int MaxIntervals = 64;
     public static void Report(HttpContext ctx, SqliteConnection db, string id, ProgressInput body)
     {
         using var tx = db.BeginTransaction();
-        var row = db.Rows("""
-            SELECT s.user,p.file,f.video,f.size,json_extract(f.analysis,'$.durationMs') AS duration FROM playback p
-            JOIN sessions s ON s.token=p.session JOIN files f ON f.id=p.file JOIN folders d ON d.id=f.folder
-            JOIN userAccess a ON a.user=s.user AND a.library=d.library WHERE p.id=$id AND s.token=$token
-            """, ("id", id), ("token", Access.Credential(ctx))).FirstOrDefault() ?? throw Access.Forbidden();
+        var row = db.Rows("SELECT s.user,p.file,f.video,f.size,json_extract(f.analysis,'$.durationMs') AS duration FROM " + Playback.Authorized +
+            " WHERE p.id=$id AND s.token=$token", ("id", id), ("token", Access.Credential(ctx))).FirstOrDefault() ?? throw Access.Forbidden();
         var time = body.ActionAt?.ToUnixTimeMilliseconds() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (time > DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds()) throw new ApiError(400, "invalid_time", "Playback action time is in the future.", "actionAt");
         var duration = (long?)row["duration"];
         if (body.PositionMs < 0 || (duration.HasValue && body.PositionMs > duration)) throw new ApiError(400, "invalid_position", "Position is outside the file timeline.", "positionMs");
         var intervals = body.Intervals ?? [];
+        if (intervals.Length > MaxIntervals) throw new ApiError(400, "too_many_intervals", $"Report at most {MaxIntervals} intervals at a time.", "intervals");
         if (intervals.Length != 0 && string.IsNullOrEmpty(body.ReportId)) throw new ApiError(400, "report_id_required", "Supply an ID when reporting played intervals.", "reportId");
         foreach (var interval in intervals)
             if (interval.StartMs < 0 || interval.EndMs <= interval.StartMs || (duration.HasValue && interval.EndMs > duration))
                 throw new ApiError(400, "invalid_interval", "Interval is outside the file timeline.", "intervals");
-        if (body.ReportId != null && db.Run("INSERT OR IGNORE INTO reports VALUES($session,$id)", ("session", id), ("id", body.ReportId)) == 0) return;
+        // Players report every few seconds while playing, so a report keeps the stream ticket valid
+        // and continuous playback of a long film does not end at the original expiry.
+        db.Run("UPDATE playback SET expires=max(expires,$expires) WHERE id=$id", ("id", id), ("expires", Scanner.Now + Playback.TicketSeconds));
+        if (body.ReportId != null && db.Run("INSERT OR IGNORE INTO reports VALUES($session,$id)", ("session", id), ("id", body.ReportId)) == 0)
+        {
+            tx.Commit();
+            return;
+        }
         foreach (var interval in intervals)
             db.Run("INSERT INTO intervals VALUES($user,$file,$session,$start,$end,$at)",
                 ("user", row["user"]), ("file", row["file"]), ("session", id), ("start", interval.StartMs), ("end", interval.EndMs), ("at", time));

@@ -2,6 +2,19 @@ using Microsoft.AspNetCore.Identity;
 
 static class Accounts
 {
+    public static IResult Recover(Database store, RecoveryInput input)
+    {
+        if (string.IsNullOrEmpty(input.Code)) throw new ApiError(400, "invalid_field", "Enter the recovery code.", "code");
+        using var db = store.Open();
+        using var tx = db.BeginTransaction();
+        var row = db.Rows("""
+            SELECT u.id,u.name FROM users u JOIN recovery r ON u.id=r.user WHERE r.code=$code AND r.expires>$now
+            AND u.active AND NOT EXISTS(SELECT 1 FROM demo WHERE user=u.id)
+            """, ("code", Access.Digest(input.Code)), ("now", Scanner.Now)).FirstOrDefault() ?? throw Access.Forbidden();
+        Access.SetPassword(db, (string)row["id"]!, (string)row["name"]!, input.Password);
+        tx.Commit();
+        return Results.NoContent();
+    }
     public static void Map(WebApplication app, Database store)
     {
         // Demo visitors share one account, so each visitor sees and can end only the session it signed in with.
@@ -24,6 +37,7 @@ static class Accounts
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var admin = Access.User(ctx, db, true);
+            if (input.Password == null) throw new ApiError(400, "invalid_field", "Enter your password.", "password");
             // A stolen admin session must not be able to guess the administrator's password at full speed.
             var key = "recovery:" + admin;
             Access.Throttle(db, key);
@@ -41,18 +55,7 @@ static class Accounts
             tx.Commit();
             return new { code, expiresAt = Scanner.Now + 600 };
         });
-        app.MapPost("/api/recover", (RecoveryInput input) =>
-        {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            var row = db.Rows("""
-                SELECT u.id,u.name FROM users u JOIN recovery r ON u.id=r.user WHERE r.code=$code AND r.expires>$now
-                AND u.active AND NOT EXISTS(SELECT 1 FROM demo WHERE user=u.id)
-                """, ("code", Access.Digest(input.Code)), ("now", Scanner.Now)).FirstOrDefault() ?? throw Access.Forbidden();
-            Access.SetPassword(db, (string)row["id"]!, (string)row["name"]!, input.Password);
-            tx.Commit();
-            return Results.NoContent();
-        });
+        app.MapPost("/api/recover", (RecoveryInput input) => Recover(store, input)).RequireRateLimiting(Server.LoginLimit);
         app.MapPatch("/admin/users/{id}", (HttpContext ctx, string id, AccountEdit edit) =>
         {
             using var db = store.Open();
