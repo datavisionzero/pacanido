@@ -13,9 +13,10 @@ COPY src/Pacanido/ ./
 COPY --from=web /web/dist/ ./wwwroot/
 RUN dotnet publish -c Release --no-restore -o /out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg=7:6.1.1-3ubuntu5 && rm -rf /var/lib/apt/lists/* && mkdir /data && chown app:app /data
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg=7:6.1.1-3ubuntu5 python3-zeroconf && rm -rf /var/lib/apt/lists/* && mkdir /data && chown app:app /data
 WORKDIR /app
 COPY --from=build /out ./
+COPY deploy/discovery/advertise.py ./
 ENV PACANIDO_DATA=/data PACANIDO_MEDIA=/media
 USER app
 EXPOSE 8080

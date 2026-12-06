@@ -1,7 +1,7 @@
 #!/bin/sh
 # Replace the release version everywhere it is written out: project file, Compose files,
 # scripts, tests and documentation. The running server reads its version from the project file.
-# Usage: sh scripts/set-version.sh 0.1.0-rc.5
+# Usage: sh scripts/set-version.sh 0.1.0-rc.6
 set -eu
 new=${1:?Usage: sh scripts/set-version.sh NEW_VERSION}
 old=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj)

@@ -24,7 +24,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.5
+          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.1.0-rc.6
       - uses: actions/upload-artifact@v4
         with:
           name: tested-kotlin-sdk

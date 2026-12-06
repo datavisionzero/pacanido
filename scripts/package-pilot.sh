@@ -1,12 +1,13 @@
 #!/bin/sh
 # Build, run acceptance, and package the exact image that passed.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.5}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.6}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 mkdir -p "$output"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
 docker build -t "$image" .
 docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
+sh tests/lan-discovery.sh "$image" > "$output/lan-discovery-test.log"
 sh tests/provider-status.sh "$image" > "$output/provider-status-test.log"
 sh tests/provider-sync.sh "$image" > "$output/provider-sync-test.log"
 PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$image" > "$output/record-external-ids-test.log"
@@ -38,5 +39,5 @@ docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$o
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
 tar --exclude=node_modules --exclude=.build --exclude=.gradle --exclude=.kotlin --exclude=build --exclude=bin --exclude=obj --exclude=__pycache__ -czf "$output/pacanido-developer-kit.tar.gz" \
-    LICENSE README.md ACCEPTANCE.md VISION.md Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples tests scripts deploy src web
+    LICENSE README.md ACCEPTANCE.md VISION.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples tests scripts deploy src web
 (cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json > SHA256SUMS)

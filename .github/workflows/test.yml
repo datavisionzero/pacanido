@@ -30,6 +30,8 @@ jobs:
           dotnet-version: '10.0.x'
       - run: docker build -t "$IMAGE" .
       - run: docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
+      - name: LAN service discovery
+        run: sh tests/lan-discovery.sh "$IMAGE"
       - name: Installation, playback, demo, accounts
         run: sh tests/docker-playback.sh "$IMAGE"
       - name: Provider status

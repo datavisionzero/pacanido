@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.5 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.6 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.5) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.6) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.5
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.5 pacanido:0.1.0-rc.5
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.6
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.6 pacanido:0.1.0-rc.6
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -22,7 +22,33 @@ docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 
 Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. Create a viewer account and a provider. Copy the provider key when it appears. Under access, give the viewer read access and the provider read and write access to Signals. The administrator has separate library grants.
 
-The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. The Compose port is bound to loopback for local administration. For phones and other devices use [HTTPS at home](deploy/caddy/README.md): the supplied Docker/Caddy configuration obtains certificates through Cloudflare DNS without router port forwarding. A Tailscale alternative is also documented. Set `PACANIDO_BASE_URL` to the external HTTPS origin and keep the backend HTTP port private.
+The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose binds the HTTP port to loopback by default. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
+
+### Connect Android TV over HTTP on your LAN
+
+Give the Docker host a stable private IPv4 address. For the standard `compose.yaml`, set these two entries in the project's `.env`, replacing the example IP in both lines:
+
+```dotenv
+PACANIDO_HTTP_BIND_IP=192.168.1.50
+PACANIDO_BASE_URL=http://192.168.1.50:8080
+```
+
+Run `docker compose up -d` from the same project directory. From a second device on the same LAN, open `http://192.168.1.50:8080/api/discovery` and check for the server ID. Use `http://192.168.1.50:8080` for manual entry. The bind IP selects the listening interface. The base URL gives the TV and its pairing device reachable links for pairing, video and subtitles.
+
+This mode needs no domain, certificate or Tailscale. Login and session credentials travel in cleartext. Use a trusted LAN, restrict inbound TCP 8080 to your LAN subnet at the firewall, and leave router port forwarding for this port disabled. For a server behind an existing HTTPS proxy, keep its upstream private and add the LAN-only HTTP listener at the proxy. To serve both schemes, omit `PACANIDO_BASE_URL` from the backend container environment, preserve the request host and configure the trusted proxy to forward the request scheme. The backend then returns relative media links and uses the incoming origin for pairing.
+
+### Advertise the server to Android TV
+
+On a Linux host with a reachable LAN listener, add these entries to the Compose environment:
+
+```dotenv
+PACANIDO_DISCOVERY_IP=192.168.1.50
+PACANIDO_DISCOVERY_NAME=Living room NAS
+```
+
+Run `docker compose -f compose.yaml -f compose.discovery.yaml up -d`. The discovery container uses the host network for multicast on the selected IPv4 interface. It checks the client-facing listener every ten seconds and withdraws its announcement when the check fails. For HTTPS, combine the discovery file with `compose.https.yaml` and set `PACANIDO_DISCOVERY_TLS_HOST` to the certificate's DNS name in the same env file. That name must resolve to the proxy from both the host and the TV. The advertised port defaults to 8080 for HTTP and 443 for HTTPS. Set `PACANIDO_DISCOVERY_PORT` when the listener uses a different port.
+
+Clients on the same multicast-capable LAN can browse `_pacanido._tcp`. Allow mDNS (UDP 5353) on the LAN interface. To check from a second Linux device, run `avahi-browse -rt _pacanido._tcp`. The [client contract](contracts/README.md#lan-server-discovery) describes endpoint selection and pairing.
 
 ## Import the sample and play it
 
@@ -39,7 +65,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.5 .
+docker build -t pacanido:0.1.0-rc.6 .
 sh tests/docker-playback.sh
 ```
 

@@ -1,0 +1,15 @@
+# Combine with the HTTP or HTTPS Compose file on a Linux host.
+services:
+  discovery:
+    image: pacanido:0.1.0-rc.6
+    entrypoint: ["python3", "-u", "/app/advertise.py"]
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PACANIDO_DISCOVERY_IP: ${PACANIDO_DISCOVERY_IP:?Set the host LAN IPv4 address}
+      PACANIDO_DISCOVERY_NAME: ${PACANIDO_DISCOVERY_NAME:-Pacanido}
+      PACANIDO_DISCOVERY_PORT: ${PACANIDO_DISCOVERY_PORT:-}
+      PACANIDO_DISCOVERY_TLS_HOST: ${PACANIDO_DISCOVERY_TLS_HOST:-}

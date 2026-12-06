@@ -2,6 +2,18 @@
 
 The v1 OpenAPI document lists HTTP operations and security schemes. A provider key and a signed-in user session are separate Bearer credentials. The libraries supplied in these paths are stable UUIDs. Server-side paths and the provider keys of other applications are administration data.
 
+## LAN server discovery
+
+Browse the DNS-SD service type `_pacanido._tcp` in the `local.` domain. Show the instance name as the server label. On Android use `NsdManager` with `PROTOCOL_DNS_SD` and resolve the selected service to get its addresses, TCP port and TXT attributes.
+
+| TXT key | Value |
+| --- | --- |
+| `scheme` | `http` or `https` |
+| `path` | `/api/discovery` |
+| `tlsHost` | For HTTPS, the DNS hostname covered by the certificate |
+
+For HTTP use the resolved LAN address and SRV port. For HTTPS use the validated DNS hostname in `tlsHost` as the URL host, the SRV port and normal certificate verification. Accept only the supported schemes and discovery path. Fetch `GET /api/discovery` and use the returned `serverId` to identify the installation across address or display-name changes. Start the existing device authorization flow at that origin when the user selects the server. Keep manual address entry available for external servers and networks that filter multicast.
+
 ## Provider workflow
 
 Start with `GET /api/provider/libraries` using the provider key. The response is an array of `{"id":"LIBRARY_UUID","name":"Signals","writable":true}` objects, limited to this provider's grants. A valid key without grants returns `200 []`; a missing, invalid or revoked key returns `401`. A user session cannot authenticate as a provider. Read-only grants have `writable:false` and permit discovery, inventory, scan status and record lookup; write operations still require a writable grant.

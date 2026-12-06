@@ -1,9 +1,9 @@
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.5
+    image: pacanido:0.1.0-rc.6
     build: .
     ports:
-      - "127.0.0.1:8080:8080"
+      - "${PACANIDO_HTTP_BIND_IP:-127.0.0.1}:8080:8080"
     environment:
       PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-http://localhost:8080}
     volumes:
