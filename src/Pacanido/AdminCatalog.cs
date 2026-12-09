@@ -1,0 +1,523 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+/// <summary>
+/// The library catalog of the admin console: videos and files without a video in one list, everything about a
+/// video, a file or a shared record, and manual edits. An administrator's edit is a manual correction: the owner
+/// of the video stays, and the request states whether the video is locked afterwards.
+/// </summary>
+static class AdminCatalog
+{
+    const string Available = "(NOT f.missing AND d.reachable AND NOT d.removed)";
+    // The last path segment of f.rel: rtrim removes the trailing characters that are not a slash.
+    const string FileName = "substr(f.rel,length(rtrim(f.rel,replace(f.rel,'/','')))+1)";
+    static readonly string[] LinkKinds = ["people", "studios", "genres", "tags", "categories"];
+
+    static void Authorize(HttpContext ctx, SqliteConnection db, string library)
+    {
+        Access.User(ctx, db, true);
+        if (db.Rows("SELECT 1 FROM libraries WHERE id=$lib", ("lib", library)).Count == 0)
+            throw new ApiError(404, "unknown_library", "Library was not found.");
+        ctx.Response.Headers.CacheControl = "no-store";
+    }
+
+    static object Profile(SqliteConnection db, string library)
+    {
+        var row = db.Rows("SELECT p.id,coalesce(p.name,p.id) AS name,p.revision,p.definition FROM profiles p JOIN libraries l ON l.profile=p.id WHERE l.id=$lib", ("lib", library))[0];
+        return new { id = row["id"], name = row["name"], revision = row["revision"], definition = JsonNode.Parse((string)row["definition"]!) };
+    }
+
+    static JsonElement? Json(object? text) => text is string s ? JsonSerializer.Deserialize<JsonElement>(s) : null;
+
+    /// <summary>The file versions of the given videos, or the given files, with everything the console shows about them.</summary>
+    static List<Dictionary<string, object?>> Files(SqliteConnection db, string library, string condition, params (string, object?)[] args)
+    {
+        var rows = db.Rows("""
+            SELECT f.id,f.video AS videoId,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.label AS versionLabel,f.size AS sizeBytes,
+              f.oshash,f.sha256,f.missing,f.missingSince,f.revision,f.analysis,f.analysisError,f.hashError,f.shaError,
+            """ + Available + " AS available FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND " + condition + " ORDER BY f.label IS NULL,f.label COLLATE NOCASE,f.rel COLLATE NOCASE",
+            [("lib", library), .. args]);
+        var subtitles = rows.Count == 0 ? [] : db.Rows("SELECT file,rel,format,language,forced,valid FROM subtitles WHERE file IN(SELECT value FROM json_each($ids)) ORDER BY rel",
+            ("ids", JsonSerializer.Serialize(rows.Select(r => r["id"]))));
+        foreach (var row in rows)
+        {
+            row["missing"] = (long)row["missing"]! != 0;
+            row["available"] = (long)row["available"]! != 0;
+            row["analysisStatus"] = row["analysis"] != null ? "ready" : row["analysisError"] != null ? "error" : "pending";
+            row["analysis"] = Json(row["analysis"]);
+            row["subtitles"] = subtitles.Where(s => (string)s["file"]! == (string)row["id"]!)
+                .Select(s => new { relativePath = s["rel"], format = s["format"], language = s["language"], forced = (long)s["forced"]! != 0, valid = (long)s["valid"]! != 0 }).ToArray();
+        }
+        return rows;
+    }
+
+    static ApiError Invalid(string field, string message) => new(400, "invalid_field", message, field);
+
+    /// <summary>
+    /// Writes a video from the console's edit document: <c>fields</c> (the complete set of video fields), an optional
+    /// <c>newSource</c> name, <c>associations</c> (the complete set), <c>primaryPreviewImageId</c>, version labels and the
+    /// final <c>locked</c> state. Fields and associations left out are cleared. New records named in the document are
+    /// created in the same transaction, so a failed save leaves nothing behind.
+    /// </summary>
+    static void Apply(SqliteConnection db, string library, string video, JsonObject body, JsonObject original, bool creating)
+    {
+        foreach (var (key, _) in body)
+            if (key is not ("fields" or "newSource" or "associations" or "primaryPreviewImageId" or "versions" or "files" or "locked")
+                || key == (creating ? "versions" : "files"))
+                throw Invalid(key, "Unknown field for this request.");
+        if (body["fields"] is not JsonObject given) throw Invalid("fields", "Supply the video fields.");
+        foreach (var (key, _) in given)
+            if (key is "files" or "locked" or "takeover") throw Invalid(key, "Unknown or read-only video field.");
+        var patch = (JsonObject)given.DeepClone();
+        foreach (var (key, _) in original)
+            if (!patch.ContainsKey(key)) patch[key] = null;
+        if (!patch.ContainsKey("title")) patch["title"] = null; // A full replacement needs a title; Validate reports it on the field.
+        if (JsonFields.Text(body["newSource"], "newSource") is { } sourceName)
+        {
+            if (patch["sourceId"] != null) throw Invalid("newSource", "Choose an existing source or name a new one, not both.");
+            patch["sourceId"] = Record(db, library, "sources", Access.Name(sourceName, "newSource"), null);
+        }
+        var fields = VideoMetadata.Validate(db, library, patch, (JsonObject)original.DeepClone());
+        var locked = JsonFields.Boolean(body["locked"], "locked") ?? throw Invalid("locked", "State whether the video is locked.");
+
+        var links = new List<(string Record, string Role, int? Sort)>();
+        var created = new Dictionary<string, string>();
+        var index = 0;
+        if (body["associations"] is not (null or JsonArray)) throw Invalid("associations", "Use a list of associations.");
+        foreach (var node in body["associations"] as JsonArray ?? [])
+        {
+            var field = "associations[" + index++ + "]";
+            if (node is not JsonObject link) throw Invalid(field, "Each association is an object.");
+            var role = JsonFields.Text(link["role"], field + ".role");
+            var sort = link["sortOrder"] is JsonValue s ? s.TryGetValue<int>(out var n) && n >= 0 ? n : throw Invalid(field + ".sortOrder", "Use a nonnegative sort order.") : (int?)null;
+            string id, kind;
+            if (JsonFields.Text(link["recordId"], field + ".recordId") is { } recordId)
+            {
+                id = recordId;
+                kind = (string?)db.Rows("SELECT kind FROM records WHERE library=$lib AND id=$id", ("lib", library), ("id", id)).FirstOrDefault()?["kind"]
+                    ?? throw new ApiError(400, "invalid_target", "Select a record in this library.", field);
+            }
+            else
+            {
+                kind = JsonFields.Text(link["kind"], field + ".kind") ?? throw Invalid(field, "Give a record ID, or a kind and a name.");
+                if (!LinkKinds.Contains(kind)) throw Invalid(field + ".kind", "Choose people, studios, genres, tags or categories.");
+                var name = Access.Name(JsonFields.Text(link["name"], field + ".name"), field + ".name");
+                // People may share a name, so each new person is created once per reference in the document.
+                var reference = kind + "\n" + (kind == "people" ? JsonFields.Text(link["ref"], field + ".ref") ?? field : name.ToLowerInvariant());
+                if (!created.TryGetValue(reference, out id!)) created[reference] = id = Record(db, library, kind, name, kind == "people" ? null : name);
+            }
+            if (kind == "sources") throw new ApiError(400, "invalid_target", "A source is set with sourceId.", field);
+            if (kind == "people" ? role is not ("Actor" or "Director") : role != null)
+                throw new ApiError(400, "invalid_role", kind == "people" ? "A person credit requires Actor or Director." : "Only people have a role.", field + ".role");
+            if (links.Any(l => l.Record == id && l.Role == (role ?? ""))) throw new ApiError(400, "duplicate_association", "The record is listed twice.", field);
+            links.Add((id, role ?? "", sort));
+        }
+
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        if (creating)
+            db.Run("INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,NULL,$locked)",
+                ("id", video), ("lib", library), ("title", (string?)fields["title"]), ("now", now), ("data", fields.ToJsonString()), ("locked", locked));
+        else
+            db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data,locked=$locked WHERE id=$id",
+                ("id", video), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()), ("locked", locked));
+        db.Run("DELETE FROM associations WHERE video=$id", ("id", video));
+        foreach (var (record, role, sort) in links)
+            db.Run("INSERT INTO associations(video,record,role,sortOrder) VALUES($video,$record,$role,$sort)", ("video", video), ("record", record), ("role", role), ("sort", sort));
+
+        if (body.ContainsKey("primaryPreviewImageId"))
+        {
+            var cover = JsonFields.Text(body["primaryPreviewImageId"], "primaryPreviewImageId");
+            if (cover != null && db.Rows("SELECT 1 FROM previews WHERE id=$id AND video=$video", ("id", cover), ("video", video)).Count == 0)
+                throw new ApiError(400, "invalid_image", "Choose a preview belonging to this video.", "primaryPreviewImageId");
+            db.Run("DELETE FROM covers WHERE video=$video", ("video", video));
+            if (cover != null) db.Run("INSERT INTO covers VALUES($video,$id)", ("video", video), ("id", cover));
+        }
+
+        index = 0;
+        foreach (var node in body[creating ? "files" : "versions"] as JsonArray ?? [])
+        {
+            var field = (creating ? "files[" : "versions[") + index++ + "]";
+            if (node is not JsonObject version || JsonFields.Text(version["id"], field + ".id") is not { } file) throw Invalid(field, "Give the file ID.");
+            var label = JsonFields.Text(version["versionLabel"], field + ".versionLabel")?.Trim();
+            if (label is { Length: > 255 }) throw Invalid(field + ".versionLabel", "Use at most 255 characters.");
+            if (label == "") label = null;
+            var changed = creating
+                ? db.Run("UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND video IS NULL AND folder IN(SELECT id FROM folders WHERE library=$lib)",
+                    ("video", video), ("label", label), ("id", file), ("lib", library))
+                : db.Rows("SELECT 1 FROM files WHERE id=$id AND video=$video", ("id", file), ("video", video)).Count;
+            if (changed == 0) throw new ApiError(409, "assignment_conflict", creating ? "The file already belongs to a video. Refresh and try again." : "The file is no longer a version of this video.", field);
+            if (!creating) db.Run("UPDATE files SET label=$label,revision=revision+1 WHERE id=$id AND label IS NOT $label", ("label", label), ("id", file));
+        }
+    }
+
+    /// <summary>Finds a record by name, ignoring case, or creates it. People are always created, as they may share a name.</summary>
+    static string Record(SqliteConnection db, string library, string kind, string name, string? match)
+    {
+        if (match != null && db.Rows("""
+            SELECT id FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.name')=$name COLLATE NOCASE AND json_extract(data,'$.parentId') IS NULL
+            """, ("lib", library), ("kind", kind), ("name", match)).FirstOrDefault() is { } existing) return (string)existing["id"]!;
+        var id = Guid.NewGuid().ToString();
+        db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,1)", ("id", id), ("lib", library), ("kind", kind), ("data", new JsonObject { ["name"] = name }.ToJsonString()));
+        return id;
+    }
+
+    /// <summary>Plugin results that wait for the administrator, for the given files.</summary>
+    static object[] Suggestions(SqliteConnection db, string condition, params (string, object?)[] args) =>
+        db.Rows("SELECT m.plugin,coalesce(p.name,m.plugin) AS pluginName,m.file,m.result,m.at FROM pluginMatches m LEFT JOIN plugins p ON p.id=m.plugin WHERE m.state='suggested' AND " + condition + " ORDER BY m.at", args)
+            .Select(r =>
+            {
+                var result = JsonNode.Parse((string)r["result"]!);
+                var document = result?["document"];
+                static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+                return (object)new
+                {
+                    plugin = r["plugin"], pluginName = r["pluginName"], file = r["file"], at = r["at"],
+                    title = Text(document?["video"]?["title"]), description = Text(document?["video"]?["description"]),
+                    people = (document?["people"] as JsonArray ?? []).Select(p => Text(p?["name"])).OfType<string>().Take(10).ToArray(),
+                    studios = (document?["studios"] as JsonArray ?? []).Select(p => Text(p?["name"])).OfType<string>().Take(5).ToArray(),
+                    confidence = Text(result?["confidence"]), note = Text(result?["note"])
+                };
+            }).ToArray();
+
+    public static void Map(WebApplication app, Database store)
+    {
+        const string root = "/admin/libraries/{library}";
+
+        // Videos and files without a video in one list. filter: all, videos, unassigned, locked, unowned or unavailable.
+        app.MapGet(root + "/catalog", (HttpContext ctx, string library, string? q, string? filter, string? folder, string? owner, string? record, string? sort, int? offset, int? limit) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
+            if (q?.Length > 300) throw new ApiError(400, "invalid_query", "Use at most 300 search characters.", "q");
+            var folders = db.Rows("SELECT id,path FROM folders WHERE library=$lib AND NOT removed ORDER BY path,id", ("lib", library));
+            if (!string.IsNullOrEmpty(folder) && db.Rows("SELECT 1 FROM folders WHERE id=$id AND library=$lib", ("id", folder), ("lib", library)).Count == 0)
+                throw new ApiError(404, "unknown_folder", "Folder was not found.");
+            Dictionary<string, object?>? filterRecord = null;
+            if (!string.IsNullOrEmpty(record))
+                filterRecord = db.Rows("SELECT id,kind,json_extract(data,'$.name') AS name FROM records WHERE id=$id AND library=$lib", ("id", record), ("lib", library)).FirstOrDefault()
+                    ?? throw new ApiError(404, "record_missing", "Catalog record was not found.");
+            var kindFilter = filter switch
+            {
+                null or "" or "all" => "1",
+                "videos" => "kind='video'",
+                "unassigned" => "kind='file'",
+                "locked" => "kind='video' AND locked",
+                "unowned" => "kind='video' AND owner IS NULL",
+                "unavailable" => "availableVersions=0",
+                _ => throw new ApiError(400, "invalid_filter", "Choose a valid filter.", "filter")
+            };
+            var order = sort switch
+            {
+                null or "" or "title" => "title COLLATE NOCASE,id",
+                "recent" => "added DESC,title COLLATE NOCASE,id",
+                _ => throw new ApiError(400, "invalid_sort", "Sort by title or recent.", "sort")
+            };
+            (string, object?)[] args = [("lib", library), ("q", q?.Trim() ?? ""), ("folder", folder ?? ""), ("owner", owner ?? ""), ("record", record ?? "")];
+            string Entries(bool filtered) => """
+                WITH entries AS (
+                  SELECT 'video' AS kind,v.id,v.title,v.owner,v.locked,CAST(strftime('%s',v.createdAt) AS INTEGER) AS added,
+                    (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE f.video=v.id AND
+                """ + Available + """
+                ) AS availableVersions
+                  FROM videos v WHERE v.library=$lib
+                """ + (filtered ? """
+                   AND ($q='' OR instr(lower(v.title),lower($q))>0 OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id
+                     AND instr(lower(f.rel||' '||coalesce(f.label,'')||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0))
+                   AND ($folder='' OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id AND f.folder=$folder))
+                   AND ($owner='' OR ($owner='none' AND v.owner IS NULL) OR v.owner=$owner)
+                   AND ($record='' OR EXISTS(SELECT 1 FROM associations a WHERE a.video=v.id AND a.record=$record) OR json_extract(v.data,'$.sourceId')=$record)
+                """ : "") + """
+                  UNION ALL
+                  SELECT 'file',f.id,
+                """ + FileName + ",NULL,0,f.observed," + Available + """
+                  FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.video IS NULL
+                """ + (filtered ? """
+                   AND ($q='' OR instr(lower(f.rel||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0)
+                   AND ($folder='' OR f.folder=$folder) AND $owner='' AND $record=''
+                """ : "") + ")";
+            var summary = db.Rows(Entries(false) + """
+                SELECT count(*) AS total,coalesce(sum(kind='video'),0) AS videos,coalesce(sum(kind='file'),0) AS unassigned,
+                coalesce(sum(kind='video' AND locked),0) AS locked,coalesce(sum(kind='video' AND owner IS NULL),0) AS unowned,
+                coalesce(sum(availableVersions=0),0) AS unavailable FROM entries
+                """, ("lib", library))[0];
+            int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
+            var total = (long)db.Rows(Entries(true) + " SELECT count(*) AS n FROM entries WHERE " + kindFilter, args)[0]["n"]!;
+            var items = db.Rows(Entries(true) + " SELECT * FROM entries WHERE " + kindFilter + " ORDER BY " + order + " LIMIT $limit OFFSET $offset",
+                [.. args, ("limit", size), ("offset", skip)]);
+            var videoIds = JsonSerializer.Serialize(items.Where(i => (string)i["kind"]! == "video").Select(i => i["id"]));
+            var fileIds = JsonSerializer.Serialize(items.Where(i => (string)i["kind"]! == "file").Select(i => i["id"]));
+            const string Height = "(SELECT max(json_extract(s.value,'$.height')) FROM json_each(f.analysis,'$.streams') s WHERE json_extract(s.value,'$.type')='video')";
+            var versions = db.Rows("""
+                SELECT f.id,f.video,f.rel AS relativePath,f.label AS versionLabel,f.missing,
+                """ + Available + " AS available,json_extract(f.analysis,'$.durationMs') AS durationMs," + Height + """
+                 AS height,CASE WHEN f.analysisError IS NOT NULL THEN 'error' WHEN f.analysis IS NULL THEN 'pending' ELSE 'ready' END AS analysisStatus,
+                f.size AS sizeBytes,f.folder AS folderId,d.path AS folderPath,
+                (SELECT count(*) FROM pluginMatches m WHERE m.file=f.id AND m.state='suggested') AS suggestions
+                FROM files f JOIN folders d ON d.id=f.folder
+                WHERE f.video IN(SELECT value FROM json_each($videos)) OR f.id IN(SELECT value FROM json_each($files))
+                ORDER BY f.label IS NULL,f.label COLLATE NOCASE,f.rel COLLATE NOCASE
+                """, ("videos", videoIds), ("files", fileIds));
+            foreach (var version in versions) { version["missing"] = (long)version["missing"]! != 0; version["available"] = (long)version["available"]! != 0; }
+            var covers = db.Rows("""
+                SELECT v.value AS video,coalesce((SELECT preview FROM covers WHERE video=v.value),
+                  (SELECT id FROM previews WHERE video=v.value ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS cover FROM json_each($videos) v
+                """, ("videos", videoIds)).ToDictionary(r => (string)r["video"]!, r => r["cover"]);
+            var result = items.Select(item =>
+            {
+                var id = (string)item["id"]!;
+                if ((string)item["kind"]! == "file")
+                {
+                    var file = versions.First(v => (string)v["id"]! == id);
+                    return (object)new
+                    {
+                        kind = "file", id, title = item["title"], relativePath = file["relativePath"], folderId = file["folderId"], folderPath = file["folderPath"],
+                        missing = file["missing"], available = file["available"], durationMs = file["durationMs"], height = file["height"],
+                        analysisStatus = file["analysisStatus"], sizeBytes = file["sizeBytes"], suggestions = file["suggestions"]
+                    };
+                }
+                var own = versions.Where(v => (string?)v["video"] == id).ToList();
+                return new
+                {
+                    kind = "video", id, title = item["title"], owner = Ownership.Owner(db, (string?)item["owner"]), locked = (long)item["locked"]! != 0,
+                    coverId = covers.GetValueOrDefault(id), availableVersions = item["availableVersions"],
+                    durationMs = own.Select(v => v["durationMs"] as long?).Max(),
+                    versions = own.Select(v => new
+                    {
+                        id = v["id"], relativePath = v["relativePath"], versionLabel = v["versionLabel"], available = v["available"],
+                        missing = v["missing"], height = v["height"], durationMs = v["durationMs"]
+                    }).ToArray()
+                };
+            }).ToArray();
+            var owners = db.Rows("SELECT DISTINCT owner FROM videos WHERE library=$lib AND owner IS NOT NULL", ("lib", library))
+                .Select(r => new { id = r["owner"], owner = Ownership.Owner(db, (string)r["owner"]!) }).Where(o => o.owner != null)
+                .OrderBy(o => (string?)o.owner!["name"], StringComparer.OrdinalIgnoreCase).ToArray();
+            return Results.Json(new { items = result, total, offset = skip, limit = size, summary, folders, owners, record = filterRecord, profile = Profile(db, library) });
+        });
+
+        app.MapGet(root + "/videos/{id}", (HttpContext ctx, string library, string id) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
+            var row = db.Rows("SELECT * FROM videos WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_video", "Video was not found.");
+            var fields = JsonNode.Parse((string)row["data"]!)!.AsObject();
+            fields["title"] = (string)row["title"]!;
+            var associations = db.Rows("""
+                SELECT a.record AS recordId,r.kind,a.role,a.sortOrder,json_extract(r.data,'$.name') AS name,json_extract(r.data,'$.parentId') AS parentId,
+                  (SELECT json_extract(p.data,'$.name') FROM records p WHERE p.id=json_extract(r.data,'$.parentId')) AS parentName,
+                  (SELECT id FROM portraits WHERE person=r.id) AS portraitId
+                FROM associations a JOIN records r ON r.id=a.record WHERE a.video=$id
+                ORDER BY r.kind,a.role,a.sortOrder IS NULL,a.sortOrder,json_extract(r.data,'$.name') COLLATE NOCASE
+                """, ("id", id));
+            foreach (var link in associations) if ((string)link["role"]! == "") link["role"] = null;
+            var source = fields["sourceId"] is JsonValue sid ? db.Rows("SELECT id,json_extract(data,'$.name') AS name,json_extract(data,'$.websiteUrl') AS websiteUrl FROM records WHERE id=$id", ("id", (string?)sid)).FirstOrDefault() : null;
+            var handover = db.Rows("SELECT h.plugin,coalesce(p.name,p.id) AS pluginName,h.state,h.at FROM handovers h JOIN plugins p ON p.id=h.plugin WHERE h.video=$id", ("id", id)).FirstOrDefault();
+            ctx.Response.Headers.ETag = "\"" + row["revision"] + "\"";
+            return Results.Json(new
+            {
+                id, libraryId = library, createdAt = row["createdAt"], revision = row["revision"], fields,
+                owner = Ownership.Owner(db, (string?)row["owner"]), locked = (long)row["locked"]! != 0,
+                associations, source,
+                previewImages = db.Rows("SELECT id,format,width,height,origin,sourceFile FROM previews WHERE video=$id ORDER BY origin='uploaded' DESC,rowid", ("id", id)),
+                primaryPreviewImageId = db.Rows("SELECT preview FROM covers WHERE video=$id", ("id", id)).FirstOrDefault()?["preview"],
+                versions = Files(db, library, "f.video=$video", ("video", id)),
+                suggestions = Suggestions(db, "m.file IN(SELECT id FROM files WHERE video=$video)", ("video", id)),
+                handover,
+                plugins = db.Rows("SELECT lp.plugin AS id,coalesce(p.name,p.id) AS name FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE lp.library=$lib ORDER BY lp.priority", ("lib", library)),
+                profile = Profile(db, library)
+            });
+        });
+
+        app.MapGet(root + "/files/{id}", (HttpContext ctx, string library, string id) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
+            var file = Files(db, library, "f.id=$id", ("id", id)).FirstOrDefault() ?? throw new ApiError(404, "unknown_file", "File was not found.");
+            var rel = (string)file["relativePath"]!;
+            // A starting point for a new video, cleaned up like the file name plugin of this library does it.
+            var settings = db.Rows("SELECT settings FROM libraryPlugins WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", FileNames.Id)).FirstOrDefault()?["settings"] as string;
+            var entry = FileNames.Describe(Path.GetDirectoryName(rel)?.Replace('\\', '/'), Path.GetFileName(rel),
+                FileNames.Options.From(settings == null ? null : JsonNode.Parse(settings) as JsonObject, (string)file["folderId"]!));
+            var video = file["videoId"] is string vid ? db.Rows("SELECT id,title,locked FROM videos WHERE id=$id", ("id", vid)).FirstOrDefault() : null;
+            if (video != null) video["locked"] = (long)video["locked"]! != 0;
+            return Results.Json(new
+            {
+                file, video,
+                draft = new { title = entry.Title, versionLabel = entry.VersionLabel, recordedOn = entry.RecordedOn },
+                suggestions = Suggestions(db, "m.file=$id", ("id", id)),
+                profile = Profile(db, library)
+            });
+        });
+
+        app.MapPost(root + "/videos", (HttpContext ctx, string library, JsonObject body, bool? validateOnly) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            var id = Guid.NewGuid().ToString();
+            Apply(db, library, id, body, new JsonObject(), creating: true);
+            if (validateOnly == true) return Results.Ok(new { valid = true });
+            tx.Commit();
+            PluginRunner.Wake();
+            ctx.Response.Headers.ETag = "\"1\"";
+            return Results.Json(new { id, revision = 1 });
+        });
+
+        app.MapPut(root + "/videos/{id}", (HttpContext ctx, string library, string id, JsonObject body, bool? validateOnly) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            var row = db.Rows("SELECT data,title,revision FROM videos WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_video", "Video was not found.");
+            Metadata.Match(ctx, (long)row["revision"]!);
+            var original = JsonNode.Parse((string)row["data"]!)!.AsObject();
+            original["title"] = (string)row["title"]!;
+            Apply(db, library, id, body, original, creating: false);
+            if (validateOnly == true) return Results.Ok(new { valid = true });
+            tx.Commit();
+            var revision = (long)row["revision"]! + 1;
+            ctx.Response.Headers.ETag = "\"" + revision + "\"";
+            return Results.Json(new { id, revision });
+        });
+
+        // Deleting a video also deletes its personal data: ratings, viewing history and playlist entries.
+        app.MapDelete(root + "/videos/{id}", (HttpContext ctx, string library, string id) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            var row = db.Rows("SELECT revision FROM videos WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_video", "Video was not found.");
+            Metadata.Match(ctx, (long)row["revision"]!);
+            var previews = VideoLifecycle.Remove(db, id);
+            tx.Commit();
+            foreach (var preview in previews) Artwork.Delete(preview);
+            PluginRunner.Wake();
+            return Results.NoContent();
+        });
+
+        // Adds a file to a video as a version, or moves it from its current video.
+        app.MapPut(root + "/files/{id}/video", (HttpContext ctx, string library, string id, AdminAssignment body) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            var file = db.Rows("SELECT f.video FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_file", "File was not found.");
+            if (db.Rows("SELECT 1 FROM videos WHERE id=$id AND library=$lib", ("id", body.VideoId), ("lib", library)).Count == 0)
+                throw new ApiError(400, "unknown_video", "Select a video of this library.", "videoId");
+            var label = body.VersionLabel?.Trim();
+            if (label is { Length: > 255 }) throw Invalid("versionLabel", "Use at most 255 characters.");
+            db.Run("UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id", ("video", body.VideoId), ("label", label is "" ? null : label), ("id", id));
+            db.Run("UPDATE videos SET revision=revision+1 WHERE id IN($video,$previous)", ("video", body.VideoId), ("previous", file["video"]));
+            tx.Commit();
+            return Results.NoContent();
+        });
+
+        // Shared records: people, studios, sources, genres, tags and categories.
+        const string records = root + "/records/{kind}";
+        app.MapGet(records, (HttpContext ctx, string library, string kind, string? q, string? parent, int? offset, int? limit) =>
+        {
+            Metadata.Kind(kind);
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
+            if (q?.Length > 300) throw new ApiError(400, "invalid_query", "Use at most 300 search characters.", "q");
+            (string, object?)[] args = [("lib", library), ("kind", kind), ("q", q?.Trim() ?? ""), ("parent", parent ?? "")];
+            var where = """
+                 WHERE r.library=$lib AND r.kind=$kind AND ($q='' OR instr(lower(json_extract(r.data,'$.name')||' '||coalesce(json_extract(r.data,'$.handle'),'')),lower($q))>0)
+                 AND ($parent='' OR ($parent='none' AND json_extract(r.data,'$.parentId') IS NULL) OR json_extract(r.data,'$.parentId')=$parent)
+                """;
+            int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
+            var total = (long)db.Rows("SELECT count(*) AS n FROM records r" + where, args)[0]["n"]!;
+            var items = db.Rows("""
+                SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId,
+                  (SELECT count(DISTINCT a.video) FROM associations a WHERE a.record=r.id)+(SELECT count(*) FROM videos v WHERE v.library=r.library AND json_extract(v.data,'$.sourceId')=r.id) AS videoCount,
+                  (SELECT json_extract(p.data,'$.name') FROM records p WHERE p.id=coalesce(json_extract(r.data,'$.parentId'),json_extract(r.data,'$.ownerPersonId'))) AS relatedName
+                FROM records r
+                """ + where + " ORDER BY json_extract(r.data,'$.name') COLLATE NOCASE,r.id LIMIT $limit OFFSET $offset", [.. args, ("limit", size), ("offset", skip)]);
+            return Results.Json(new
+            {
+                items = items.Select(r => { var o = Metadata.Represent(r); o["relatedName"] = (string?)r["relatedName"]; return o; }).ToArray(),
+                total, offset = skip, limit = size, profile = Profile(db, library)
+            });
+        });
+
+        app.MapGet(records + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
+        {
+            Metadata.Kind(kind);
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction(deferred: true);
+            var row = Metadata.Find(db, library, kind, id);
+            row["portraitId"] = db.Rows("SELECT id FROM portraits WHERE person=$id", ("id", id)).FirstOrDefault()?["id"];
+            var record = Metadata.Represent(row);
+            object? Named(string? other) => other == null ? null : db.Rows("SELECT id,kind,json_extract(data,'$.name') AS name FROM records WHERE id=$id", ("id", other)).FirstOrDefault();
+            ctx.Response.Headers.ETag = "\"" + row["revision"] + "\"";
+            return Results.Json(new
+            {
+                record,
+                videoCount = (long)db.Rows("SELECT (SELECT count(DISTINCT video) FROM associations WHERE record=$id)+(SELECT count(*) FROM videos WHERE library=$lib AND json_extract(data,'$.sourceId')=$id) AS n",
+                    ("id", id), ("lib", library))[0]["n"]!,
+                credits = db.Rows("SELECT role,count(*) AS count FROM associations WHERE record=$id AND role<>'' GROUP BY role ORDER BY role", ("id", id)),
+                parent = Named((string?)record["parentId"]),
+                owner = Named((string?)record["ownerPersonId"]),
+                children = db.Rows("SELECT id,json_extract(data,'$.name') AS name FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id ORDER BY name COLLATE NOCASE",
+                    ("lib", library), ("id", id)),
+                studios = db.Rows("SELECT id,json_extract(data,'$.name') AS name FROM records WHERE library=$lib AND kind='studios' AND json_extract(data,'$.ownerPersonId')=$id ORDER BY name COLLATE NOCASE",
+                    ("lib", library), ("id", id)),
+                profile = Profile(db, library)
+            });
+        });
+
+        // A record document replaces every field: fields left out are cleared.
+        app.MapMethods(records + "/{id?}", ["POST", "PUT"], (HttpContext ctx, string library, string kind, string? id, JsonObject body, bool? validateOnly) =>
+        {
+            Metadata.Kind(kind);
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            var original = new JsonObject();
+            long revision = 1;
+            if (ctx.Request.Method == "PUT")
+            {
+                var row = Metadata.Find(db, library, kind, id ?? "");
+                Metadata.Match(ctx, (long)row["revision"]!);
+                revision = (long)row["revision"]! + 1;
+                original = JsonNode.Parse((string)row["data"]!)!.AsObject();
+            }
+            else if (id != null) throw Invalid("id", "The server assigns record IDs.");
+            var patch = (JsonObject)body.DeepClone();
+            foreach (var (key, _) in original)
+                if (!patch.ContainsKey(key)) patch[key] = null;
+            var prepared = Metadata.Prepare(db, library, kind, id, patch, original);
+            if (validateOnly == true) return Results.Ok(new { valid = true });
+            id ??= Guid.NewGuid().ToString();
+            db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,$revision) ON CONFLICT(id) DO UPDATE SET data=$data,revision=$revision",
+                ("id", id), ("lib", library), ("kind", kind), ("data", prepared.ToJsonString()), ("revision", revision));
+            var result = Metadata.Represent(Metadata.Find(db, library, kind, id));
+            tx.Commit();
+            ctx.Response.Headers.ETag = "\"" + revision + "\"";
+            return Results.Json(result);
+        });
+
+        app.MapDelete(records + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
+        {
+            Metadata.Kind(kind);
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            Metadata.Match(ctx, (long)Metadata.Find(db, library, kind, id)["revision"]!);
+            var portraits = Metadata.Remove(db, library, id);
+            tx.Commit();
+            foreach (var portrait in portraits) Artwork.Delete(portrait);
+            return Results.NoContent();
+        });
+    }
+}
+record AdminAssignment(string VideoId, string? VersionLabel);

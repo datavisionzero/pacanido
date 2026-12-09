@@ -123,6 +123,12 @@ A lock protects manual corrections. The administrator can lock a video in the ad
 
 A locked video is never taken over automatically, and no provider can change it implicitly. A write to a locked video is rejected unless the request states the lock explicitly. With `locked: false`, the write removes the lock and applies the change. With `locked: true`, it applies the change and keeps the lock. Plugins state the lock in their results the same way. An explicit takeover of a locked video requires the same statement. The administrator can remove a lock in the administration app at any time.
 
+### Editing in the administration app
+
+The administration app has a catalog for each library. It lists the videos together with every media file that has no video yet, so files no plugin recognized are not hidden. The list can be searched and filtered by folder, owner, lock and availability. Videos, files, people, studios, categories, genres, tags, and sources each have a read-only page. Editing is a separate page that the administrator opens deliberately.
+
+The editor covers every field of a video, its links and credits, the cover among its existing preview images, and the version labels. Shared records are edited on their own pages, and a change applies to every video that uses them. Each save replaces the whole video or record and checks its revision. When someone else saved in the meantime, the app reports the conflict instead of overwriting it. An administrator's edit keeps the video's owner and locks the video unless the administrator clears the lock, so the owner does not overwrite the correction with its next result. The administrator can also create a video for a file without a video. Such a video has no owner. Uploading images and merging duplicate records are not part of the editor.
+
 ### Built-in file name plugin
 
 pacanido ships the plugin `org.pacanido.filenames`. It works like an installed plugin but cannot be removed, only disabled for a library. It creates a video for each file from its folder and file names, so that files no other plugin recognizes still appear in the catalog. It writes only standard fields and suits every profile.
@@ -508,7 +514,7 @@ The MVP web app lets administrators manage users, grant library access, configur
 
 The web app displays the full key once at issuance. Afterward it shows a short key identifier and the time of last use. Replacing a key immediately invalidates the previous key. Administrators grant a key its libraries in the same dialog that creates it, and can revoke an individual library grant or disable the key. These changes apply from the next request and preserve previously submitted metadata. The videos of a disabled key have no owner.
 
-External client applications provide media management, video browsing, and playback. Administration through the API is planned for a later release, once the administrative interface has stabilized.
+Administrators browse and correct the catalog in the web app (see "Editing in the administration app"). External client applications provide video browsing for users and playback. Administration through the API is planned for a later release, once the administrative interface has stabilized.
 
 ## Open formats and developer tools
 

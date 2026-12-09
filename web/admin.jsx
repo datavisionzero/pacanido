@@ -7,14 +7,14 @@ import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
-import {LibraryFiles} from './files.jsx';
+import {Catalog} from './catalog.jsx';
 import {Plugins} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
 
 const pages={libraries:'Libraries',users:'Users',providers:'API keys',plugins:'Plugins',system:'System'};
 const sections={
-  libraries:{overview:'Overview',files:'Files',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
+  libraries:{overview:'Overview',catalog:'Catalog',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'Key'},
   plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions',profiles:'Profiles'},
@@ -57,9 +57,12 @@ function Drawer({title,busy,close,notice,tabs,children}){
 }
 /** Resolve the hash route into the list, detail page or drawer that it addresses. */
 function resolve(route,state){
-  const [page='libraries',id,child,...extra]=route.split('/').filter(Boolean);
+  const [routePath,query='']=route.split('?');
+  const [page='libraries',id,child,...extra]=routePath.split('/').filter(Boolean);
   const none={page,valid:false};
-  if(!Object.hasOwn(pages,page)||extra.length)return none;
+  // The catalog has its own pages below the tab: a video, a file or a record, and their edit pages.
+  const catalog=page==='libraries'&&(child==='catalog'||(child==='files'||child==='inventory')&&!extra.length);
+  if(!Object.hasOwn(pages,page)||extra.length&&!catalog)return none;
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
   if(page==='plugins'){
     if(state.readOnly)return none;
@@ -76,8 +79,11 @@ function resolve(route,state){
   const entity=state[page].find(row=>row.id===id);
   if(!entity)return none;
   if(page==='libraries'&&child==='setup')return {page,id,entity,tab:'setup',valid:true,view:'list',drawer:'setup'};
-  const tab=page==='libraries'&&child==='inventory'?'files':child||Object.keys(sections[page])[0];
+  const tab=catalog?'catalog':child||Object.keys(sections[page])[0];
   if(!Object.hasOwn(sections[page],tab))return none;
+  if(catalog){
+    try{return {page,id,entity,tab,valid:true,view:'page',query,catalogPath:child==='catalog'?extra.map(decodeURIComponent):['files']};}catch{return none;}
+  }
   return detailPages.has(page)?{page,id,entity,tab,valid:true,view:'page'}:{page,id,entity,tab,valid:true,view:'list',drawer:'edit'};
 }
 function isPageRoute(hash){
@@ -148,7 +154,7 @@ function Console(){
   function closeMenu(){setMenuOpen(false);menuButton.current?.focus();}
   const props={state,api,run,report,busy};
   const tabsFor=(base,current)=>sections[page]&&<Tabs label={entity?entity.name+' sections':pages[page]+' sections'} current={current}
-    items={Object.entries(sections[page]).filter(([slug])=>!(state.readOnly&&page==='libraries'&&slug==='files')).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
+    items={Object.entries(sections[page]).filter(([slug])=>!(state.readOnly&&page==='libraries'&&slug==='catalog')).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
   const access=entity&&page==='libraries'&&<AccessList lib={entity} state={state}
     save={async(kind,account,value)=>{
       try{await api('libraries/'+id+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'});report('Access updated.');await refresh();}
@@ -189,7 +195,8 @@ function Console(){
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
-      <div className={'stack'+(tab==='files'?' files-stack':'')}>{{overview:<Overview state={state} lib={entity}/>,files:state.readOnly?<p className="callout">File inspection is available to administrators.</p>:<LibraryFiles key={id} lib={entity} api={api} onChanged={refresh} report={report}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
+      <div className={'stack'+(tab==='catalog'?' catalog-stack':'')}>{{overview:<Overview state={state} lib={entity}/>,catalog:state.readOnly?<p className="callout">The catalog is available to administrators.</p>:
+          <Catalog key={id} lib={entity} api={api} path={view.catalogPath} query={view.query} onChanged={refresh} report={report}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
         plugins:<LibraryPlugins key={id} {...props} lib={entity}/>,
         access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
     return <>

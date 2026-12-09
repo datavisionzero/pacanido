@@ -9,7 +9,10 @@ const paths={
   settings:'M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0',
   trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   power:'M12 2v10M7 5a8 8 0 1 0 10 0', scan:'M4 11a8 8 0 1 1 2 7M4 4v7h7',
-  next:'m9 5 7 7-7 7', back:'m15 5-7 7 7 7', menu:'M3 6h18M3 12h18M3 18h18', edit:'M4 16v4h4L20 8l-4-4z', copy:'M9 9h11v11H9zM5 15H4V4h11v1'
+  next:'m9 5 7 7-7 7', back:'m15 5-7 7 7 7', menu:'M3 6h18M3 12h18M3 18h18', edit:'M4 16v4h4L20 8l-4-4z', copy:'M9 9h11v11H9zM5 15H4V4h11v1',
+  up:'m6 15 6-6 6 6', down:'m6 9 6 6 6-6', lock:'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4', unlock:'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.6-1.7',
+  video:'M3 6h13v12H3zM16 10l5-3v10l-5-3', image:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01', person:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 21a7 7 0 0 1 14 0',
+  tag:'M3 12V4h8l10 10-8 8zM7.5 8h.01', link:'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1', hand:'M7 11V6a1.5 1.5 0 0 1 3 0v4m0-1V4.5a1.5 1.5 0 0 1 3 0V10m0-4.5a1.5 1.5 0 0 1 3 0V11m0-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7 6 6 0 0 1-5-3l-3-5a1.5 1.5 0 0 1 2.5-1.6L7 14'
 };
 
 export function Glyph({icon}){
@@ -87,7 +90,7 @@ export function formatDate(seconds,withTime=true){
 /** The error for a failed response. A proxy error page is not JSON, so the status keeps the message meaningful. */
 export async function failure(response){
   const problem=response.headers.get('Content-Type')?.includes('json')?await response.json().catch(()=>null):null;
-  return Object.assign(new Error(problem?.message??'Request failed ('+response.status+').'),{status:response.status,code:problem?.code});
+  return Object.assign(new Error(problem?.message??'Request failed ('+response.status+').'),{status:response.status,code:problem?.code,field:problem?.field});
 }
 
 export function onSubmit(handler){return event=>{event.preventDefault();handler(new FormData(event.currentTarget),event.currentTarget);};}
