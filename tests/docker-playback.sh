@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.13}
+image=${1:-pacanido:0.1.0-rc.14}
 container=$(docker run -d --rm -p 127.0.0.1::8080 -v "${PACANIDO_TEST_MEDIA:-$PWD/samples/library}:/media:ro" "$image")
 trap 'docker stop "$container" >/dev/null' EXIT
 PACANIDO_BASE_URL=http://$(docker port "$container" 8080/tcp)

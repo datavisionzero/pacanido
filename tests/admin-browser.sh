@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 . "$(dirname "$0")/lib.sh"
-s=$(docker run --rm -d -e PACANIDO_DEMO_ADMIN_PREVIEW=true -p 127.0.0.1::8080 -v "$PWD/samples/library:/media:ro" "${1:-pacanido:0.1.0-rc.13}")
+s=$(docker run --rm -d -e PACANIDO_DEMO_ADMIN_PREVIEW=true -p 127.0.0.1::8080 -v "$PWD/samples/library:/media:ro" "${1:-pacanido:0.1.0-rc.14}")
 trap 'docker stop "$s" >/dev/null' EXIT
 PACANIDO_BASE_URL=http://$(docker port "$s" 8080/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')

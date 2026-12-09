@@ -2,7 +2,7 @@
 # Verify web sessions through a TLS-terminating proxy with a locally trusted test certificate.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.13}
+image=${1:-pacanido:0.1.0-rc.14}
 work=$(mktemp -d)
 network=$(docker network create "pacanido-https-$(basename "$work")")
 proxy=
