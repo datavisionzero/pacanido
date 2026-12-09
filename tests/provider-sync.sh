@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test the exact release binaries against an isolated database using the host .NET 10 runtime.
 set -eu
-image=${1:-pacanido:0.1.0-rc.12}
+image=${1:-pacanido:0.1.0-rc.13}
 work=$(mktemp -d)
 container=$(docker create "$image")
 cleanup() {
