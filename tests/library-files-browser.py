@@ -5,6 +5,7 @@ import time
 import urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from current_chrome import like_current_chrome
 
 base = os.environ["PACANIDO_BASE_URL"]
 password = os.environ["PACANIDO_TEST_PASSWORD"]
@@ -59,7 +60,7 @@ artifacts = Path(os.environ.get("PACANIDO_BROWSER_ARTIFACTS", "/artifacts"))
 artifacts.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
-    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    page = like_current_chrome(browser.new_page(viewport={"width": 1440, "height": 1000}))
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(base)

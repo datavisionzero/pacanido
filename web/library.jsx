@@ -34,7 +34,7 @@ export function AccessList({lib,state,save}) {
 
 function AccessRow({row,kind,value,save}){
   const [current,setCurrent]=useState(value);
-  useEffect(()=>setCurrent(value),[value]);
+  useEffect(()=>{setCurrent(value);},[value]);
   async function choose(level){
     setCurrent(level);
     try{await save(kind,row.id,level);}catch{setCurrent(value);}

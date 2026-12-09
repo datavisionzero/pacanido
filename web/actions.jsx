@@ -44,7 +44,7 @@ function revealCurrent(nav){
 }
 export function Tabs({label,items,current}){
   const nav=useRef(null);
-  useEffect(()=>revealCurrent(nav.current),[current]);
+  useEffect(()=>{revealCurrent(nav.current);},[current]);
   return <nav className="tabs" aria-label={label} ref={nav}>{items.map(([href,name,key])=>
     <a key={key} href={href} aria-current={current===key?'page':undefined}>{name}</a>)}</nav>;
 }
