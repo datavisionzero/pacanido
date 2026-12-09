@@ -73,9 +73,13 @@ This creates an isolated container with a temporary writable layer and the sampl
 
 On a dedicated demo server, set `PACANIDO_DEMO_ADMIN_PREVIEW=true` to let the active demo account view the administration console. This exposes the server-wide status, including account names, folder paths and processing errors, to demo visitors. The console offers a one-click demo login. Administrator privileges are still required for configuration changes.
 
+## Browse and edit the catalog
+
+Open a library in the administration console and select **Catalog**. The list shows the videos together with every media file that has no video yet. Filter by videos, files without a video, unplayable entries, locked videos or videos without an owner, and search titles, file names, paths and hashes. Each video, file, person, studio, category, genre, tag and source has a read-only page; **Edit metadata** or **Edit** opens a separate form. Saving keeps the video's owner and locks the video by default, so plugins and API keys do not overwrite the correction. A file without a video can become a new video or a version of an existing one.
+
 ## Browse and clean up library files
 
-Open a library in the administration console and select **Files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.
+Open a library in the administration console and select **Catalog**, then **All files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.
 
 **Clean up missing files** previews obsolete database entries before asking for confirmation. Cleanup only removes confirmed-missing, unassigned entries without protected references or playback data. Unavailable folders and scans in progress block their entries from cleanup. If the candidates change, refresh the preview before confirming. Source files on the media share are never deleted. This is a manual operation; updating the server does not run cleanup.
 

@@ -125,31 +125,45 @@ static class Artwork
         app.MapPost(root + "/videos/{video}/previews", (HttpContext ctx, string library, string video, CancellationToken cancel) => Upload(ctx, library, video, null, cancel));
         app.MapPost(root + "/people/{person}/portrait", (HttpContext ctx, string library, string person, CancellationToken cancel) => Upload(ctx, library, null, person, cancel));
         app.MapPost(root + "/staged", (HttpContext ctx, string library, CancellationToken cancel) => Upload(ctx, library, null, null, cancel));
-        app.MapGet("/api/media/libraries/{library}/previews/{id}", async (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
+        app.MapGet("/api/media/libraries/{library}/previews/{id}", (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
         {
             using var db = store.Open();
             Access.Library(ctx, db, library);
-            var row = db.Rows("SELECT p.id,p.format FROM previews p JOIN videos v ON v.id=p.video WHERE p.id=$id AND v.library=$lib UNION ALL SELECT a.id,a.format FROM portraits a JOIN records r ON r.id=a.person WHERE a.id=$id AND r.library=$lib",
-                ("id", id), ("lib", library)).FirstOrDefault() ?? throw new ApiError(404, "unknown_image", "Image was not found.");
-            if (size is not (null or 320 or 1280)) throw new ApiError(400, "invalid_size", "Select 320, 1280 or original.", "size");
-            var path = Path.GetFullPath(Path.Combine(directory, (string)row["id"]!));
-            var mime = "image/" + row["format"];
-            if (size != null)
-            {
-                var cached = path + "-" + size + ".png";
-                if (!File.Exists(cached))
-                {
-                    var temp = cached + "-" + Guid.NewGuid() + ".png";
-                    try
-                    {
-                        await Tool("ffmpeg", ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", Demuxer((string)row["format"]!), "-i", path, "-vf", $"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease", "-threads", "1", "-frames:v", "1", temp], cancel);
-                        try { File.Move(temp, cached); } catch (IOException) when (File.Exists(cached)) { }
-                    }
-                    finally { File.Delete(temp); }
-                }
-                path = cached; mime = "image/png";
-            }
-            return Results.File(path, mime, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue("\"" + id + "-" + size + "\""));
+            return Serve(db, library, id, size, cancel);
         });
+        // The admin console shows covers and portraits without a library grant.
+        app.MapGet("/admin/libraries/{library}/previews/{id}", (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
+        {
+            using var db = store.Open();
+            Access.User(ctx, db, true);
+            return Serve(db, library, id, size, cancel);
+        });
+    }
+
+    /// <summary>A preview image or portrait of the library, at its original size or scaled to 320 or 1280 pixels.</summary>
+    static async Task<IResult> Serve(Microsoft.Data.Sqlite.SqliteConnection db, string library, string id, int? size, CancellationToken cancel)
+    {
+        var directory = Path.Combine(Server.DataDirectory, "assets");
+        var row = db.Rows("SELECT p.id,p.format FROM previews p JOIN videos v ON v.id=p.video WHERE p.id=$id AND v.library=$lib UNION ALL SELECT a.id,a.format FROM portraits a JOIN records r ON r.id=a.person WHERE a.id=$id AND r.library=$lib",
+            ("id", id), ("lib", library)).FirstOrDefault() ?? throw new ApiError(404, "unknown_image", "Image was not found.");
+        if (size is not (null or 320 or 1280)) throw new ApiError(400, "invalid_size", "Select 320, 1280 or original.", "size");
+        var path = Path.GetFullPath(Path.Combine(directory, (string)row["id"]!));
+        var mime = "image/" + row["format"];
+        if (size != null)
+        {
+            var cached = path + "-" + size + ".png";
+            if (!File.Exists(cached))
+            {
+                var temp = cached + "-" + Guid.NewGuid() + ".png";
+                try
+                {
+                    await Tool("ffmpeg", ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", Demuxer((string)row["format"]!), "-i", path, "-vf", $"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease", "-threads", "1", "-frames:v", "1", temp], cancel);
+                    try { File.Move(temp, cached); } catch (IOException) when (File.Exists(cached)) { }
+                }
+                finally { File.Delete(temp); }
+            }
+            path = cached; mime = "image/png";
+        }
+        return Results.File(path, mime, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue("\"" + id + "-" + size + "\""));
     }
 }

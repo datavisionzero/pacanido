@@ -5,6 +5,27 @@ static class VideoLifecycle
     static long Version(SqliteConnection db, string library, string id) =>
         (long)(db.Rows("SELECT revision FROM videos WHERE library=$lib AND id=$id", ("lib", library), ("id", id)).FirstOrDefault()?["revision"]
                ?? throw new ApiError(404, "unknown_video", "Video was not found."));
+    /// <summary>
+    /// Deletes a video with its personal data inside the caller's transaction and returns the preview images to
+    /// delete after the commit. Its files stay in the inventory without a video.
+    /// </summary>
+    public static List<string> Remove(SqliteConnection db, string id)
+    {
+        var previews = db.Rows("SELECT id FROM previews WHERE video=$id", ("id", id)).Select(r => (string)r["id"]!).ToList();
+        db.Run("""
+            UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
+            DELETE FROM entries WHERE video=$id;
+            DELETE FROM feedback WHERE subject=$id;
+            DELETE FROM intervals WHERE file IN(SELECT id FROM files WHERE video=$id);
+            DELETE FROM playback WHERE file IN(SELECT id FROM files WHERE video=$id);
+            DELETE FROM progress WHERE file IN(SELECT id FROM files WHERE video=$id);
+            UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE video=$id;
+            DELETE FROM previews WHERE video=$id;
+            DELETE FROM videos WHERE id=$id
+            """, ("id", id));
+        return previews;
+    }
+
     public static void Map(WebApplication app, Database store)
     {
         const string root = "/api/provider/libraries/{library}/videos/{id}";
@@ -15,20 +36,9 @@ static class VideoLifecycle
             var provider = Access.Library(ctx, db, library, true, true);
             Metadata.Match(ctx, Version(db, library, id));
             Ownership.Require(db, library, id, provider, locked: Ownership.LockParameter(ctx));
-            var previews = db.Rows("SELECT id FROM previews WHERE video=$id", ("id", id));
-            db.Run("""
-                UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
-                DELETE FROM entries WHERE video=$id;
-                DELETE FROM feedback WHERE subject=$id;
-                DELETE FROM intervals WHERE file IN(SELECT id FROM files WHERE video=$id);
-                DELETE FROM playback WHERE file IN(SELECT id FROM files WHERE video=$id);
-                DELETE FROM progress WHERE file IN(SELECT id FROM files WHERE video=$id);
-                UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE video=$id;
-                DELETE FROM previews WHERE video=$id;
-                DELETE FROM videos WHERE id=$id
-                """, ("id", id));
+            var previews = Remove(db, id);
             tx.Commit();
-            foreach (var row in previews) Artwork.Delete((string)row["id"]!);
+            foreach (var preview in previews) Artwork.Delete(preview);
             return Results.NoContent();
         });
         app.MapPost(root + "/merge", (HttpContext ctx, string library, string id, MergeInput input) =>

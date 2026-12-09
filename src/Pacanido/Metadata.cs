@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 static class Metadata
 {
     static readonly string[] Kinds = ["people", "studios", "sources", "genres", "tags", "categories"];
-    static void Kind(string kind)
+    public static void Kind(string kind)
     {
         if (!Kinds.Contains(kind)) throw new ApiError(404, "unknown_kind", "Unknown catalog record type.");
     }
@@ -68,7 +68,7 @@ static class Metadata
             throw new ApiError(409, "duplicate_name", "The name is already in use.", "name");
         return fields;
     }
-    static Dictionary<string, object?> Find(SqliteConnection db, string lib, string kind, string id) =>
+    public static Dictionary<string, object?> Find(SqliteConnection db, string lib, string kind, string id) =>
         db.Rows("SELECT * FROM records WHERE library=$lib AND kind=$kind AND id=$id", ("lib", lib), ("kind", kind), ("id", id)).FirstOrDefault()
         ?? throw new ApiError(404, "record_missing", "Catalog record was not found.");
     public static void Match(HttpContext ctx, long revision)
@@ -76,7 +76,7 @@ static class Metadata
         if (!ctx.Request.Headers.ContainsKey("If-Match")) throw new ApiError(428, "revision_required", "Supply the record ETag in If-Match.");
         if (ctx.Request.Headers.IfMatch.ToString() != "\"" + revision + "\"") throw new ApiError(412, "stale_revision", "The record has changed.");
     }
-    static JsonObject Represent(Dictionary<string, object?> row)
+    public static JsonObject Represent(Dictionary<string, object?> row)
     {
         var obj = JsonNode.Parse((string)row["data"]!)!.AsObject();
         obj["id"] = (string)row["id"]!;
@@ -236,22 +236,32 @@ static class Metadata
             using var tx = db.BeginTransaction();
             Access.Library(ctx, db, library, true, true);
             Match(ctx, (long)Find(db, library, kind, id)["revision"]!);
-            if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
-                throw new ApiError(409, "category_has_children", "Move or delete the subcategories first.");
-            var portraits = db.Rows("SELECT id FROM portraits WHERE person=$id", ("id", id));
-            var unlinked = db.Rows("SELECT DISTINCT video FROM associations WHERE record=$id", ("id", id));
-            db.Run("""
-                UPDATE records SET data=json_remove(data,'$.ownerPersonId'),revision=revision+1 WHERE kind='studios' AND library=$lib AND json_extract(data,'$.ownerPersonId')=$id;
-                UPDATE videos SET data=json_remove(data,'$.sourceId'),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
-                DELETE FROM feedback WHERE subject=$id;
-                DELETE FROM associations WHERE record=$id;
-                DELETE FROM records WHERE id=$id
-                """, ("lib", library), ("id", id));
-            // Videos that lost the association changed as well; publish them to the sync journal.
-            foreach (var video in unlinked) db.Run("UPDATE videos SET revision=revision+1 WHERE id=$id", ("id", video["video"]));
+            var portraits = Remove(db, library, id);
             tx.Commit();
-            foreach (var portrait in portraits) Artwork.Delete((string)portrait["id"]!);
+            foreach (var portrait in portraits) Artwork.Delete(portrait);
             return Results.NoContent();
         });
+    }
+
+    /// <summary>
+    /// Deletes a record inside the caller's transaction and returns the portrait images to delete after the commit.
+    /// Its associations and references go with it; the videos and records that referred to it are kept.
+    /// </summary>
+    public static List<string> Remove(SqliteConnection db, string library, string id)
+    {
+        if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
+            throw new ApiError(409, "category_has_children", "Move or delete the subcategories first.");
+        var portraits = db.Rows("SELECT id FROM portraits WHERE person=$id", ("id", id)).Select(r => (string)r["id"]!).ToList();
+        var unlinked = db.Rows("SELECT DISTINCT video FROM associations WHERE record=$id", ("id", id));
+        db.Run("""
+            UPDATE records SET data=json_remove(data,'$.ownerPersonId'),revision=revision+1 WHERE kind='studios' AND library=$lib AND json_extract(data,'$.ownerPersonId')=$id;
+            UPDATE videos SET data=json_remove(data,'$.sourceId'),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
+            DELETE FROM feedback WHERE subject=$id;
+            DELETE FROM associations WHERE record=$id;
+            DELETE FROM records WHERE id=$id
+            """, ("lib", library), ("id", id));
+        // Videos that lost the association changed as well; publish them to the sync journal.
+        foreach (var video in unlinked) db.Run("UPDATE videos SET revision=revision+1 WHERE id=$id", ("id", video["video"]));
+        return portraits;
     }
 }

@@ -62,6 +62,7 @@ export function Overview({state,lib}) {
       <div><dt>Files assigned</dt><dd>{lib.assigned} <small>of {lib.discovered}</small></dd></div>
       <div><dt>Catalog videos</dt><dd>{lib.videoCount}</dd></div>
     </dl>
+    <p className="overview-links"><a href={"#libraries/"+lib.id+"/catalog"}>Browse videos &amp; files</a>{lib.discovered>lib.assigned&&<> · <a href={"#libraries/"+lib.id+"/catalog?filter=unassigned"}>{lib.discovered-lib.assigned} without video</a></>}</p>
     {lib.discovered>lib.assigned&&!lib.pluginCount&&<p className="callout">{lib.discovered-lib.assigned} discovered {lib.discovered-lib.assigned===1?'file is':'files are'} not assigned to a video yet. The file name plugin creates videos from folder and file names; other plugins and API keys add richer metadata. <a href={'#libraries/'+lib.id+'/plugins'}>Set up plugins</a></p>}
     {lib.unowned>0&&<p className="hint">{lib.unowned} {lib.unowned===1?'video has':'videos have'} no owner. <a href={'#libraries/'+lib.id+'/plugins'}>Hand them to a plugin</a></p>}
     <section className="group"><div className="heading"><h2>Media folders</h2><a href={'#libraries/'+lib.id+'/folders'}>Manage folders</a></div>

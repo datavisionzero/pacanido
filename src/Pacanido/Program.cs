@@ -132,6 +132,7 @@ PluginAdmin.Map(app, store);
 Folders.Map(app, store);
 MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);
+AdminCatalog.Map(app, store);
 Processing.Map(app, store);
 Accounts.Map(app, store);
 Pairing.Map(app, store);
