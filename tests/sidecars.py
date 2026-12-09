@@ -7,10 +7,9 @@ def check(base,library,token,api):
     root="/api/provider/libraries/"+library
     directory=Path(__file__).resolve().parents[1]/"samples/library"
     document=json.loads((directory/"signal.pacanido.json").read_text())
-    profile=document["providerProfileId"]
     plan={"document":document,"assets":{},"versions":{}}
     for asset in ["artwork/operator.png","artwork/signal.jpg"]:
-        req=Request(base+root+"/staged?providerProfileId="+profile,data=(directory/asset).read_bytes(),headers={"Authorization":"Bearer "+token})
+        req=Request(base+root+"/staged",data=(directory/asset).read_bytes(),headers={"Authorization":"Bearer "+token})
         with urlopen(req) as response: plan["assets"][asset]=json.load(response)["id"]
     # Simulate an operator explicitly accepting unmatched versions at this destination.
     plan["acceptMissing"]=True

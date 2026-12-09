@@ -9,10 +9,10 @@ const lists={
     columns:[['Role',row=>row.admin?<Badge tone="accent">Administrator</Badge>:<Badge>Member</Badge>],
       ['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>]],
     menu:[['/details','Account','settings'],['/permissions','Edit role','role'],['/recovery','Recover account','key']]},
-  providers:{title:'Providers',name:'Provider',add:'Add provider',empty:'No providers yet.',
+  providers:{title:'API keys',name:'Name',add:'Add API key',empty:'No API keys yet. An API key lets a script or agent read and write metadata.',
     columns:[['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>],
       ['Last used',row=>row.lastUsed?formatDate(row.lastUsed,false):'Never']],
-    menu:[['','Overview','next'],['/keys','API keys','key']]}
+    menu:[['','Overview','next'],['/keys','Key','key']]}
 };
 
 export function Directory({page,state,selected}){

@@ -16,9 +16,6 @@ library=api(base,"/admin/libraries","POST",{"name":"Sidecar test","folders":["/m
 provider=api(base,"/admin/providers","POST",{"name":"Sidecars"},admin)
 api(base,f"/admin/libraries/{library}/grants/provider/"+provider["id"],"PUT",{"enabled":True,"writable":True},admin)
 prefix="/api/provider/libraries/"+library
-profile="org.pacanido.signal"
-api(base,prefix+"/profiles/"+profile,"PUT",{"labels":{}},provider["token"])
-api(base,prefix+"/profile","PUT",{"providerProfileId":profile},provider["token"])
 env={**os.environ,"PACANIDO_PROVIDER_KEY":provider["token"]}
 with tempfile.TemporaryDirectory() as tmp:
     cache=Path(tmp)/"plan.json"

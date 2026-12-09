@@ -16,7 +16,6 @@ fun main(args:Array<String>) {
         val file=client.request("GET",root+"/files?oshash="+env("OSHASH")).jsonArray.single()
         client.request("POST",root+"/videos",buildJsonObject {
             put("title","SDK sample")
-            put("providerProfileId",env("PROFILE"))
             putJsonArray("files") { addJsonObject { put("id",file.id()); put("revision",file.jsonObject.getValue("revision")) } }
         })
     } else {

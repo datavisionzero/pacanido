@@ -7,9 +7,19 @@
     "schemaVersion": {
       "const": "1"
     },
+    "profileId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Profile of the exporting library, from the profile catalog."
+    },
+    "profileRevision": {
+      "type": "integer",
+      "minimum": 1
+    },
     "providerProfileId": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Name of profileId in exports made before 0.1.0-rc.12; still accepted on import."
     },
     "providerProfileRevision": {
       "type": "integer",
@@ -81,10 +91,27 @@
   },
   "required": [
     "schemaVersion",
-    "providerProfileId",
-    "providerProfileRevision",
     "video",
     "versions"
+  ],
+  "oneOf": [
+    {
+      "required": [
+        "profileId",
+        "profileRevision"
+      ]
+    },
+    {
+      "required": [
+        "providerProfileId",
+        "providerProfileRevision"
+      ],
+      "not": {
+        "required": [
+          "profileId"
+        ]
+      }
+    }
   ],
   "additionalProperties": false,
   "$defs": {

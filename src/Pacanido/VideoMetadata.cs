@@ -9,7 +9,8 @@ static class VideoMetadata
         Profiles.CheckCodes(db, library, "videos", body, fields);
         foreach (var (key, node) in body)
         {
-            if (key is "providerProfileId" or "files") continue;
+            if (key is "files" or "locked" or "takeover") continue;
+            if (key == "providerProfileId") throw Profiles.Removed();
             bool known = key is "title" or "description" or "recordedOn" or "publishedOn" or "sourceId" or "sourceUrl" or "externalId1" or "externalId2"
                 || Enumerable.Range(1, 5).Any(i => key == "customString" + i || key == "customBoolean" + i || key == "customInteger" + i);
             if (!known) throw new ApiError(400, "invalid_field", "Unknown or read-only video field.", key);
@@ -50,6 +51,8 @@ static class VideoMetadata
                 fields["title"] = (string)row["title"]!;
                 fields["createdAt"] = (string)row["createdAt"]!;
                 fields["revision"] = (long)row["revision"]!;
+                fields["owner"] = Ownership.Owner(db, (string?)row["owner"]);
+                fields["locked"] = (long)row["locked"]! != 0;
                 fields["previewImages"] = System.Text.Json.JsonSerializer.SerializeToNode(db.Rows("SELECT id,format,width,height,size,origin,sourceFile FROM previews WHERE video=$id ORDER BY origin='uploaded' DESC,rowid", ("id", id)));
                 fields["primaryPreviewImageId"] = (string?)db.Rows("SELECT preview FROM covers WHERE video=$id", ("id", id)).FirstOrDefault()?["preview"];
                 fields["associations"] = System.Text.Json.JsonSerializer.SerializeToNode(db.Rows("SELECT record AS recordId,role,sortOrder FROM associations WHERE video=$id ORDER BY role,sortOrder IS NULL,sortOrder,record", ("id", id)));
@@ -61,28 +64,30 @@ static class VideoMetadata
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, (string?)body["providerProfileId"]);
+            var provider = Access.Library(ctx, db, library, true, true);
             var row = Video(db, library, id);
             Metadata.Match(ctx, (long)row["revision"]!);
+            // A takeover adopts the current metadata and applies the change; the caller becomes the owner.
+            var (takeover, locked) = Ownership.Statement(body);
+            Ownership.Require(db, library, id, provider, takeover, locked);
             var fields = JsonNode.Parse((string)row["data"]!)!.AsObject();
             fields["title"] = (string)row["title"]!;
             if (body.ContainsKey("files")) throw new ApiError(400, "invalid_field", "Use file assignment to change versions.", "files");
             Validate(db, library, body, fields);
             // Like record edits: a dry run reports validity, and a real edit returns the new ETag for the next If-Match.
             if (validateOnly == true) return Results.Ok(new { valid = true });
-            db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data WHERE id=$id", ("id", id), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()));
+            db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data,owner=$owner,locked=coalesce($locked,locked) WHERE id=$id",
+                ("id", id), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()), ("owner", provider), ("locked", locked));
             tx.Commit();
             ctx.Response.Headers.ETag = "\"" + ((long)row["revision"]! + 1) + "\"";
             return Results.NoContent();
         });
-        app.MapMethods(root + "/associations/{record}", ["PUT", "DELETE"], (HttpContext ctx, string library, string id, string record, string providerProfileId, string? role, int? sortOrder) =>
+        app.MapMethods(root + "/associations/{record}", ["PUT", "DELETE"], (HttpContext ctx, string library, string id, string record, string? role, int? sortOrder) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, providerProfileId);
-            var revision = (long)Video(db, library, id)["revision"]!;
+            var provider = Access.Library(ctx, db, library, true, true);
+            var revision = Ownership.Require(db, library, id, provider, locked: Ownership.LockParameter(ctx));
             Metadata.Match(ctx, revision);
             var target = db.Rows("SELECT kind FROM records WHERE library=$lib AND id=$id", ("lib", library), ("id", record)).FirstOrDefault();
             if (target == null || (string)target["kind"]! == "sources") throw new ApiError(400, "invalid_target", "Select a related record in this library.", "record");
@@ -92,7 +97,7 @@ static class VideoMetadata
             var sql = ctx.Request.Method == "DELETE" ? "DELETE FROM associations WHERE video=$video AND record=$record AND role=$role" :
                 "INSERT INTO associations VALUES($video,$record,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort WHERE sortOrder IS NOT $sort";
             if (db.Run(sql, ("video", id), ("record", record), ("role", role ?? ""), ("sort", sortOrder)) != 0)
-                db.Run("UPDATE videos SET revision=$revision WHERE id=$id", ("id", id), ("revision", ++revision));
+                db.Run("UPDATE videos SET revision=$revision,locked=coalesce($locked,locked) WHERE id=$id", ("id", id), ("revision", ++revision), ("locked", Ownership.LockParameter(ctx)));
             tx.Commit();
             ctx.Response.Headers.ETag = "\"" + revision + "\"";
             return Results.NoContent();

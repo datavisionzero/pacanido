@@ -59,7 +59,8 @@ static class Admin
             {
                 readOnly,
                 libraries = db.Rows("""
-                    SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
+                    SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,l.profile AS profileId,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,
+                    (SELECT count(*) FROM videos WHERE library=l.id AND owner IS NULL) AS unowned,(SELECT count(*) FROM libraryPlugins WHERE library=l.id) AS pluginCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
                     (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.video IS NOT NULL) AS assigned,
                     (SELECT count(DISTINCT f.video) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.analysis IS NOT NULL AND NOT f.missing AND d.reachable) AS playable
                     FROM libraries l
@@ -70,6 +71,7 @@ static class Admin
                 demoSettings = db.Rows("SELECT user,interval,nextReset FROM demo").FirstOrDefault(),
                 providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers WHERE id NOT IN(SELECT provider FROM plugins) ORDER BY name"),
                 folders,
+                profiles = db.Rows("SELECT id,name FROM profiles ORDER BY name COLLATE NOCASE"),
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],
                 errors = readOnly ? [] : db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
                 worker = db.Rows("SELECT paused,concurrency FROM worker")[0],

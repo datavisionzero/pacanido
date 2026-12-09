@@ -9,16 +9,20 @@ function IssuedKey({token}){
     }}/></div></div>;
 }
 
-export function NewProvider({api,run}){
+export function NewProvider({state,api,run}){
   const [issued,setIssued]=useState(null);
   if(issued)return <><IssuedKey token={issued.token}/>
-    <div className="actions"><Button primary icon="next" label="Open provider" href={'#providers/'+issued.id}/></div></>;
+    <div className="actions"><Button primary icon="next" label="Open API key" href={'#providers/'+issued.id}/></div></>;
   return <form onSubmit={event=>{
     event.preventDefault();
-    const name=new FormData(event.currentTarget).get('name');
-    run(async()=>setIssued(await api('providers','POST',{name})),'Provider created.');
+    const form=new FormData(event.currentTarget);
+    const libraries=state.libraries.filter(l=>form.get('lib-'+l.id)!=='none').map(l=>({id:l.id,writable:form.get('lib-'+l.id)==='write'}));
+    run(async()=>setIssued(await api('providers','POST',{name:form.get('name'),libraries})),'API key created.');
   }}>
-    <label>Provider name<input required name="name"/><small>For example the name of the metadata agent or script.</small></label>
+    <label>Name<input required name="name"/><small>For example the name of the script or agent that uses the key.</small></label>
+    {state.libraries.length>0&&<fieldset className="options"><legend>Libraries</legend>
+      {state.libraries.map(l=><label key={l.id}>{l.name}<select name={'lib-'+l.id} defaultValue="write"><option value="none">No access</option><option value="read">Read</option><option value="write">Read and write</option></select></label>)}
+      <small>Videos the key creates belong to it. It changes videos of other owners only when it takes them over explicitly.</small></fieldset>}
     <Button primary icon="key" label="Issue API key"/>
   </form>;
 }
@@ -32,16 +36,16 @@ export function Provider({provider,section,api,run}){
       <div><dt>Last used</dt><dd>{provider.lastUsed?formatDate(provider.lastUsed):'Never'}</dd></div>
     </dl>
     {issued&&<IssuedKey token={issued.token}/>}
-    <section className="group danger-zone"><h2>Replace key</h2><p>The current key stops working immediately. Update the provider with the new key afterwards.</p>
+    <section className="group danger-zone"><h2>Replace key</h2><p>The current key stops working immediately. Update the script or agent with the new key afterwards.</p>
       <Button danger icon="key" label="Replace key…" onClick={()=>{
         if(confirm('Replace the current key for '+provider.name+'?'))run(async()=>setIssued(await api(path+'/rotate','POST')),'Key replaced.');
       }}/></section>
   </>;
   return <>
     <dl className="facts"><div><dt>Status</dt><dd>{provider.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>}</dd></div></dl>
-    <section className="group"><h2>{provider.active?'Disable provider':'Enable provider'}</h2>
-      <p>{provider.active?'Requests with this provider\'s API key are rejected while it is disabled.':'Enabling restores the access granted in each library.'}</p>
-      <Button icon="power" label={provider.active?'Disable provider':'Enable provider'} onClick={()=>run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'Provider disabled.':'Provider enabled.')}/>
+    <section className="group"><h2>{provider.active?'Disable API key':'Enable API key'}</h2>
+      <p>{provider.active?'Requests with this key are rejected while it is disabled. Its videos keep their metadata but lose their owner, so plugins can take them over.':'Enabling restores the access granted in each library. Videos it owned before stay without owner until it takes them over again.'}</p>
+      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={()=>{if(!provider.active||confirm('Disable '+provider.name+'? Its videos lose their owner.'))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
     </section>
   </>;
 }

@@ -1,12 +1,14 @@
 import {Badge,Button,formatDate} from './actions.jsx';
 import React,{useEffect,useState} from 'react';
 
-export function Setup({create,mediaRoot='/media'}) {
-  const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState(mediaRoot);
+export function Setup({create,profiles=[],mediaRoot='/media'}) {
+  const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState(mediaRoot), [profile,setProfile]=useState('org.pacanido.standard');
   return <>
     <p className="steps">Step {step} of 3 · {step===1?'Name your library':'Choose a media folder'}</p>
-    <form onSubmit={e=>{e.preventDefault(); if(step===1)setStep(2); else create(name,folder);}}>
-      {step===1?<label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>:
+    <form onSubmit={e=>{e.preventDefault(); if(step===1)setStep(2); else create(name,folder,profile);}}>
+      {step===1?<><label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>
+        {profiles.length>1&&<label>Profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <small>The metadata standard of the library. The standard profile suits most libraries; plugins can bring their own.</small></label>}</>:
       <label>Media folder for {name}<input autoFocus required value={folder} onChange={e=>setFolder(e.target.value)}/><small>Use a path inside the server media mount ({mediaRoot}). More folders can be added later.</small></label>}
       <div className="actions">{step===2&&<Button icon="back" label="Back" type="button" onClick={()=>setStep(1)}/>}
       <Button primary icon={step===1?'next':'save'} label={step===1?'Next':'Create library'}/></div>
@@ -19,13 +21,13 @@ const levels={user:[['none','No access'],['read','Read']],provider:[['none','No 
 export function AccessList({lib,state,save}) {
   return <>{['user','provider'].map(kind=>{
     const users=kind==='user', rows=users?state.users:state.providers, grants=users?state.userGrants:state.grants;
-    return <section key={kind} className="group"><h2>{users?'Users':'Metadata providers'}</h2>
+    return <section key={kind} className="group"><h2>{users?'Users':'API keys'}</h2>
       <p className="hint">{users?'Users with read access can browse and play this library. Administrators need a grant as well.':
-        'Providers with write access can assign discovered files to catalog videos.'}</p>
+        'Scripts and agents with write access create videos and assign discovered files. Plugins are enabled on the Plugins tab.'}</p>
       {rows.length?<div className="access-list">{rows.map(row=>{
         const grant=grants.find(g=>g.id===row.id&&g.library===lib.id);
         return <AccessRow key={row.id} row={row} kind={kind} value={grant?(grant.writable?'write':'read'):'none'} save={save}/>;
-      })}</div>:<p className="empty">No {users?'users':'providers'} yet. <a href={users?'#users/new':'#providers/new'}>{users?'Add user':'Add provider'}</a></p>}
+      })}</div>:<p className="empty">No {users?'users':'API keys'} yet. <a href={users?'#users/new':'#providers/new'}>{users?'Add user':'Add API key'}</a></p>}
     </section>;
   })}</>;
 }
@@ -60,7 +62,8 @@ export function Overview({state,lib}) {
       <div><dt>Files assigned</dt><dd>{lib.assigned} <small>of {lib.discovered}</small></dd></div>
       <div><dt>Catalog videos</dt><dd>{lib.videoCount}</dd></div>
     </dl>
-    {lib.discovered>0&&!lib.playable&&<p className="callout">Discovered files become playable once a metadata provider assigns them to a video. <a href={'#libraries/'+lib.id+'/access'}>Manage provider access</a></p>}
+    {lib.discovered>lib.assigned&&!lib.pluginCount&&<p className="callout">{lib.discovered-lib.assigned} discovered {lib.discovered-lib.assigned===1?'file is':'files are'} not assigned to a video yet. The file name plugin creates videos from folder and file names; other plugins and API keys add richer metadata. <a href={'#libraries/'+lib.id+'/plugins'}>Set up plugins</a></p>}
+    {lib.unowned>0&&<p className="hint">{lib.unowned} {lib.unowned===1?'video has':'videos have'} no owner. <a href={'#libraries/'+lib.id+'/plugins'}>Hand them to a plugin</a></p>}
     <section className="group"><div className="heading"><h2>Media folders</h2><a href={'#libraries/'+lib.id+'/folders'}>Manage folders</a></div>
       {folders.length?<ul className="cards">{folders.map(f=><li key={f.id}><strong className="path">{f.path}</strong>{folderStatus(f)}
         {f.lastSuccessfulScan>0&&<small>Last successful scan · {formatDate(f.lastSuccessfulScan)}</small>}</li>)}</ul>:

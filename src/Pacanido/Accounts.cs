@@ -87,7 +87,12 @@ static class Accounts
         {
             using var db = store.Open();
             Access.User(ctx, db, true);
-            db.Run("UPDATE providers SET active=$active WHERE id=$id", ("active", body.Enabled), ("id", id));
+            using var tx = db.BeginTransaction();
+            if (db.Run("UPDATE providers SET active=$active WHERE id=$id AND id NOT IN(SELECT provider FROM plugins)", ("active", body.Enabled), ("id", id)) == 0)
+                throw new ApiError(404, "unknown_provider", "API key was not found.");
+            // The videos of a disabled key keep their metadata and have no owner; plugins can take them over.
+            if (!body.Enabled) db.Run("UPDATE videos SET owner=NULL WHERE owner=$id", ("id", id));
+            tx.Commit();
             return Results.NoContent();
         });
     }

@@ -7,6 +7,9 @@ using Pacanido.Plugins;
 /// <summary>A match that could not be applied. The message is shown to the administrator.</summary>
 sealed class MatchApplyException(string message) : Exception(message);
 
+/// <summary>A result that the administrator confirms first, because the plugin may not take the video over by itself.</summary>
+sealed class MatchSuggestion(string message) : Exception(message);
+
 /// <summary>
 /// Turns a matcher's result into a sidecar import for the plugin's provider. The import endpoint does the
 /// validation and writes everything in one transaction, so plugins get the same rules as external providers.
@@ -27,7 +30,7 @@ static class PluginMatching
             ["document"] = result.Document.DeepClone(),
             ["confidence"] = result.Confidence == MatchConfidence.Exact ? "exact" : "probable",
             ["note"] = result.Note,
-            ["profile"] = result.ProfileDefinition?.DeepClone(),
+            ["locked"] = result.Locked,
             ["assets"] = assets
         };
     }
@@ -68,8 +71,8 @@ static class PluginMatching
                 }
         }
         var rel = (string)row["rel"]!;
-        return new MediaFileInfo(file, Path.GetFileName(rel), Path.GetDirectoryName(rel), (long)row["size"]!, duration, width, height, hashes,
-            Path.Combine((string)row["path"]!, rel));
+        return new MediaFileInfo(file, Path.GetFileName(rel), Path.GetDirectoryName(rel)?.Replace('\\', '/'), (long)row["size"]!, duration, width, height, hashes,
+            Path.Combine((string)row["path"]!, rel)) { FolderId = (string)row["folder"]! };
     }
 
     static async Task<JsonNode?> Send(HttpClient client, HttpMethod method, string path, HttpContent? content, CancellationToken cancel)
@@ -87,88 +90,118 @@ static class PluginMatching
         return text.Length == 0 ? null : JsonNode.Parse(text);
     }
 
-    /// <summary>Imports a stored result for a file and returns the video it now belongs to.</summary>
-    public static async Task<(string Video, string[] Files)> Apply(PluginHost host, LoadedPlugin plugin, string library, string fileId, JsonObject stored, CancellationToken cancel)
+    /// <summary>
+    /// Decides whether a plugin may write the video without the administrator: its own video, a video handed to
+    /// it, a video without owner (except for the file name plugin), or a video of a plugin with lower priority in
+    /// the library. A locked video is written only when the result states the lock, and only by its owner.
+    /// </summary>
+    public static string? Refusal(SqliteConnection db, LoadedPlugin plugin, string library, string video, bool? locked)
+    {
+        var row = db.Rows("""
+            SELECT v.owner,v.locked,o.id AS ownerPlugin,o.name AS ownerName,pr.name AS keyName,
+            (SELECT priority FROM libraryPlugins WHERE library=$lib AND plugin=o.id) AS ownerPriority,
+            (SELECT priority FROM libraryPlugins WHERE library=$lib AND plugin=$plugin) AS priority,
+            EXISTS(SELECT 1 FROM handovers WHERE video=v.id AND plugin=$plugin) AS handover
+            FROM videos v LEFT JOIN plugins o ON o.provider=v.owner LEFT JOIN providers pr ON pr.id=v.owner WHERE v.id=$id
+            """, ("id", video), ("lib", library), ("plugin", plugin.Id)).Single();
+        var owner = (string?)row["owner"];
+        if ((long)row["locked"]! != 0)
+            return owner == plugin.ProviderId && locked != null ? null : "The video is locked.";
+        if (owner == plugin.ProviderId || (long)row["handover"]! != 0) return null;
+        if (owner == null) return plugin.Builtin ? "The video has no owner; hand it to this plugin to replace its metadata." : null;
+        if (row["ownerPlugin"] is not string other) return "The video belongs to the API key " + row["keyName"] + ".";
+        // A plugin that is not enabled for the library ranks below all others; the file name plugin always ranks last.
+        if (!plugin.Builtin && (row["ownerPriority"] is not long theirs || theirs > (long)row["priority"]!)) return null;
+        return "The video belongs to the plugin " + (row["ownerName"] ?? other) + ", which has the same or a higher priority.";
+    }
+
+    /// <summary>
+    /// Imports a stored result for a file and returns the video it now belongs to with all its files. A result for
+    /// a file of an existing video replaces that video's metadata and makes the plugin its owner. Without
+    /// <paramref name="confirmed"/>, a video the plugin may not take over automatically raises <see cref="MatchSuggestion"/>.
+    /// </summary>
+    public static async Task<(string Video, string[] Files)> Apply(PluginHost host, LoadedPlugin plugin, string library, string fileId, JsonObject stored, CancellationToken cancel, bool confirmed = false)
     {
         var client = plugin.Context?.ProviderApi ?? throw new MatchApplyException("The plugin is not loaded.");
         var doc = (stored["document"] as JsonObject ?? throw new MatchApplyException("The match has no document.")).DeepClone().AsObject();
         var root = "/api/provider/libraries/" + library;
-        string profile;
-        long revision;
+        bool? locked = stored["locked"] is JsonValue lockValue && lockValue.TryGetValue<bool>(out var l) ? l : null;
         using (var db = host.Store.Open())
         {
-            var lib = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault() ?? throw new MatchApplyException("The library no longer exists.");
-            var wanted = Text(doc["providerProfileId"], "providerProfileId");
-            if (lib["profile"] is string current) profile = current;
-            else
-            {
-                profile = wanted ?? throw new MatchApplyException("The library has no provider profile and the match names none.");
-                var known = db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count > 0;
-                if (!known)
-                {
-                    var definition = stored["profile"] as JsonObject ?? throw new MatchApplyException("The profile " + profile + " is not registered on this server.");
-                    await Send(client, HttpMethod.Put, root + "/profiles/" + Uri.EscapeDataString(profile), JsonContent.Create(definition), cancel);
-                }
-                await Send(client, HttpMethod.Put, root + "/profile", JsonContent.Create(new { providerProfileId = profile }), cancel);
-            }
-            if (wanted != null && wanted != profile) throw new MatchApplyException("The match uses profile " + wanted + ", but the library uses " + profile + ".");
-            revision = (long)db.Rows("SELECT revision FROM profiles WHERE id=$id", ("id", profile))[0]["revision"]!;
+            var lib = db.Rows("SELECT l.profile,p.revision FROM libraries l JOIN profiles p ON p.id=l.profile WHERE l.id=$id", ("id", library)).FirstOrDefault()
+                ?? throw new MatchApplyException("The library no longer exists.");
+            var profile = (string)lib["profile"]!;
+            // Results follow the library's profile. One of another profile fits when it uses only standard fields.
+            var wanted = Text(doc["profileId"], "profileId") ?? Text(doc["providerProfileId"], "providerProfileId");
+            if (wanted != null && wanted != profile && Profiles.UsesProfileData(doc))
+                throw new MatchApplyException("The match uses fields of the profile " + wanted + ", but the library uses " + profile + ".");
+            doc.Remove("providerProfileId");
+            doc.Remove("providerProfileRevision");
+            doc["schemaVersion"] = "1";
+            doc["profileId"] = profile;
+            doc["profileRevision"] = (long)lib["revision"]!;
         }
-        doc["schemaVersion"] = "1";
-        doc["providerProfileId"] = profile;
-        if (Integer(doc["providerProfileRevision"], "providerProfileRevision") is not { } given || given > revision) doc["providerProfileRevision"] = revision;
         var video = doc["video"] as JsonObject ?? throw new MatchApplyException("The match has no video.");
         var videoLocal = Text(video["id"], "video.id") ?? "video";
         video["id"] = videoLocal;
 
-        var plan = new JsonObject { ["document"] = doc, ["acceptMissing"] = true };
+        var plan = new JsonObject { ["document"] = doc, ["acceptMissing"] = true, ["replace"] = true };
         var bindings = new JsonObject();
         var planVersions = new JsonObject();
         var assigned = new List<string>();
+        string? target;
         using (var db = host.Store.Open())
         {
-            // Versions are found by hash among the library's present files. The matched file comes first.
+            // Versions are found by hash, or else by their path, among the library's present files. The matched file comes first.
             var self = Describe(db, fileId);
+            var current = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", fileId))[0]["video"];
             var versions = doc["versions"] as JsonArray ?? [];
-            bool Covers(JsonNode? version) => version?["hashes"] is JsonObject h && h.Any(p => p.Value is JsonValue v && v.TryGetValue<string>(out var s) && self.Hashes.GetValueOrDefault(p.Key) == s);
+            bool Covers(JsonNode? version) => version?["hashes"] is JsonObject h && h.Any(p => p.Value is JsonValue v && v.TryGetValue<string>(out var s) && self.Hashes.GetValueOrDefault(p.Key) == s)
+                || (Text(version?["fileName"], "versions.fileName") == self.FileName && (Text(version?["relativeDirectory"], "versions.relativeDirectory") ?? "") == (self.RelativeDirectory ?? "").Replace('\\', '/'));
             if (!versions.Any(Covers))
             {
                 var hashes = new JsonObject();
                 foreach (var key in new[] { "oshash", "sha256" }) if (self.Hashes.TryGetValue(key, out var value)) hashes[key] = value;
-                versions.Add(new JsonObject { ["fileName"] = self.FileName, ["relativeDirectory"] = self.RelativeDirectory ?? "", ["hashes"] = hashes });
+                versions.Insert(0, new JsonObject { ["fileName"] = self.FileName, ["relativeDirectory"] = self.RelativeDirectory ?? "", ["hashes"] = hashes });
             }
             doc["versions"] = versions;
-            var existing = new HashSet<string>();
+            var found = new List<(int Index, string Id, long Revision, string? Video)>();
             for (int i = 0; i < versions.Count; i++)
             {
-                var hashes = versions[i]?["hashes"] as JsonObject;
-                var found = db.Rows("""
+                var version = versions[i];
+                var hashes = version?["hashes"] as JsonObject;
+                var rel = Text(version?["relativeDirectory"], "versions.relativeDirectory") is { Length: > 0 } dir ? dir.TrimEnd('/') + "/" : "";
+                var file = db.Rows("""
                     SELECT f.id,f.revision,f.video FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND NOT f.missing AND NOT d.removed
                     AND (($oshash IS NOT NULL AND f.oshash=$oshash) OR ($sha IS NOT NULL AND f.sha256=$sha)
-                         OR EXISTS(SELECT 1 FROM fileHashes h, json_each($other) o WHERE h.file=f.id AND h.algorithm=o.key AND h.value=o.value))
+                         OR EXISTS(SELECT 1 FROM fileHashes h, json_each($other) o WHERE h.file=f.id AND h.algorithm=o.key AND h.value=o.value)
+                         OR ($name IS NOT NULL AND f.rel=$rel||$name))
                     ORDER BY f.id=$self DESC,f.video IS NULL DESC,f.id LIMIT 1
                     """, ("lib", library), ("oshash", Text(hashes?["oshash"], "versions.hashes.oshash")), ("sha", Text(hashes?["sha256"], "versions.hashes.sha256")), ("self", fileId),
-                    ("other", new JsonObject((hashes ?? []).Where(p => p.Key is not ("oshash" or "sha256")).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString())).FirstOrDefault();
-                if (found == null) continue;
-                if (found["video"] is string owner) existing.Add(owner);
-                else if (!assigned.Contains((string)found["id"]!))
-                {
-                    planVersions[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = (string)found["id"]!, ["revision"] = (long)found["revision"]! };
-                    assigned.Add((string)found["id"]!);
-                }
+                    ("other", new JsonObject((hashes ?? []).Where(p => p.Key is not ("oshash" or "sha256")).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString()),
+                    ("name", Text(version?["fileName"], "versions.fileName")), ("rel", rel)).FirstOrDefault();
+                if (file != null && found.All(f => f.Id != (string)file["id"]!)) found.Add((i, (string)file["id"]!, (long)file["revision"]!, (string?)file["video"]));
             }
-            if (existing.Count > 1) throw new MatchApplyException("The files of this match already belong to different videos.");
-            if (!assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
-            // A video that already has one of the versions receives the others; its metadata stays as it is.
-            if (existing.Count == 1)
+            // The video of the matched file is replaced. An unassigned file joins the video of its other versions, if they have exactly one.
+            var others = found.Where(f => f.Video != null).Select(f => f.Video!).Distinct().ToList();
+            target = current ?? (others.Count == 1 ? others[0] : null);
+            if (target != null)
             {
-                var current = db.Rows("SELECT id,revision FROM videos WHERE id=$id", ("id", existing.First())).Single();
-                bindings[videoLocal] = new JsonObject { ["id"] = (string)current["id"]!, ["revision"] = (long)current["revision"]!, ["action"] = "reuse" };
-                // A reused binding only skips the video's fields; the import would still add credits, links,
-                // images and the cover. Only the files and their sprite sheets are imported.
-                foreach (var key in Kinds.Append("credits").Append("associatedIds").Append("previewImages")) doc.Remove(key);
-                video.Remove("primaryPreviewImageId");
+                var row = db.Rows("SELECT revision,locked FROM videos WHERE id=$id", ("id", target)).Single();
+                if (!confirmed && Refusal(db, plugin, library, target, locked) is { } reason) throw new MatchSuggestion(reason);
+                // The administrator's confirmation keeps a lock that the result does not state.
+                if ((long)row["locked"]! != 0 && locked == null) locked = true;
+                bindings[videoLocal] = new JsonObject { ["id"] = target, ["revision"] = (long)row["revision"]!, ["action"] = "update" };
+                plan["takeover"] = true;
             }
+            if (locked != null) plan["locked"] = locked;
+            // Files of other videos stay where they are.
+            foreach (var (index, id, revision, owner) in found.Where(f => f.Video == null))
+            {
+                planVersions[index.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = id, ["revision"] = revision };
+                assigned.Add(id);
+            }
+            if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
             // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.
             var bound = new Dictionary<string, string>();
             foreach (var kind in Kinds)
@@ -220,7 +253,7 @@ static class PluginMatching
             if (bytes is not { Length: > 0 }) continue;
             try
             {
-                var result = await Send(client, HttpMethod.Post, root + "/staged?providerProfileId=" + Uri.EscapeDataString(profile), new ByteArrayContent(bytes), cancel);
+                var result = await Send(client, HttpMethod.Post, root + "/staged", new ByteArrayContent(bytes), cancel);
                 staged[path] = (string?)result?["id"];
             }
             // An unusable image is left out like a missing one; the metadata is still imported.
@@ -228,9 +261,11 @@ static class PluginMatching
         }
         plan["assets"] = staged;
         var outcome = await Send(client, HttpMethod.Post, root + "/imports", JsonContent.Create(plan), cancel);
-        var videoId = (string?)outcome?["mapping"]?[videoLocal] ?? (string?)bindings[videoLocal]?["id"] ?? throw new MatchApplyException("The import returned no video.");
-        return (videoId, assigned.ToArray());
+        var videoId = (string?)outcome?["mapping"]?[videoLocal] ?? target ?? throw new MatchApplyException("The import returned no video.");
+        using (var db = host.Store.Open())
+            return (videoId, db.Rows("SELECT id FROM files WHERE video=$v", ("v", videoId)).Select(r => (string)r["id"]!).Union(assigned).ToArray());
     }
+
 
     static async Task<byte[]> Download(PluginHost host, Uri url, CancellationToken cancel)
     {
@@ -250,8 +285,6 @@ static class PluginMatching
                 INSERT INTO pluginMatches(plugin,file,state,video,at) VALUES($plugin,$file,'applied',$video,$now)
                 ON CONFLICT(plugin,file) DO UPDATE SET state='applied',video=$video,error=NULL,result=NULL,at=$now
                 """, ("plugin", plugin), ("file", file), ("video", video), ("now", Scanner.Now));
-        // Suggestions of other plugins for these files are settled as well.
-        db.Run("UPDATE pluginMatches SET state='settled',at=$now WHERE state='suggested' AND file IN(SELECT id FROM files WHERE video IS NOT NULL)", ("now", Scanner.Now));
     }
 }
 
@@ -289,7 +322,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
     // Files of the plugin's libraries that are present and finished with the server's own processing.
     const string Ready = """
         FROM files f JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library
-        JOIN providerAccess a ON a.library=l.id AND a.provider=$provider AND a.writable
+        JOIN libraryPlugins lp ON lp.library=l.id AND lp.plugin=$plugin
         WHERE NOT f.missing AND d.reachable AND NOT d.removed AND (f.analysis IS NOT NULL OR f.analysisError IS NOT NULL)
         AND (f.oshash IS NOT NULL OR f.hashError IS NOT NULL) AND (NOT l.sha256 OR f.sha256 IS NOT NULL OR f.shaError IS NOT NULL)
         """;
@@ -302,7 +335,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             List<Dictionary<string, object?>> files;
             using (var db = host.Store.Open())
                 files = db.Rows("SELECT f.id " + Ready + " AND NOT EXISTS(SELECT 1 FROM fileHashes h WHERE h.file=f.id AND h.algorithm=$algorithm) LIMIT 4",
-                    ("provider", plugin.ProviderId), ("algorithm", algorithm.Name));
+                    ("plugin", plugin.Id), ("algorithm", algorithm.Name));
             foreach (var row in files)
             {
                 work = true;
@@ -332,24 +365,36 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         if (plugin.Matchers.Length == 0) return false;
         List<Dictionary<string, object?>> files;
         using (var db = host.Store.Open())
-            files = db.Rows("SELECT f.id,d.library,l.profile " + Ready + """
-                 AND f.video IS NULL AND NOT EXISTS(SELECT 1 FROM pluginMatches m WHERE m.plugin=$plugin AND m.file=f.id)
+        {
+            // The file name plugin waits until every other running matcher of the library has answered for a file.
+            var others = host.Plugins.Where(p => p.Loaded && p.Matchers.Length > 0 && p.Id != plugin.Id && host.Enabled(p.Id)).Select(p => p.Id).ToArray();
+            files = db.Rows("SELECT f.id,d.library,l.profile,f.video " + Ready + """
+                 AND NOT EXISTS(SELECT 1 FROM pluginMatches m WHERE m.plugin=$plugin AND m.file=f.id)
                 AND NOT EXISTS(SELECT 1 FROM json_each($hashes) w WHERE NOT EXISTS(SELECT 1 FROM fileHashes h WHERE h.file=f.id AND h.algorithm=w.value))
+                AND (
+                    (f.video IS NULL AND (NOT $builtin OR NOT EXISTS(SELECT 1 FROM libraryPlugins o JOIN json_each($others) a ON a.value=o.plugin
+                        WHERE o.library=l.id AND NOT EXISTS(SELECT 1 FROM pluginMatches m2 WHERE m2.plugin=o.plugin AND m2.file=f.id))))
+                    OR EXISTS(SELECT 1 FROM handovers h WHERE h.video=f.video AND h.plugin=$plugin AND h.state='pending')
+                    OR (NOT $builtin AND EXISTS(SELECT 1 FROM videos v WHERE v.id=f.video AND NOT v.locked AND v.owner IS NOT $provider AND (v.owner IS NULL
+                        OR (v.owner IN(SELECT provider FROM plugins) AND coalesce((SELECT o.priority FROM libraryPlugins o JOIN plugins p ON p.id=o.plugin
+                            WHERE o.library=l.id AND p.provider=v.owner),$last+1)>lp.priority)))))
                 ORDER BY f.observed,f.id LIMIT 5
-                """, ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))));
+                """, ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))),
+                ("builtin", plugin.Builtin), ("others", JsonSerializer.Serialize(others)), ("last", FileNames.LastPriority));
+        }
         foreach (var row in files)
         {
             if (!host.Enabled(plugin.Id)) break;
             // An earlier match in this batch may have imported this file as another version of its video.
             using (var db = host.Store.Open())
-                if (db.Rows("SELECT 1 FROM files WHERE id=$id AND video IS NULL AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE plugin=$plugin AND file=$id)",
-                    ("id", row["id"]), ("plugin", plugin.Id)).Count == 0) continue;
-            await Match(plugin, (string)row["id"]!, (string)row["library"]!, (string?)row["profile"], stop);
+                if (db.Rows("SELECT 1 FROM files WHERE id=$id AND video IS $video AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE plugin=$plugin AND file=$id)",
+                    ("id", row["id"]), ("video", row["video"]), ("plugin", plugin.Id)).Count == 0) continue;
+            await Match(plugin, (string)row["id"]!, (string)row["library"]!, (string?)row["profile"], (string?)row["video"], stop);
         }
         return files.Count > 0;
     }
 
-    async Task Match(LoadedPlugin plugin, string fileId, string library, string? profile, CancellationToken stop)
+    async Task Match(LoadedPlugin plugin, string fileId, string library, string? profile, string? video, CancellationToken stop)
     {
         MatchResult? result = null;
         try
@@ -360,7 +405,8 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 timeout.CancelAfter(MatchTimeout);
-                result = await matcher.MatchAsync(new MatchRequest(library, profile, file), timeout.Token);
+                result = await matcher.MatchAsync(new MatchRequest(library, profile, file)
+                    { LibrarySettings = new PluginSettings(host.LibrarySettings(plugin.Id, library)), VideoId = video }, timeout.Token);
                 if (result != null) break;
             }
             using var db2 = host.Store.Open();
@@ -373,7 +419,17 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             Failed(plugin, Short(e));
             return;
         }
-        if (result == null) { Record(plugin.Id, fileId, "none"); return; }
+        if (result == null)
+        {
+            Record(plugin.Id, fileId, "none");
+            // A video handed to the plugin stays as it is when none of its files is recognized; the console reports it.
+            using var db = host.Store.Open();
+            if (video != null) db.Run("""
+                UPDATE handovers SET state='none',at=$now WHERE video=$video AND plugin=$plugin AND state='pending'
+                AND NOT EXISTS(SELECT 1 FROM files f WHERE f.video=$video AND NOT f.missing AND NOT EXISTS(SELECT 1 FROM pluginMatches m WHERE m.plugin=$plugin AND m.file=f.id))
+                """, ("video", video), ("plugin", plugin.Id), ("now", Scanner.Now));
+            return;
+        }
         var stored = PluginMatching.Serialize(result);
         bool autoApply;
         using (var db = host.Store.Open()) autoApply = (long)db.Rows("SELECT autoApply FROM plugins WHERE id=$id", ("id", plugin.Id))[0]["autoApply"]! != 0;
@@ -382,13 +438,23 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
     }
 
     /// <summary>Applies a result and records the outcome. Returns the error message, or null on success.</summary>
-    public static async Task<string?> ApplyStored(PluginHost host, LoadedPlugin plugin, string library, string fileId, JsonObject stored, CancellationToken cancel)
+    public static async Task<string?> ApplyStored(PluginHost host, LoadedPlugin plugin, string library, string fileId, JsonObject stored, CancellationToken cancel, bool confirmed = false)
     {
         try
         {
-            var (video, files) = await PluginMatching.Apply(host, plugin, library, fileId, stored, cancel);
+            var (video, files) = await PluginMatching.Apply(host, plugin, library, fileId, stored, cancel, confirmed);
             using var db = host.Store.Open();
             PluginMatching.Applied(db, plugin.Id, video, files);
+            return null;
+        }
+        // The result waits for the administrator, who can apply it as a takeover.
+        catch (MatchSuggestion e) when (!confirmed)
+        {
+            using var db = host.Store.Open();
+            db.Run("""
+                INSERT INTO pluginMatches(plugin,file,state,result,error,at) SELECT $plugin,$file,'suggested',$result,$note,$now WHERE EXISTS(SELECT 1 FROM files WHERE id=$file)
+                ON CONFLICT(plugin,file) DO UPDATE SET state='suggested',result=$result,error=$note,video=NULL,at=$now
+                """, ("plugin", plugin.Id), ("file", fileId), ("result", stored.ToJsonString()), ("note", e.Message), ("now", Scanner.Now));
             return null;
         }
         // Any failure is recorded against the file, so it is not tried again on every pass.

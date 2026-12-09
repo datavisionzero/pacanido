@@ -127,6 +127,7 @@ app.MapGet("/api/discovery", () =>
     return new { serverId = (string)db.Rows("SELECT id FROM installation")[0]["id"]!, version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
+Ownership.Map(app, store);
 PluginAdmin.Map(app, store);
 Folders.Map(app, store);
 MissingFiles.Map(app, store);
@@ -151,13 +152,19 @@ app.MapPost("/admin/users", (HttpContext ctx, Login body) =>
     Access.User(ctx, db, true);
     return new { id = Access.CreateUser(db, body.Username, body.Password, false) };
 });
-app.MapPost("/admin/providers", (HttpContext ctx, Named body) =>
+// A named API key for an application, with its library grants given in the same request.
+app.MapPost("/admin/providers", (HttpContext ctx, KeyInput body) =>
 {
     using var db = store.Open();
+    using var tx = db.BeginTransaction();
     Access.User(ctx, db, true);
     var token = Access.Token();
     var id = Guid.NewGuid().ToString();
     db.Run("INSERT INTO providers(id,name,token) VALUES($id,$name,$token)", ("id", id), ("name", Access.Name(body.Name, "name")), ("token", Access.Digest(token)));
+    foreach (var grant in body.Libraries ?? [])
+        if (db.Run("INSERT INTO providerAccess SELECT $id,id,$write FROM libraries WHERE id=$lib ON CONFLICT DO UPDATE SET writable=$write", ("id", id), ("lib", grant.Id), ("write", grant.Writable)) == 0)
+            throw new ApiError(404, "unknown_library", "Library was not found.", "libraries");
+    tx.Commit();
     return new { id, token };
 });
 app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
@@ -174,7 +181,9 @@ app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
         throw new ApiError(400, "invalid_folders", "Select distinct, readable, non-overlapping media folders.", "folders");
     using var tx = db.BeginTransaction();
     var id = Guid.NewGuid().ToString();
-    db.Run("INSERT INTO libraries(id,name,sha256) VALUES($id,$name,$sha)", ("id", id), ("name", Access.Name(body.Name, "name")), ("sha", body.Sha256));
+    var profile = body.ProfileId ?? Profiles.Standard;
+    if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
+    db.Run("INSERT INTO libraries(id,name,sha256,profile) VALUES($id,$name,$sha,$profile)", ("id", id), ("name", Access.Name(body.Name, "name")), ("sha", body.Sha256), ("profile", profile));
     foreach (var path in paths) db.Run("INSERT INTO folders(id,library,path) VALUES($id,$lib,$path)", ("id", Guid.NewGuid().ToString()), ("lib", id), ("path", path));
     tx.Commit();
     return new { id };
@@ -235,5 +244,7 @@ static class Server
 }
 record Login(string Username, string Password, string? DeviceName = null);
 record Named(string Name);
-record LibraryInput(string Name, string[] Folders, bool Sha256 = false);
+record LibraryInput(string Name, string[] Folders, bool Sha256 = false, string? ProfileId = null);
+record KeyInput(string Name, KeyGrant[]? Libraries = null);
+record KeyGrant(string Id, bool Writable = false);
 record Grant(bool Enabled, bool Writable = false);

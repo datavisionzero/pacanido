@@ -4,7 +4,7 @@
 # run starts with an empty output directory so that the checksums only cover this run.
 # PACANIDO_ALLOW_DIRTY=1 exports the tracked modifications as well, for development only.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.11}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.12}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -40,6 +40,7 @@ docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
 sh tests/lan-discovery.sh "$image" > "$output/lan-discovery-test.log"
 sh tests/provider-status.sh "$image" > "$output/provider-status-test.log"
 sh tests/provider-sync.sh "$image" > "$output/provider-sync-test.log"
+sh tests/ownership.sh "$image" > "$output/ownership-test.log"
 PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$image" > "$output/record-external-ids-test.log"
 PACANIDO_BROWSER_TEST=1 sh tests/restore-proxy.sh "$image" > "$output/installation-test.log"
 sh tests/library-files.sh "$image" > "$output/library-files-test.log"

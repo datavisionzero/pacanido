@@ -10,26 +10,7 @@ static class Catalog
         app.MapGet("/api/media/libraries", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            return db.Page(ctx, "SELECT id,name,profile AS providerProfileId FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", Access.User(ctx, db)));
-        });
-        app.MapPut(provider + "/profiles/{id}", (HttpContext ctx, string library, string id, JsonElement body) =>
-        {
-            using var db = store.Open();
-            var owner = Access.Library(ctx, db, library, true, true);
-            Profiles.CheckDefinition(JsonNode.Parse(body.GetRawText()) as JsonObject ?? throw new ApiError(400, "invalid_profile", "Expected a profile definition."));
-            db.Run("INSERT INTO profiles(id,owner,definition) VALUES($id,$owner,$definition)", ("id", Access.Name(id, "id")), ("owner", owner), ("definition", body.GetRawText()));
-            return Results.Created();
-        });
-        app.MapPut(provider + "/profile", (HttpContext ctx, string library, ProfileSelection body) =>
-        {
-            using var db = store.Open();
-            Access.Library(ctx, db, library, true, true);
-            if (db.Run("""
-                UPDATE libraries SET profile=$profile WHERE id=$library AND EXISTS(SELECT 1 FROM profiles WHERE id=$profile)
-                AND (profile=$profile OR (NOT profileLocked AND NOT EXISTS(SELECT 1 FROM videos WHERE library=$library)))
-                """, ("profile", body.ProviderProfileId), ("library", library)) == 0)
-                throw new ApiError(409, "invalid_profile", "Select a registered profile before creating catalog records.", "providerProfileId");
-            return Results.NoContent();
+            return db.Page(ctx, "SELECT id,name,profile AS profileId FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", Access.User(ctx, db)));
         });
         app.MapGet(provider + "/files", (HttpContext ctx, string library, string? oshash, string? sha256, bool? assigned, string? readyHash, int? offset, int? limit, string? availability, long? missingSince) =>
         {
@@ -72,16 +53,17 @@ static class Catalog
             using var tx = db.BeginTransaction();
             var owner = Access.Library(ctx, db, library, true, true);
             var key = ctx.Request.Headers["Idempotency-Key"].ToString();
-            Metadata.RequireProfile(db, library, (string?)body["providerProfileId"]);
             if (key != "" && validateOnly != true && db.Rows("SELECT * FROM retries WHERE provider=$owner AND library=$lib AND operation='video' AND key=$key AND expires>$now", ("owner", owner), ("lib", library), ("key", key), ("now", Scanner.Now)).FirstOrDefault() is { } previous)
             {
                 if (!JsonNode.DeepEquals(JsonNode.Parse((string)previous["payload"]!), body)) throw new ApiError(409, "key_reused", "The key identifies different content.");
                 return new { id = (string?)previous["result"] };
             }
             var fields = VideoMetadata.Validate(db, library, body, new JsonObject());
+            var locked = JsonFields.Boolean(body["locked"], "locked") ?? false;
             var id = Guid.NewGuid().ToString();
-            db.Run("INSERT INTO videos VALUES($id,$lib,$title,$now,1,$data)", ("id", id), ("lib", library), ("title", (string?)fields["title"]), ("now", DateTimeOffset.UtcNow.ToString("O")), ("data", fields.ToJsonString()));
-            db.Run("UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("lib", library));
+            // The creating provider owns the new video.
+            db.Run("INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,$owner,$locked)", ("id", id), ("lib", library),
+                ("title", (string?)fields["title"]), ("now", DateTimeOffset.UtcNow.ToString("O")), ("data", fields.ToJsonString()), ("owner", owner), ("locked", locked));
             foreach (var file in body["files"]?.Deserialize<FileAssignment[]>(JsonSerializerOptions.Web) ?? [])
                 if (db.Run("""
                     UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$file AND revision=$revision
@@ -118,5 +100,4 @@ static class Catalog
         });
     }
 }
-record ProfileSelection(string ProviderProfileId);
 record FileAssignment(string Id, int Revision, string? VersionLabel);

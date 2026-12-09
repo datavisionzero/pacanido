@@ -20,9 +20,6 @@ def api(base, path, method="GET", body=None, token=None):
 def import_sample(base, library, token):
     doc = json.loads((Path(__file__).resolve().parents[1] / "samples/library/signal.pacanido.json").read_text())
     prefix = "/api/provider/libraries/" + library
-    profile = doc["providerProfileId"]
-    api(base, prefix + "/profiles/" + profile, "PUT", {"labels": {"Video.title": "Title"}}, token)
-    api(base, prefix + "/profile", "PUT", {"providerProfileId": profile}, token)
     files = []
     for version in doc["versions"]:
         deadline = time.monotonic() + 150
@@ -35,9 +32,9 @@ def import_sample(base, library, token):
             raise RuntimeError("Expected one analyzed file matching the sample OSHash")
         file = matches[0]
         files.append(dict(id=file["id"], revision=file["revision"], versionLabel=version["versionLabel"]))
-    video = api(base, prefix + "/videos", "POST", dict(title=doc["video"]["title"], files=files, providerProfileId=profile), token)
+    video = api(base, prefix + "/videos", "POST", dict(title=doc["video"]["title"], files=files), token)
     preview = (Path(__file__).resolve().parents[1] / "samples/library/artwork/signal.jpg").read_bytes()
-    url = base + prefix + "/videos/" + video["id"] + "/previews?providerProfileId=" + profile
+    url = base + prefix + "/videos/" + video["id"] + "/previews"
     with urlopen(Request(url, data=preview, headers={"Authorization":"Bearer "+token, "Content-Type":"image/jpeg"})) as response:
         video["coverImageId"] = json.load(response)["id"]
     return video

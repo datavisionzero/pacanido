@@ -64,15 +64,15 @@ static class Artwork
     {
         var directory = Path.Combine(Server.DataDirectory, "assets");
         Directory.CreateDirectory(directory);
-        async Task<IResult> Upload(HttpContext ctx, string library, string providerProfileId, string? video, string? person, CancellationToken cancel)
+        async Task<IResult> Upload(HttpContext ctx, string library, string? video, string? person, CancellationToken cancel)
         {
             using var db = store.Open();
             string Authorize()
             {
                 var provider = Access.Library(ctx, db, library, true, true);
-                Metadata.RequireProfile(db, library, providerProfileId);
-                if (video != null && db.Rows("SELECT id FROM videos WHERE id=$id AND library=$lib", ("id", video), ("lib", library)).Count == 0 ||
-                    person != null && db.Rows("SELECT id FROM records WHERE id=$id AND kind='people' AND library=$lib", ("id", person), ("lib", library)).Count == 0)
+                // An image of a video is part of its metadata and needs ownership.
+                if (video != null) Ownership.Require(db, library, video, provider, locked: Ownership.LockParameter(ctx));
+                if (person != null && db.Rows("SELECT id FROM records WHERE id=$id AND kind='people' AND library=$lib", ("id", person), ("lib", library)).Count == 0)
                     throw new ApiError(404, "invalid_target", "Image target was not found.");
                 return provider;
             }
@@ -106,8 +106,8 @@ static class Artwork
                 await Tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer, "-i", path, "-frames:v", "1", "-f", "null", "-"], cancel);
                 using var tx = db.BeginTransaction();
                 var owner = Authorize();
-                var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400) };
-                if (video != null) db.Run("INSERT INTO previews(id,video,format,width,height,size) VALUES($id,$video,$format,$width,$height,$size); UPDATE videos SET revision=revision+1 WHERE id=$video", args);
+                var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400), ("locked", Ownership.LockParameter(ctx)) };
+                if (video != null) db.Run("INSERT INTO previews(id,video,format,width,height,size) VALUES($id,$video,$format,$width,$height,$size); UPDATE videos SET revision=revision+1,locked=coalesce($locked,locked) WHERE id=$video", args);
                 string? replaced = null;
                 if (person != null)
                 {
@@ -122,9 +122,9 @@ static class Artwork
             catch { File.Delete(path); throw; }
         }
         const string root = "/api/provider/libraries/{library}";
-        app.MapPost(root + "/videos/{video}/previews", (HttpContext ctx, string library, string video, string providerProfileId, CancellationToken cancel) => Upload(ctx, library, providerProfileId, video, null, cancel));
-        app.MapPost(root + "/people/{person}/portrait", (HttpContext ctx, string library, string person, string providerProfileId, CancellationToken cancel) => Upload(ctx, library, providerProfileId, null, person, cancel));
-        app.MapPost(root + "/staged", (HttpContext ctx, string library, string providerProfileId, CancellationToken cancel) => Upload(ctx, library, providerProfileId, null, null, cancel));
+        app.MapPost(root + "/videos/{video}/previews", (HttpContext ctx, string library, string video, CancellationToken cancel) => Upload(ctx, library, video, null, cancel));
+        app.MapPost(root + "/people/{person}/portrait", (HttpContext ctx, string library, string person, CancellationToken cancel) => Upload(ctx, library, null, person, cancel));
+        app.MapPost(root + "/staged", (HttpContext ctx, string library, CancellationToken cancel) => Upload(ctx, library, null, null, cancel));
         app.MapGet("/api/media/libraries/{library}/previews/{id}", async (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
         {
             using var db = store.Open();

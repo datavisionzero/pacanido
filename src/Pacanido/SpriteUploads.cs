@@ -44,16 +44,16 @@ static class SpriteUploads
     }
     public static void Map(WebApplication app, Database store)
     {
-        app.MapPost("/api/provider/libraries/{library}/files/{id}/sprites", (HttpContext ctx, string library, string id, string providerProfileId, JsonObject sheet) =>
+        app.MapPost("/api/provider/libraries/{library}/files/{id}/sprites", (HttpContext ctx, string library, string id, JsonObject sheet) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var provider = Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, providerProfileId);
             if (db.Rows("SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$file AND d.library=$lib", ("file", id), ("lib", library)).Count == 0)
                 throw new ApiError(404, "unknown_file", "Media file was not found.");
+            Ownership.RequireFile(db, library, id, provider);
             var result = Attach(db, library, provider, id, sheet);
-            db.Run("UPDATE files SET revision=revision+1 WHERE id=$file; UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("file", id), ("lib", library));
+            db.Run("UPDATE files SET revision=revision+1 WHERE id=$file", ("file", id));
             tx.Commit();
             return new { id = result };
         });

@@ -9,13 +9,15 @@ import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} fr
 import {Setup,AccessList,Overview} from './library.jsx';
 import {LibraryFiles} from './files.jsx';
 import {Plugins} from './plugins.jsx';
+import {LibraryPlugins} from './library-plugins.jsx';
+import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
 
-const pages={libraries:'Libraries',users:'Users',providers:'Providers',plugins:'Plugins',system:'System'};
+const pages={libraries:'Libraries',users:'Users',providers:'API keys',plugins:'Plugins',system:'System'};
 const sections={
-  libraries:{overview:'Overview',files:'Files',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
+  libraries:{overview:'Overview',files:'Files',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
-  providers:{overview:'Overview',keys:'API keys'},
-  plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions'},
+  providers:{overview:'Overview',keys:'Key'},
+  plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions',profiles:'Profiles'},
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
 };
 const detailPages=new Set(['libraries','providers']);
@@ -128,7 +130,7 @@ function Console(){
     const timer=setInterval(()=>{if(!document.hidden&&!lock.current)refresh().catch(e=>report(e.message,'error'));},4000);
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
-  const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add provider'}[page];
+  const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
   const title=!state?'Sign in':!view.valid?'Page not found':[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Plugin':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
@@ -182,23 +184,24 @@ function Console(){
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
     if(page==='plugins')return view.pluginId?<><Notice notice={notice}/><div className="stack"><Plugins key={view.pluginId} id={view.pluginId} {...props}/></div></>:<>
       <header className="page-heading"><h1>Plugins</h1></header>{tabsFor('#plugins',tab)}<Notice notice={notice}/>
-      <div className="stack"><Plugins key={tab} tab={tab} {...props}/></div></>;
+      <div className="stack">{tab==='profiles'?<ProfileCatalog {...props}/>:<Plugins key={tab} tab={tab} {...props}/>}</div></>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
       <div className={'stack'+(tab==='files'?' files-stack':'')}>{{overview:<Overview state={state} lib={entity}/>,files:state.readOnly?<p className="callout">File inspection is available to administrators.</p>:<LibraryFiles key={id} lib={entity} api={api} onChanged={refresh} report={report}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
-        access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
+        plugins:<LibraryPlugins key={id} {...props} lib={entity}/>,
+        access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
     return <>
-      <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>Providers</a><h1>{entity.name}</h1></header>
+      <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>API keys</a><h1>{entity.name}</h1></header>
       {tabsFor('#providers/'+id,tab)}<Notice notice={notice}/>
       <div className="stack"><Provider {...props} provider={entity} section={tab}/></div></>;
   }
   function drawer(){
     const close=()=>{location.hash=page;};
     if(view.drawer==='create')return <Drawer title={createTitle} busy={busy} close={close} notice={notice}>
-      {page==='libraries'?<Setup create={(name,folder)=>run(async()=>{
-        const res=await api('libraries','POST',{name,folders:[folder]});await refresh();location.hash='libraries/'+res.id+'/setup';
+      {page==='libraries'?<Setup profiles={state.profiles} create={(name,folder,profileId)=>run(async()=>{
+        const res=await api('libraries','POST',{name,folders:[folder],profileId});await refresh();location.hash='libraries/'+res.id+'/setup';
       },'')} mediaRoot={state.mediaRoot}/>:
       page==='users'?<form onSubmit={submit(async data=>{
         await api('users','POST',data);if(location.hash==='#users/new')location.hash='users';

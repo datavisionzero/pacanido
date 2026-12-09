@@ -13,7 +13,7 @@ def check(base, library, provider, viewer, video):
         with urlopen(req) as response:
             data=response.read()
             return (json.loads(data) if data else None),response.headers
-    profile={"providerProfileId":"org.pacanido.signal"}
+    profile={}
     create={**profile,"name":"Signal operator","externalId1":"00042","customBoolean1":False,"customInteger1":0}
     initial,_=send("GET","/snapshot?limit=1")
     person,_=send("POST","/records/people",create,{"Idempotency-Key":"person-1"})
@@ -34,7 +34,7 @@ def check(base, library, provider, viewer, video):
     assert changes["items"][-1]["data"]["name"]=="Signal director"
     assert "customInteger1" not in changes["items"][-1]["data"]
     _,headers=send("GET","/videos/"+video)
-    send("PUT","/videos/"+video+"/associations/"+person["id"]+"?role=Director&providerProfileId=org.pacanido.signal",None,{"If-Match":headers["ETag"]})
+    send("PUT","/videos/"+video+"/associations/"+person["id"]+"?role=Director",None,{"If-Match":headers["ETag"]})
     details,_=send("GET","/videos/"+video)
     assert details["associations"][0]["recordId"]==person["id"]
 
@@ -46,7 +46,7 @@ def check_studios(base, library, provider, viewer, newcomer, played_video):
 
     catalog = f"/api/provider/libraries/{library}"
     media = f"/api/media/libraries/{library}"
-    profile = {"providerProfileId": "org.pacanido.signal"}
+    profile = {}
     studios = {
         name: api(base, catalog + "/records/studios", "POST", {**profile, "name": name}, provider)["id"]
         for name in (RANK + " A empty", RANK + " B large", RANK + " Z played")
@@ -56,7 +56,7 @@ def check_studios(base, library, provider, viewer, newcomer, played_video):
     def credit(video, studio):
         path = f"{catalog}/videos/{video}"
         revision = api(base, path, token=provider)["revision"]
-        request = Request(base + path + f"/associations/{studios[studio]}?providerProfileId=org.pacanido.signal",
+        request = Request(base + path + f"/associations/{studios[studio]}",
                           method="PUT", headers={"Authorization": "Bearer " + provider, "If-Match": f'"{revision}"'})
         with urlopen(request) as response:
             response.read()

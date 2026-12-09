@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -69,6 +69,14 @@ sealed class Database
             AddColumn("files", "missingSince", "INTEGER");
             AddColumn("sessions", "lastUsed", "INTEGER");
             if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='changes'").Count > 0) AddColumn("changes", "at", "INTEGER");
+            AddColumn("profiles", "name", "TEXT");
+            AddColumn("profiles", "description", "TEXT");
+            AddColumn("profiles", "source", "TEXT NOT NULL DEFAULT 'admin'");
+            AddColumn("profiles", "origin", "TEXT");
+            AddColumn("profiles", "updatedAt", "INTEGER");
+            AddColumn("videos", "owner", "TEXT");
+            AddColumn("videos", "locked", "INTEGER NOT NULL DEFAULT 0");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0) AddColumn("plugins", "name", "TEXT");
         }
         db.Run("PRAGMA user_version=" + SchemaVersion);
         db.Run("""
@@ -81,7 +89,7 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,library TEXT NOT NULL REFERENCES libraries,kind TEXT NOT NULL,data TEXT NOT NULL,revision INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS retries(provider TEXT,library TEXT,operation TEXT,key TEXT,payload TEXT NOT NULL,result TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(provider,library,operation,key));
             CREATE TABLE IF NOT EXISTS videos(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries,
-                title TEXT NOT NULL, createdAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,data TEXT NOT NULL DEFAULT '{}');
+                title TEXT NOT NULL, createdAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,data TEXT NOT NULL DEFAULT '{}',owner TEXT,locked INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS associations(video TEXT NOT NULL REFERENCES videos ON DELETE CASCADE,record TEXT NOT NULL REFERENCES records ON DELETE CASCADE,role TEXT NOT NULL DEFAULT '',sortOrder INTEGER,PRIMARY KEY(video,record,role));
             CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, folder TEXT NOT NULL REFERENCES folders, rel TEXT NOT NULL,
                 size INTEGER NOT NULL, modified INTEGER NOT NULL, observed INTEGER NOT NULL, seen TEXT,
@@ -96,7 +104,8 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users,id TEXT UNIQUE NOT NULL,createdAt INTEGER NOT NULL,device TEXT,lastUsed INTEGER);
             CREATE TABLE IF NOT EXISTS recovery(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,code TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL,active INTEGER NOT NULL DEFAULT 1,lastUsed INTEGER);
-            CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, owner TEXT REFERENCES providers, definition TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, owner TEXT REFERENCES providers, definition TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,
+                name TEXT,description TEXT,source TEXT NOT NULL DEFAULT 'admin',origin TEXT,updatedAt INTEGER);
             CREATE TABLE IF NOT EXISTS userAccess(user TEXT REFERENCES users, library TEXT REFERENCES libraries, PRIMARY KEY(user,library));
             CREATE TABLE IF NOT EXISTS providerAccess(provider TEXT REFERENCES providers, library TEXT REFERENCES libraries, writable INTEGER NOT NULL, PRIMARY KEY(provider,library));
             CREATE TABLE IF NOT EXISTS playback(id TEXT PRIMARY KEY, session TEXT REFERENCES sessions ON DELETE CASCADE, file TEXT REFERENCES files, expires INTEGER NOT NULL, ticket TEXT NOT NULL UNIQUE);
@@ -119,7 +128,11 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
             CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
-                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT);
+                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT);
+            CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
+                priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(library,plugin));
+            CREATE TABLE IF NOT EXISTS handovers(video TEXT PRIMARY KEY REFERENCES videos ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
+                state TEXT NOT NULL,at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pluginMatches(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,
                 state TEXT NOT NULL,video TEXT,result TEXT,error TEXT,at INTEGER NOT NULL,PRIMARY KEY(plugin,file));
             CREATE TABLE IF NOT EXISTS pluginTasks(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,name TEXT NOT NULL,lastRun INTEGER,lastError TEXT,PRIMARY KEY(plugin,name));
@@ -133,6 +146,8 @@ sealed class Database
             CREATE INDEX IF NOT EXISTS files_oshash ON files(oshash);
             CREATE INDEX IF NOT EXISTS files_sha256 ON files(sha256,size);
             CREATE INDEX IF NOT EXISTS videos_library ON videos(library);
+            CREATE INDEX IF NOT EXISTS videos_owner ON videos(owner);
+            CREATE INDEX IF NOT EXISTS handovers_plugin ON handovers(plugin);
             CREATE INDEX IF NOT EXISTS records_library_kind ON records(library,kind);
             CREATE INDEX IF NOT EXISTS associations_record ON associations(record);
             CREATE INDEX IF NOT EXISTS previews_video ON previews(video);
@@ -156,6 +171,26 @@ sealed class Database
         // Data steps, keyed on the schema version the database is upgraded from.
         if (legacy && version < 11)
             db.Run("UPDATE sessions SET lastUsed=$now WHERE lastUsed IS NULL; UPDATE changes SET at=$now WHERE at IS NULL", ("now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        if (legacy && version < 13)
+        {
+            // Profiles that a plugin registered belong to the plugin; all others are now managed by the administrator.
+            db.Run("""
+                UPDATE profiles SET source='plugin',origin=(SELECT id FROM plugins WHERE provider=profiles.owner) WHERE owner IN(SELECT provider FROM plugins);
+                UPDATE profiles SET name=id WHERE name IS NULL;
+                UPDATE plugins SET name=(SELECT substr(name,9) FROM providers WHERE id=plugins.provider AND name LIKE 'Plugin: %') WHERE name IS NULL;
+                """);
+            // A video imported by a plugin belongs to that plugin. Otherwise the only writable API key of the
+            // library is taken as the owner; with several keys the video has no owner until one takes it over.
+            db.Run("""
+                UPDATE videos SET owner=(SELECT p.provider FROM pluginMatches m JOIN plugins p ON p.id=m.plugin WHERE m.video=videos.id AND m.state='applied' ORDER BY m.at LIMIT 1)
+                WHERE owner IS NULL AND EXISTS(SELECT 1 FROM pluginMatches m WHERE m.video=videos.id AND m.state='applied' AND m.plugin IN(SELECT id FROM plugins));
+                UPDATE videos SET owner=(SELECT a.provider FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM plugins))
+                WHERE owner IS NULL AND (SELECT count(*) FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM plugins))=1;
+                INSERT OR IGNORE INTO libraryPlugins(library,plugin,priority)
+                SELECT a.library,p.id,row_number() OVER (PARTITION BY a.library ORDER BY p.id) FROM providerAccess a JOIN plugins p ON p.provider=a.provider WHERE a.writable;
+                """);
+        }
+        Profiles.Seed(db);
         tx.Commit();
     }
     public SqliteConnection Open()

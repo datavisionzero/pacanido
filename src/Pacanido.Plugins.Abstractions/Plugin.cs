@@ -63,8 +63,10 @@ public interface IPluginContext
     DbConnection OpenDatabase();
     /// <summary>The plugin's own service container, available once <see cref="IPlugin.ConfigureServices"/> has run.</summary>
     IServiceProvider Services { get; }
-    /// <summary>The libraries this plugin is enabled for.</summary>
+    /// <summary>The libraries this plugin is enabled for, in no particular order.</summary>
     IReadOnlyList<string> LibraryIds { get; }
+    /// <summary>The administrator's settings of this plugin for one library, as declared in <c>librarySettings</c> of the manifest.</summary>
+    PluginSettings GetLibrarySettings(string libraryId) => new(new Dictionary<string, JsonNode?>());
     /// <summary>True when the request comes from a signed-in administrator.</summary>
     bool IsAdministrator(HttpContext context);
 }
@@ -83,9 +85,10 @@ public sealed class PluginSettings(IReadOnlyDictionary<string, JsonNode?> values
 }
 
 /// <summary>
-/// Finds metadata for a media file that is not yet part of a video, for example by asking an external
-/// service for its hashes. The server calls matchers in the background for each new, analyzed file in
-/// the libraries the plugin is enabled for, and once per file.
+/// Finds metadata for a media file, for example by asking an external service for its hashes. The server calls
+/// matchers in the background, once per file, for the analyzed files of the libraries the plugin is enabled for:
+/// files that belong to no video, files of videos without an owner, and files of videos owned by a plugin with lower
+/// priority in the library. A result for a file of such a video takes the whole video over and replaces its metadata.
 /// </summary>
 public interface IMetadataMatcher
 {
@@ -95,9 +98,17 @@ public interface IMetadataMatcher
 
 /// <summary>A file to match.</summary>
 /// <param name="LibraryId">The library the file belongs to.</param>
-/// <param name="ProviderProfileId">The library's provider profile, or null while the library has none.</param>
+/// <param name="ProviderProfileId">The library's profile. Kept for plugins built before <see cref="ProfileId"/>.</param>
 /// <param name="File">The file with its technical data and hashes.</param>
-public sealed record MatchRequest(string LibraryId, string? ProviderProfileId, MediaFileInfo File);
+public sealed record MatchRequest(string LibraryId, string? ProviderProfileId, MediaFileInfo File)
+{
+    /// <summary>The ID of the library's profile. Results are validated against it.</summary>
+    public string? ProfileId => ProviderProfileId;
+    /// <summary>The administrator's settings of this plugin for the library.</summary>
+    public PluginSettings LibrarySettings { get; init; } = new(new Dictionary<string, JsonNode?>());
+    /// <summary>The video the file belongs to, or null when it belongs to none. A result replaces that video's metadata.</summary>
+    public string? VideoId { get; init; }
+}
 
 /// <summary>A media file as the matcher sees it.</summary>
 /// <param name="Id">The pacanido file ID.</param>
@@ -110,7 +121,11 @@ public sealed record MatchRequest(string LibraryId, string? ProviderProfileId, M
 /// <param name="Hashes">Computed hashes by algorithm: <c>oshash</c>, <c>sha256</c> when enabled, and those of plugin hash algorithms.</param>
 /// <param name="Path">The absolute path inside the server, for plugins that read the file themselves.</param>
 public sealed record MediaFileInfo(string Id, string FileName, string? RelativeDirectory, long SizeBytes, long? DurationMs,
-    int? Width, int? Height, IReadOnlyDictionary<string, string> Hashes, string Path);
+    int? Width, int? Height, IReadOnlyDictionary<string, string> Hashes, string Path)
+{
+    /// <summary>The ID of the library's media folder that contains the file.</summary>
+    public string? FolderId { get; init; }
+}
 
 /// <summary>How certain a match is.</summary>
 public enum MatchConfidence
@@ -128,10 +143,11 @@ public enum MatchConfidence
 public sealed class MatchResult
 {
     /// <summary>
-    /// The sidecar document. <c>providerProfileId</c> and <c>providerProfileRevision</c> may be left out,
-    /// in which case the library's profile is used. <c>versions</c> lists the files of the video by hash;
-    /// when it is left out, the matched file becomes the only version. Records are reused when the library
-    /// already has one with the same <c>externalId1</c>, or otherwise the same name.
+    /// The sidecar document: the complete description of the video. It is validated against the library's profile;
+    /// <c>profileId</c> may be left out. A document of another profile is accepted when it uses no custom fields,
+    /// coded fields or external IDs. <c>versions</c> lists the files of the video by hash or by relative path;
+    /// when it is left out, the matched file becomes the only version. Records are reused when the library already
+    /// has one with the same <c>externalId1</c>, or otherwise the same name.
     /// </summary>
     public required JsonObject Document { get; init; }
     /// <summary>How certain the match is.</summary>
@@ -139,10 +155,15 @@ public sealed class MatchResult
     /// <summary>Images that the document refers to by path, such as <c>previewImages[].path</c> and <c>people[].portrait</c>.</summary>
     public IDictionary<string, PluginAsset> Assets { get; init; } = new Dictionary<string, PluginAsset>();
     /// <summary>
-    /// The definition of the document's provider profile. When the library has no profile yet, the server
-    /// registers this definition if the profile is unknown and selects it for the library.
+    /// No longer used: profiles come with the plugin package (<c>profiles/*.json</c>) or from the administrator,
+    /// who selects the profile of each library.
     /// </summary>
     public JsonObject? ProfileDefinition { get; init; }
+    /// <summary>
+    /// The lock statement for the video. A locked video is written only when the result states the lock:
+    /// <c>false</c> removes it, <c>true</c> keeps or sets it. Null leaves the lock as it is and leaves locked videos alone.
+    /// </summary>
+    public bool? Locked { get; init; }
     /// <summary>A short explanation for the administrator, shown with probable matches.</summary>
     public string? Note { get; init; }
 }

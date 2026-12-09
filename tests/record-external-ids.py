@@ -24,20 +24,22 @@ token = provider["token"]
 libraries = [api(base, "/admin/libraries", "POST", {
     "name": name + suffix, "folders": ["/media"]
 }, admin)["id"] for name in ("ID lookup ", "Other IDs ")]
-profile = {"providerProfileId": "org.pacanido.ids." + suffix}
+profile_id = "org.pacanido.ids." + suffix
 prefix = "/api/provider/libraries/" + libraries[0]
 for library in libraries:
     api(base, f"/admin/libraries/{library}/grants/provider/{provider['id']}", "PUT",
         {"enabled": True, "writable": True}, admin)
-api(base, prefix + "/profiles/" + profile["providerProfileId"], "PUT", {
+# Profiles live in the catalog of the admin console; the administrator selects one for each library.
+api(base, "/admin/profiles", "POST", {"id": profile_id, "name": "ID lookup", "definition": {
     "externalIds": {"people.externalId1": "PRDB", "people.externalId2": "Other source"}
-}, token)
+}}, admin)
 for library in libraries:
-    api(base, f"/api/provider/libraries/{library}/profile", "PUT", profile, token)
+    api(base, f"/admin/libraries/{library}/profile", "PUT", {"profileId": profile_id}, admin)
+assert api(base, prefix + "/profile", token=token)["definition"]["externalIds"]["people.externalId1"] == "PRDB"
 
 
 def create(kind, name, first=None, second=None, library=None):
-    body = {**profile, "name": name}
+    body = {"name": name}
     if first is not None:
         body["externalId1"] = first
     if second is not None:
@@ -84,7 +86,7 @@ assert len(lookup(pairs=[("externalId1", "00042"), ("externalId1", "42"), ("limi
 path = base + prefix + "/records/people/" + first["id"]
 with urlopen(Request(path, headers={"Authorization": "Bearer " + token})) as response:
     etag = response.headers["ETag"]
-with urlopen(Request(path, method="PATCH", data=json.dumps({**profile, "name": "Renamed person"}).encode(),
+with urlopen(Request(path, method="PATCH", data=json.dumps({"name": "Renamed person"}).encode(),
                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "If-Match": etag})) as response:
     response.read()
 assert lookup(pairs=[("externalId1", "00042")])[0]["name"] == "Renamed person"

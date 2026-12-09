@@ -80,6 +80,11 @@ def wait(check, message, seconds=120):
     raise AssertionError("Timed out: " + message)
 
 
+def installed_plugins():
+    """The installed plugins without the built-in file name plugin."""
+    return [p for p in call("/admin/plugins")["plugins"] if not p.get("builtin")]
+
+
 def plugin():
     return next((p for p in call("/admin/plugins")["plugins"] if p["id"] == PLUGIN), None)
 
@@ -103,7 +108,9 @@ def run(package_info):
     package = json.loads(Path(package_info).read_text())
     password = os.environ["PACANIDO_TEST_PASSWORD"]
     token = call("/api/login", "POST", {"username": "operator", "password": password}, auth=False)["token"]
-    assert call("/admin/plugins")["plugins"] == []
+    assert installed_plugins() == []
+    builtin = next(p for p in call("/admin/plugins")["plugins"] if p["builtin"])
+    assert builtin["id"] == "org.pacanido.filenames" and builtin["libraries"] == [], builtin
     library = call("/admin/libraries", "POST", {"name": "Signals", "folders": ["/media"]})["id"]
 
     # Catalog: only the configured repository, newest compatible version, tampered packages refused.
@@ -192,6 +199,9 @@ def run(package_info):
     assert any(item["kind"] == "videos" and item["id"] == video["id"] for item in changes["items"]), "the import reached the sync journal"
     current = plugin()
     assert current["stats"]["applied"] == 2 and current["stats"]["suggested"] == 0, current["stats"]
+    # The video belongs to the plugin that imported it.
+    owners = call(f"/admin/libraries/{library}/plugins")
+    assert next(p for p in owners["plugins"] if p["id"] == PLUGIN)["ownedVideos"] == 1 and owners["unowned"] == 0, owners
 
     # Exact matches are imported without confirmation, here in a second library on the same folder.
     # Its profile is already registered, so the library selects it.
@@ -212,8 +222,10 @@ def run(package_info):
     call("/admin/plugins/" + PLUGIN, "DELETE", expect=204)
     assert plugin()["removalPending"] and call("/admin/plugins")["restartRequired"]
     restart()
-    assert call("/admin/plugins")["plugins"] == []
+    assert installed_plugins() == []
     assert all(l["videoCount"] == 1 for l in call("/admin/status")["libraries"])
+    # Its videos keep their metadata and no longer have an owner.
+    assert all(l["unowned"] == 1 for l in call("/admin/status")["libraries"])
     print("Plugin catalog, checksum and package checks, installation with restart, settings, failure isolation, "
           "administration endpoint, suggestions, atomic import with images, automatic import, disabling and removal passed.")
 

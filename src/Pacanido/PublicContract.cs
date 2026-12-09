@@ -14,11 +14,11 @@ static class PublicContract
             options.AddDocumentTransformer((doc, _, _) =>
             {
                 doc.Info.Title = "pacanido metadata and media API";
-                doc.Info.Version = "1.2.0";
+                doc.Info.Version = "2.0.0";
                 doc.Components ??= new OpenApiComponents();
                 doc.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
-                    ["providerKey"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "Dedicated key for a metadata provider." },
+                    ["providerKey"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "Named API key issued in the admin console for a script or agent that reads and writes metadata." },
                     ["userSession"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "Revocable session from local or device sign-in." }
                 };
                 foreach (var (path, item) in doc.Paths)
@@ -137,6 +137,27 @@ static class PublicContract
                         item.Operations![HttpMethod.Get].Description = "Library scan and processing summary without file names or paths. Timestamps are Unix seconds. lastSuccessfulScan is the oldest successful scan of active folders, or null until all have succeeded. File availability counts are disjoint; hash counts include missing and offline files. See contracts/README.md for field semantics.";
                     if (path.StartsWith("/api/provider/") && (path.EndsWith("/snapshot") || path.EndsWith("/changes")))
                         item.Operations![HttpMethod.Get].Description = "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.";
+                    // Ownership: every video belongs to one plugin or API key. Others change it only with a takeover;
+                    // a locked video changes only when the request states the lock.
+                    const string ownership = " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).";
+                    if (path.StartsWith("/api/provider/libraries/{library}/videos/{id}") || path.StartsWith("/api/provider/libraries/{library}/videos/{video}"))
+                        foreach (var (method, operation) in item.Operations!)
+                        {
+                            if (method == HttpMethod.Get) continue;
+                            operation.Description = (operation.Description ?? "").Trim() + ownership;
+                            // Body-less writes state the lock in the query string; the generator cannot see it.
+                            if (method == HttpMethod.Delete || path.Contains("/associations/") || path.EndsWith("/previews"))
+                            {
+                                operation.Parameters ??= [];
+                                operation.Parameters.Add(new OpenApiParameter { Name = "locked", In = ParameterLocation.Query, Description = "true keeps or sets the lock, false removes it. Required to change a locked video.", Schema = new OpenApiSchema { Type = JsonSchemaType.Boolean } });
+                            }
+                        }
+                    if (path == "/api/provider/libraries/{library}/videos/{id}" && item.Operations!.TryGetValue(HttpMethod.Patch, out var patch))
+                        patch.Description = "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock." + ownership;
+                    if (path == "/api/provider/libraries/{library}/imports" && item.Operations!.TryGetValue(HttpMethod.Post, out var import))
+                        import.Description = "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.";
+                    if (path.EndsWith("/libraries/{library}/profile"))
+                        item.Operations![HttpMethod.Get].Description = "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.";
                     var scheme = path.StartsWith("/api/provider/") ? "providerKey" : path.StartsWith("/api/media/") || path is "/api/logout" or "/api/device/inspect" or "/api/device/confirm" or "/api/device/phone-code" ? "userSession" : null;
                     if (scheme != null)
                         foreach (var operation in item.Operations!.Values)

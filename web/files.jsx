@@ -28,8 +28,12 @@ function FileDrawer({title,close,busy=false,children}){
   </dialog>;
 }
 
-function FileDetails({file,library,close}){
-  const [preview,setPreview]=useState(false),[message,setMessage]=useState(''),[mediaError,setMediaError]=useState(false);
+function FileDetails({file,library,close,api,changed}){
+  const [preview,setPreview]=useState(false),[message,setMessage]=useState(''),[mediaError,setMediaError]=useState(false),[working,setWorking]=useState(false);
+  async function act(work,done){
+    setWorking(true);
+    try{await work();setMessage(done);await changed();}catch(e){setMessage(e.message);}finally{setWorking(false);}
+  }
   const fullPath=file.folderPath.replace(/\/$/,'')+'/'+file.relativePath;
   const filename=file.relativePath.split('/').pop();
   async function copy(value,label){
@@ -50,6 +54,7 @@ function FileDetails({file,library,close}){
     </section>
     <dl className="facts file-facts">
       <div><dt>Video</dt><dd>{file.videoId?file.videoTitle||'Assigned video':'No video assigned'}</dd></div>
+      {file.videoId&&<div><dt>Owner</dt><dd>{file.videoOwner||'No owner'}{file.videoLocked&&<> · <Badge tone="accent">Locked</Badge></>}</dd></div>}
       <div><dt>Size</dt><dd>{size(file.sizeBytes)}</dd></div>
       <div><dt>Duration</dt><dd>{duration(file.durationMs)}</dd></div>
       <div><dt>Analysis</dt><dd>{file.analysisStatus==='ready'?'Complete':file.analysisStatus==='error'?'Failed':'Pending'}</dd></div>
@@ -62,6 +67,11 @@ function FileDetails({file,library,close}){
       </div>)}
       {file.missing&&<p className="hint">This is the recorded path under the current media folder. It may refer to an older folder configuration.</p>}
     </section>
+    {file.videoId&&<section className="group"><h3>Video</h3>
+      <p className="hint">A locked video keeps manual corrections: plugins and API keys change it only when they state the lock explicitly. Releasing this version makes the file unassigned, so the plugins match it again.</p>
+      <div className="actions"><Button type="button" icon="key" disabled={working} label={file.videoLocked?'Unlock video':'Lock video'} onClick={()=>act(()=>api('libraries/'+library+'/videos/'+file.videoId+'/lock','PUT',{locked:!file.videoLocked}),file.videoLocked?'Video unlocked.':'Video locked.')}/>
+        <Button type="button" icon="close" disabled={working} label="Release this version" onClick={()=>{if(confirm('Release '+filename+' from its video?'))act(()=>api('libraries/'+library+'/files/'+file.id+'/video','DELETE'),'Version released.');}}/></div>
+    </section>}
     {[['Analysis',file.analysisError],['OSHash',file.hashError],['SHA-256',file.shaError]].filter(([,error])=>error).map(([label,error])=><p key={label} className="callout" role="alert"><strong>{label} error:</strong> {error}</p>)}
   </FileDrawer>;
 }
@@ -151,7 +161,9 @@ export function LibraryFiles({lib,api,onChanged,report}){
     <nav className="file-pagination" aria-label="File pages"><span>{data?.total?count(offset+1)+'–'+count(Math.min(offset+limit,data.total))+' of '+count(data.total):'0 files'}</span><div className="actions">
       <Button type="button" icon="back" label="Previous" disabled={loading||offset===0} onClick={()=>setOffset(value=>Math.max(0,value-limit))}/><Button type="button" icon="next" label="Next" disabled={loading||!data||offset+limit>=data.total} onClick={()=>setOffset(value=>value+limit)}/>
     </div></nav>
-    {selected&&<FileDetails file={selected} library={lib.id} close={()=>setSelected(null)}/>}
+    {selected&&<FileDetails file={selected} library={lib.id} api={api} close={()=>setSelected(null)} changed={async()=>{
+      const result=await api('libraries/'+lib.id+'/files?'+new URLSearchParams({q:query,status,folder,offset:String(offset),limit:String(limit)}));
+      setData(result);setSelected(result.items.find(f=>f.id===selected.id)||null);await onChanged();}}/>}
     {cleanup&&<Cleanup library={lib.id} api={api} close={()=>setCleanup(false)} complete={cleaned}/>}
   </section>;
 }

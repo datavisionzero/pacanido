@@ -10,12 +10,14 @@ External applications use two APIs that share the same library metadata model.
 
 | API | Authentication | Purpose |
 | --- | --- | --- |
-| Metadata management | One dedicated API key per metadata provider | Inspect catalog records, media file information, and hashes in authorized libraries. Providers with write access can manage shared metadata, upload artwork, and associate files with videos. Metadata submissions must match the library's provider profile. |
+| Metadata management | Named API keys | Inspect catalog records, media file information, and hashes in the libraries granted to the key. Keys with write access can manage shared metadata, upload artwork, and associate files with videos. pacanido validates submissions against the library's profile. |
 | Media access and user feedback | User login | Browse authorized libraries, retrieve artwork, and play a selected file version. Clients can manage personal video playlists, watched status, and playback history, and record favorites, likes, dislikes, and star ratings for videos and people. |
 
-The provider key identifies the provider making a request. The provider profile identifies the metadata standard used for submissions. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
+An API key identifies the external application making a request. The library's profile, which the administrator selects, identifies the metadata standard that all submissions follow. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
 
-Plugins extend the server from the inside. A plugin is a .NET assembly that an administrator installs from a catalog of free plugins or as a package file. It can identify new files by asking external services about their hashes and import the metadata it finds, compute additional hashes, run scheduled tasks and add administration endpoints. A plugin acts as its own metadata provider, so its imports follow the same profile, validation and synchronization rules as those of external providers. Exact matches are imported automatically unless the administrator asks to confirm each one. See [PLUGINS.md](PLUGINS.md).
+Plugins are the main way metadata enters a library. A plugin is a .NET assembly that an administrator installs from a catalog of free plugins or as a package file. It can identify files by asking external services, for example about their hashes, or by its own rules, and import the metadata it finds. It can also compute additional hashes, run scheduled tasks, add administration endpoints, and bring profiles. pacanido ships a built-in plugin that creates basic entries from folder and file names. Exact matches are imported automatically unless the administrator asks to confirm each one. See [PLUGINS.md](PLUGINS.md).
+
+The open metadata management API complements plugins. An administrator creates a named API key, grants it libraries, and enters it in a compatible application. Plugins and API keys follow the same validation, revision, ownership, and synchronization rules. In this document, a *provider* is any source of shared metadata: a plugin or an application with an API key.
 
 The MVP supports **Direct Play** for home streaming on a fast local network. After checking library access, pacanido serves the original video file over HTTP(S). Clients can use HTTP byte-range requests to seek within the file. The client player decodes the selected media tracks, so playback depends on its support for the file's container and codecs. Server-side transcoding is a lower priority.
 
@@ -39,7 +41,7 @@ If a URL expires during a pause, the authorized app can renew access and resume 
 
 ## Libraries and metadata
 
-An administrator creates a library with a server-wide unique display name and at least one media folder. Its stable `libraryId` preserves client references, playlists, grants, and file associations across renames. Discovery starts immediately, with technical analysis and default OSHash processing in the background. A provider and profile can be configured later, before the first metadata submission.
+An administrator creates a library with a server-wide unique display name and at least one media folder. Its stable `libraryId` preserves client references, playlists, grants, and file associations across renames. Discovery starts immediately, with technical analysis and default OSHash processing in the background. The administrator selects the library's profile when creating it. Plugins and API keys can be enabled for the library at any time.
 
 New libraries are initially visible only in the administration app. The administrator grants access explicitly to users and providers for each library, even when libraries share a media folder.
 
@@ -47,7 +49,7 @@ A Library can draw videos from several folders. Each Library is a self-contained
 
 | Class | Purpose |
 | --- | --- |
-| ProviderProfile | Identifies the library's metadata standard and describes its field labels, identifier meanings, and code mappings for playback clients. |
+| Profile | Identifies the library's metadata standard and describes its field labels, identifier meanings, and code mappings for playback clients. |
 | Video | A single catalog entry. In the MVP, one Video can have multiple playable file versions with shared descriptive metadata. |
 | Person | A person whose credits can span several videos in the library. |
 | Credit | A person's participation in a video in a specific role. The initial roles are Actor and Director. A person can hold both roles on the same video. |
@@ -65,31 +67,76 @@ The API uses stable field names and credit roles across libraries. For example, 
 
 Each Video, Person, and Studio record has five custom string fields of up to 255 characters each and five custom boolean fields. Person has fifteen custom integer fields. Video and Studio each have five custom integer fields.
 
-### Library provider profile
+### Library profile
 
-The publisher assigns its standard a permanent profile ID that providers can register on different pacanido servers. Portable JSON uses this same ID. If it is unknown on the destination server, an authorized provider must register the profile before import. Registering an existing ID again cannot replace its definition or transfer ownership.
+A profile describes a metadata standard: the display label of each field, relationship, and credit role, the meaning of custom fields and external ID slots, and the numeric codes of coded fields. For example, a profile can label `Person.orientationId` as “Department” and define code `2` as “Production”. Each library uses exactly one profile. The administrator selects it when creating the library; the standard profile is preselected.
 
-Each Library has a `providerProfileId` field. Before supplying metadata, a provider with write access selects a registered ProviderProfile for the library. Providers can register a new profile through the API and use its ID when making this selection.
+The server keeps a catalog of profiles from three sources:
 
-During setup, the selected profile may be changed while the library is empty or contains only unassigned files discovered by the scanner. The first successful provider metadata write fixes the library's profile ID for the rest of its lifetime in the MVP.
+| Source | How a profile arrives |
+| --- | --- |
+| Built-in | Shipped with pacanido. The standard profile `org.pacanido.standard` labels the standard fields and defines no custom fields or codes. |
+| Plugin | A plugin package can contain profiles. Installing or updating the plugin registers them or their new revisions. |
+| Administrator | The administrator uploads a profile file in the administration app or enters an HTTP or HTTPS URL from which the server downloads it. For a profile loaded from a URL, the administrator can check the URL for a newer revision. |
 
-Every API request that creates or updates library metadata must include the library's `providerProfileId`. Before applying changes, pacanido checks that the library has a profile, the supplied ID identifies a registered profile, and it matches the library's selection. A missing, unknown, or mismatched ID causes the entire submission to be rejected.
+A profile file contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the metadata management API reads them but cannot register or change them.
 
-Through the metadata management API, the provider defines the display label for each relevant field, relationship, or credit role in the profile. The profile also describes the meaning of custom fields and external ID slots and maps provider-defined numeric codes to their meanings. For example, a provider can label `Person.orientationId` as “Department” and define code `2` as “Production”.
+Submissions do not name the profile. pacanido validates every write against the library's profile, for example that a coded field uses an active code. A plugin declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a plugin for a library only when it supports the library's profile.
 
-Through the media access API, a signed-in client can retrieve the assigned profile ID and its machine-readable definitions for any library the user can read. This gives playback clients the labels and value mappings they need to display that library's metadata. The profile ID check on submissions continues to protect the library against writes using incompatible conventions.
+The administrator can change a library's profile as long as no record in the library uses a custom field, a coded field, or an external ID, because only these values depend on the profile's meanings. Titles, descriptions, dates, studios, tags, and the other standard fields keep their meaning under every profile, so a library filled only by the file name plugin remains free to change. When a change is blocked, the app reports how many records are affected.
+
+Through the media access API, a signed-in client can retrieve the assigned profile ID and its machine-readable definitions for any library the user can read. This gives playback clients the labels and value mappings they need to display that library's metadata.
 
 Clients display the profile label when supplied and fall back to the English default label for a standard field. A client may omit undocumented custom fields from its default view.
 
-### Provider profile revisions
+### Profile revisions
 
-The provider that registers a profile owns its definition. Ownership is tied to a stable provider ID and survives API key replacement. Only the owner can publish revisions. Other providers that implement the same standard can use the profile to manage metadata in libraries where they have write access.
+Each profile has a revision that increases whenever its definition changes. A revision can change display labels, add previously unused codes, and deprecate codes. Deprecated codes remain resolvable for existing records. Assigning a new meaning to an existing code or changing the source system of an external ID slot requires a new profile ID, and pacanido rejects such a revision.
 
-Revoking the owner's API access preserves the registered profile and its library assignments. Playback clients with library access can still read the profile's labels and code mappings.
-
-Each profile has a revision that increases whenever its definition changes. Under the same profile ID, a provider can revise display labels, add previously unused codes, and deprecate codes. Deprecated codes remain resolvable for existing records. Assigning a new meaning to an existing code or changing the source system of an external ID slot requires a new profile ID. A populated library keeps its existing profile in the MVP.
+Only the source that registered a profile can revise it: a plugin through its updates, the administrator through a new upload or a refreshed URL. An upload that uses the ID of a built-in or plugin profile is rejected. Removing a plugin keeps its profiles and their library assignments.
 
 Each library using the profile reports its new revision through its change cursor. Clients can refresh cached labels and mappings without reloading the catalog.
+
+### Video ownership
+
+Exactly one provider is responsible for each video: a plugin or an application with an API key. pacanido records this owner with the video and returns it in both APIs. Only the owner writes the video's shared metadata, credits, associations, and preview images. Providers do not combine their fields on one video. People, studios, tags, and other shared records have no owner; any provider with write access to the library can edit them.
+
+Each library lists its enabled plugins in an order of priority that the administrator sets. The built-in file name plugin always comes last. When a plugin finds metadata for a file, the outcome depends on where the file stands:
+
+| The file … | Outcome |
+| --- | --- |
+| belongs to no video | The plugin creates a video and becomes its owner. |
+| belongs to a video of a plugin with lower priority | The plugin takes over the video. |
+| belongs to a video of a plugin with the same or higher priority, of an API key, or to a locked video | The result waits as a suggestion. When the administrator applies it, the plugin takes over the video. |
+
+Plugins therefore check unassigned files and the files of videos owned by plugins with lower priority, once per file. When an administrator adds a lookup plugin to a library that the file name plugin has already filled, the lookup plugin takes over every video it recognizes. The others keep their basic entries.
+
+A takeover replaces the video's shared metadata with the new owner's document. Fields it leaves out are cleared. Its source, studios, genres, tags, categories, credits, and preview images replace the previous ones. The video keeps its ID, all its file versions, the images generated by the server, and all personal data: ratings, favorites, viewing history, resume positions, and playlist entries. Records created by the previous owner stay in the library and can be deleted once unreferenced. The new owner takes the video with all its versions. A version that belongs to another title can be released and is then matched again as an unassigned file.
+
+An owner can rewrite its videos at any time, for example during a scheduled refresh or after a file was renamed. An application with an API key writes only to videos it owns and to unassigned files. It takes over a video of another owner only when its request explicitly sets `takeover`.
+
+When the owning plugin is removed or the API key is revoked, its videos keep their metadata and have no owner. Any plugin except the file name plugin can take them over. The administrator can hand individual videos, or all videos without an owner in a library, to a plugin of the library, including the file name plugin. The plugin takes over a video with its next result for one of the video's files. If it finds nothing, the video stays as it is and the app reports this.
+
+### Locked videos
+
+A lock protects manual corrections. The administrator can lock a video in the administration app. A provider can lock a video it writes by sending `locked: true`, for example an application for manual editing.
+
+A locked video is never taken over automatically, and no provider can change it implicitly. A write to a locked video is rejected unless the request states the lock explicitly. With `locked: false`, the write removes the lock and applies the change. With `locked: true`, it applies the change and keeps the lock. Plugins state the lock in their results the same way. An explicit takeover of a locked video requires the same statement. The administrator can remove a lock in the administration app at any time.
+
+### Built-in file name plugin
+
+pacanido ships the plugin `org.pacanido.filenames`. It works like an installed plugin but cannot be removed, only disabled for a library. It creates a video for each file from its folder and file names, so that files no other plugin recognizes still appear in the catalog. It writes only standard fields and suits every profile.
+
+The administrator configures it for each library, with optional settings for individual media folders:
+
+| Setting | Meaning |
+| --- | --- |
+| Template | How the path relative to the media folder maps to fields: file name only, studio and title, folder as title, category and subcategory, date and title, or a custom pattern with placeholders such as `{studio}/**/{title}`. Paths that do not fit receive at least a title. |
+| Title cleanup | Removes the extension, replaces dots and underscores with spaces in names without spaces, removes release markers such as resolution, source, codec, and release group, and keeps or removes a year. A leading full date becomes `recordedOn`. |
+| Further folders | Ignores folder levels that the template does not use, or adds them as tags. |
+| Versions | Combines files in one folder with the same cleaned title into one video. The removed markers, such as `1080p` or `Extended`, become the version labels. |
+
+Before it is enabled, the app previews the result for sample files of the library. For each file, the plugin waits until the library's other plugins have answered, so that recognized videos do not first appear under their file names.
 
 ### Retrying metadata creation
 
@@ -103,7 +150,7 @@ When a profile defines a value table for a field, new assignments must use an ac
 
 Before writing, providers can submit a record to the management API for validation without storing it. Validation applies the same rules as a write, including profile compatibility, required fields, length limits, and library-scoped references. Each error identifies the affected field and the reason. A subsequent write validates again against current state.
 
-Providers address an existing record by its pacanido ID and include the library's `providerProfileId` with every partial update. Omitted fields keep their stored values. A supplied value replaces the stored value, including explicit `false` and `0`. An explicit `null` clears an optional field. If any required field is explicitly set to `null`, the server rejects the entire update before applying any changes.
+Providers address an existing record by its pacanido ID. Only the owner of a video can update it, as described under video ownership. Omitted fields keep their stored values. A supplied value replaces the stored value, including explicit `false` and `0`. An explicit `null` clears an optional field. If any required field is explicitly set to `null`, the server rejects the entire update before applying any changes.
 
 Providers add and remove individual associations. Adding a tag to a video preserves all its other tags. Repeating the same addition leaves a single association.
 
@@ -258,7 +305,7 @@ The combination of `videoId`, `personId`, and `role` identifies a Credit. Submit
 
 When the scanner discovers a video file, it creates only a MediaFile. Metadata providers can list unassigned files through the API and associate each file with a new or existing Video. Providers usually match on the file's available hashes. The API also exposes the library folder ID, the directory path relative to that folder, and the filename.
 
-Metadata providers are responsible for identifying and resolving duplicate catalog records. Within an authorized library, a provider with write access can read, create, update, and delete library metadata and manage file-to-video associations.
+Metadata providers are responsible for identifying and resolving duplicate catalog records. Within an authorized library, a provider with write access can read, create, update, and delete library metadata and manage file-to-video associations, within the limits of video ownership.
 
 Playback clients see files only after assignment to a Video. A cataloged video stays visible as unavailable if all its versions are missing. Its favorites, ratings, and playlist entries are preserved.
 
@@ -360,7 +407,7 @@ Preview images belong to a Video and are available across its file versions. A p
 
 Video listings include the effective cover image reference and its pixel dimensions. An explicit selection takes precedence. If none is set or the selected image is deleted, pacanido uses the oldest remaining uploaded preview, then the oldest generated preview. With no available preview, the client can display a placeholder. The video detail API exposes all preview images. Sprite sheets are reserved for seeking.
 
-An upload identifies the target object and requires library write access and the library's matching `providerProfileId`. Before accepting the file, pacanido checks its actual image format, byte size, and pixel dimensions. Clients retrieve images through API URLs independent of the storage path. The API checks library read access and supplies an `ETag` for conditional requests.
+An upload identifies the target object and requires library write access. An image of a video also requires ownership of the video. Before accepting the file, pacanido checks its actual image format, byte size, and pixel dimensions. Clients retrieve images through API URLs independent of the storage path. The API checks library read access and supplies an `ETag` for conditional requests.
 
 For video previews and person portraits, clients can request the original or a rendition bounded to 320 or 1280 pixels on its longest edge. pacanido preserves the aspect ratio and only scales down. Clients choose any crop for their layout. The server generates each rendition on first request, caches it, and refreshes it when the source image is replaced. All sizes require the same library access. Sprite sheets retain their original pixel dimensions so their tile coordinates remain valid.
 
@@ -455,11 +502,11 @@ Administrators can change a library folder's path while preserving its `folderId
 
 Removing a folder from a library stops scans for that folder and marks its file versions unavailable. Catalog entries, associations, and viewing history are preserved. Versions in other available folders remain playable.
 
-Before permanently deleting a library, the web app shows the affected video and file version counts and asks for confirmation. Deletion removes the library's catalog, managed image assets, and associated user data. Deleting the library also deletes all personal playlists belonging to it. The provider profile remains registered. Changing a folder path, removing a folder, and deleting a library all preserve original videos, external subtitles, and sidecars on disk.
+Before permanently deleting a library, the web app shows the affected video and file version counts and asks for confirmation. Deletion removes the library's catalog, managed image assets, and associated user data. Deleting the library also deletes all personal playlists belonging to it. Its profile remains in the profile catalog. Changing a folder path, removing a folder, and deleting a library all preserve original videos, external subtitles, and sidecars on disk.
 
-The MVP web app lets administrators manage users, grant library access, configure library folders and processing settings, and manage named provider accounts. Each active provider has one API key. Administrators grant read-only or read/write access separately for each library. The same key can therefore authorize updates in one library and only reads in another. Personal feedback requires the corresponding user's login.
+The MVP web app lets administrators manage users, grant library access, configure library folders and processing settings, and manage named API keys. Administrators grant read-only or read/write access separately for each library. The same key can therefore authorize updates in one library and only reads in another. Personal feedback requires the corresponding user's login.
 
-The web app displays the full key once at issuance. Afterward it shows a short key identifier and the time of last use. Replacing a key immediately invalidates the previous key. Administrators can revoke an individual library grant or disable the entire provider account. These changes apply from the next request and preserve previously submitted metadata and registered profiles.
+The web app displays the full key once at issuance. Afterward it shows a short key identifier and the time of last use. Replacing a key immediately invalidates the previous key. Administrators grant a key its libraries in the same dialog that creates it, and can revoke an individual library grant or disable the key. These changes apply from the next request and preserve previously submitted metadata. The videos of a disabled key have no owner.
 
 External client applications provide media management, video browsing, and playback. Administration through the API is planned for a later release, once the administrative interface has stabilized.
 
@@ -467,7 +514,7 @@ External client applications provide media management, video browsing, and playb
 
 At pilot launch, the project will publish the OpenAPI specification and SDKs for Swift, TypeScript, .NET, and Kotlin.
 
-Both APIs launch at v1. Optional fields may be added within a major version. Removing fields or changing their meanings requires a new major version. Each SDK declares the API major version it supports. The portable JSON format has an independent schema version.
+Both APIs launch at v1. Until the 1.0 release, v1 can still change incompatibly; the release candidates do not fix it. Optional fields may be added within a major version. Removing fields or changing their meanings requires a new major version. Each SDK declares the API major version it supports. The portable JSON format has an independent schema version.
 
 ### Pilot client API
 
@@ -495,13 +542,13 @@ Reading a candidate leaves it available to other providers. If two providers try
 
 Each published format version includes a public JSON Schema and a complete example export. Providers can validate structure, types, and required fields locally. The destination server checks library-specific rules, including profile compatibility and allowed codes.
 
-Each export includes the `providerProfileRevision` used alongside its profile ID. If the destination profile is older, preflight validation reports both revisions so the provider can request an update from the profile owner. A newer compatible revision can accept an older export.
+Each export includes the `profileRevision` used alongside its `profileId`. If the destination profile is older, preflight validation reports both revisions so the administrator can update the profile in the destination catalog. A newer compatible revision can accept an older export. A document from another profile can be imported when it uses no custom fields, coded fields, or external IDs.
 
-One JSON document describes one Video and all its file versions. It includes a `schemaVersion` for the document format, the library's `providerProfileId`, the video's descriptive metadata, and its file versions. Each file entry carries its filename, relative directory path, and available hashes with their algorithm names. The export covers shared library metadata only. Viewing history, ratings, favorites, and playlists remain private to each user.
+One JSON document describes one Video and all its file versions. It includes a `schemaVersion` for the document format, the source library's `profileId`, the video's descriptive metadata, and its file versions. Each file entry carries its filename, relative directory path, and available hashes with their algorithm names. The export covers shared library metadata only. Viewing history, ratings, favorites, and playlists remain private to each user.
 
 The document includes the metadata records referenced by the video. Document-local identifiers connect these records, so a credit can refer unambiguously to one of two people with the same name. Relative paths reference accompanying image files. Sprite sheet references and their time maps belong to the corresponding file version.
 
-The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. To import it, a provider matches records and scanned files in the destination library and submits metadata through the metadata management API under the usual profile and access rules. Sidecar import is explicit. Library scans leave sidecars untouched, which supports read-only media folders and preserves subsequent API edits.
+The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. To import it, a provider matches records and scanned files in the destination library and submits metadata through the metadata management API under the usual profile, access, and ownership rules. The importing provider becomes the owner of the video. Sidecar import is explicit. Library scans leave sidecars untouched, which supports read-only media folders and preserves subsequent API edits.
 
 Provider tools can preview which records they plan to create, reuse, or update for each Video and show unresolved matches. An operator can resolve ambiguous matches, such as two people with the same name. The metadata validation API checks the proposed plan. The provider remains responsible for duplicate resolution.
 

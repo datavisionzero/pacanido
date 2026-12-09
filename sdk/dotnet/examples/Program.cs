@@ -9,7 +9,7 @@ if(args is ["provider"])
     var root="/api/provider/libraries/"+lib;
     var files=await client.RequestAsync(HttpMethod.Get,root+"/files?oshash="+Uri.EscapeDataString(Env("OSHASH")));
     var file=files!.AsArray().Single()!;
-    await client.RequestAsync(HttpMethod.Post,root+"/videos",new {title="SDK sample",providerProfileId=Env("PROFILE"),files=new[]{new {id=(string)file["id"],revision=(int)file["revision"]}}});
+    await client.RequestAsync(HttpMethod.Post,root+"/videos",new {title="SDK sample",files=new[]{new {id=(string)file["id"],revision=(int)file["revision"]}}});
 }
 else
 {

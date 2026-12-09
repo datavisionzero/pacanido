@@ -57,7 +57,10 @@ with tempfile.TemporaryDirectory(prefix="pacanido-sync-") as temp:
             head = db.execute("SELECT max(seq) FROM changes WHERE library='library'").fetchone()[0]
             if iteration == 0:
                 upgraded_cursor = head
-                assert head == legacy_cursor + 5
+                # Five current file states, and the standard profile for the library created without one.
+                kinds = dict(db.execute("SELECT kind,count(*) FROM changes WHERE library='library' AND seq>? GROUP BY kind", (legacy_cursor,)).fetchall())
+                assert kinds == {"files": 5, "profile": 1}, kinds
+                assert head == legacy_cursor + 6
             else:
                 assert head == upgraded_cursor, "Restart duplicated upgraded journal entries"
     with socket.socket() as sock:

@@ -123,21 +123,27 @@ public class PluginMatchApplyTests
         using (var db = test.Open()) Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='gone'"));
     }
 
+    static string Authorize(EndpointServer server, SqliteConnection db, LoadedPlugin plugin)
+    {
+        db.Run("INSERT INTO providerAccess VALUES($p,'lib',1)", ("p", plugin.ProviderId));
+        var token = Access.Token();
+        db.Run("UPDATE providers SET token=$t WHERE id=$p", ("t", Access.Digest(token)), ("p", plugin.ProviderId));
+        server.Client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return token;
+    }
+
     [Fact]
-    public async Task ReusedVideoKeepsItsMetadata()
+    public async Task VideoOfAnApiKeyWaitsForTheAdministrator()
     {
         await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));
         using var db = server.Seed();
         Files(db);
         db.Run("""
-            INSERT INTO videos(id,library,title,createdAt) VALUES('v','lib','Kept','2026-01-01');
+            INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v','lib','Kept','2026-01-01','prov');
             UPDATE files SET video='v' WHERE id='a';
             """);
         var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        db.Run("INSERT INTO providerAccess VALUES($p,'lib',1)", ("p", plugin.ProviderId));
-        var token = Access.Token();
-        db.Run("UPDATE providers SET token=$t WHERE id=$p", ("t", Access.Digest(token)), ("p", plugin.ProviderId));
-        server.Client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        Authorize(server, db, plugin);
         var stored = JsonNode.Parse("""
             {"document":{"video":{"id":"x","title":"Replaced","primaryPreviewImageId":"img"},
               "versions":[{"hashes":{"oshash":"aaa"}},{"hashes":{"oshash":"bbb"}}],
@@ -145,12 +151,50 @@ public class PluginMatchApplyTests
               "credits":[{"videoId":"x","personId":"p1","role":"Director"}],"associatedIds":["s1"]},"assets":{}}
             """)!.AsObject();
 
+        // The other version belongs to a video of an API key: the result waits as a suggestion and nothing changes.
         Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None));
-        Assert.Equal("v", db.Rows("SELECT video FROM files WHERE id='b'")[0]["video"]);
+        Assert.Null(db.Rows("SELECT video FROM files WHERE id='b'")[0]["video"]);
         Assert.Equal("Kept", db.Rows("SELECT title FROM videos WHERE id='v'")[0]["title"]);
-        Assert.Empty(db.Rows("SELECT 1 FROM associations"));
-        Assert.Empty(db.Rows("SELECT 1 FROM records"));
-        Assert.Equal(new[] { "b" }, db.Rows("SELECT file FROM pluginMatches WHERE state='applied' AND video='v' ORDER BY file").Select(r => (string)r["file"]!));
+        Assert.Equal("suggested", db.Rows("SELECT state FROM pluginMatches WHERE file='b'")[0]["state"]);
+        // Applied by the administrator, the plugin takes the video over with all its versions and replaces its metadata.
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None, confirmed: true));
+        Assert.Equal("v", db.Rows("SELECT video FROM files WHERE id='b'")[0]["video"]);
+        var video = db.Rows("SELECT title,owner FROM videos WHERE id='v'")[0];
+        Assert.Equal("Replaced", video["title"]);
+        Assert.Equal(plugin.ProviderId, video["owner"]);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE video='v'").Count);
+        Assert.Equal(new[] { "a", "b" }, db.Rows("SELECT file FROM pluginMatches WHERE state='applied' AND video='v' ORDER BY file").Select(r => (string)r["file"]!));
+    }
+
+    [Fact]
+    public async Task VideoWithoutOwnerIsTakenOverButALockedVideoIsNot()
+    {
+        await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));
+        using var db = server.Seed();
+        Files(db);
+        db.Run("""
+            INSERT INTO videos(id,library,title,createdAt,data,locked) VALUES('v','lib','Old','2026-01-01','{"description":"Old text"}',1);
+            INSERT INTO records(id,library,kind,data,revision) VALUES('t','lib','tags','{"name":"Old tag"}',1);
+            INSERT INTO associations VALUES('v','t','',NULL);
+            UPDATE files SET video='v' WHERE id='a';
+            """);
+        var (host, plugin) = Plugin(server.Test.Store, server.Client);
+        Authorize(server, db, plugin);
+        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"New"},"versions":[{"hashes":{"oshash":"aaa"}}]},"assets":{}}""")!.AsObject();
+
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        Assert.Equal("suggested", db.Rows("SELECT state FROM pluginMatches WHERE file='a'")[0]["state"]);
+        Assert.Equal("Old", db.Rows("SELECT title FROM videos WHERE id='v'")[0]["title"]);
+
+        db.Run("UPDATE videos SET locked=0 WHERE id='v'");
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        var video = db.Rows("SELECT title,data,owner FROM videos WHERE id='v'")[0];
+        Assert.Equal("New", video["title"]);
+        // Fields the new owner leaves out are cleared and its links replace the previous ones; the record stays.
+        Assert.DoesNotContain("description", (string)video["data"]!);
+        Assert.Equal(plugin.ProviderId, video["owner"]);
+        Assert.Empty(db.Rows("SELECT 1 FROM associations WHERE video='v'"));
+        Assert.Single(db.Rows("SELECT 1 FROM records WHERE id='t'"));
     }
 }
 
@@ -210,7 +254,7 @@ public class MergeTests
         await using var server = await EndpointServer.Start((app, store) => VideoLifecycle.Map(app, store));
         using var db = server.Seed();
         db.Run("""
-            INSERT INTO videos(id,library,title,createdAt) VALUES('source','lib','Source','2026-01-01'),('target','lib','Target','2026-01-01');
+            INSERT INTO videos(id,library,title,createdAt,owner) VALUES('source','lib','Source','2026-01-01','prov'),('target','lib','Target','2026-01-01','prov');
             INSERT INTO records(id,library,kind,data,revision) VALUES('tag','lib','tags','{"name":"Tag"}',1),('both','lib','tags','{"name":"Both"}',1);
             INSERT INTO associations VALUES('source','tag','',NULL),('source','both','',NULL),('target','both','',NULL);
             INSERT INTO previews(id,video,format,width,height,size) VALUES('img','source','jpeg',1,1,1);
@@ -222,7 +266,7 @@ public class MergeTests
             """);
         long Revision(string id) => (long)db.Rows("SELECT revision FROM videos WHERE id=$id", ("id", id))[0]["revision"]!;
         var response = await server.Send(HttpMethod.Post, "/api/provider/libraries/lib/videos/source/merge", EndpointServer.ProviderToken,
-            new { providerProfileId = "p", targetId = "target", targetRevision = Revision("target") }, "\"" + Revision("source") + "\"");
+            new { targetId = "target", targetRevision = Revision("target") }, "\"" + Revision("source") + "\"");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(new[] { "both", "tag" }, db.Rows("SELECT record FROM associations WHERE video='target' ORDER BY record").Select(r => (string)r["record"]!));
         Assert.Equal("img", db.Rows("SELECT preview FROM covers WHERE video='target'")[0]["preview"]);

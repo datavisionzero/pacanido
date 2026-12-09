@@ -72,7 +72,7 @@ else:
         if not path.is_relative_to(base_dir):
             raise ValueError("Asset outside the sidecar folder")
         if path.is_file():
-            req=Request(args.base+root+"/staged?providerProfileId="+quote(doc["providerProfileId"]),data=path.read_bytes(),
+            req=Request(args.base+root+"/staged",data=path.read_bytes(),
                         headers={"Authorization":"Bearer "+token,"Content-Type":"application/octet-stream"})
             with urlopen(req) as response:
                 plan["assets"][relative]=json.load(response)["id"]

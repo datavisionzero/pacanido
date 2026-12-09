@@ -110,13 +110,16 @@ function Suggestions({api,run,report}){
       {s.description&&<small>{s.description}</small>}
       {(s.people.length>0||s.studios.length>0)&&<small>{[...s.studios,...s.people].join(' · ')}</small>}
       <small>{s.pluginName}{s.note&&' · '+s.note}</small>
+      {s.video&&<small>Replaces the video “{s.videoTitle}” and takes it over with all its versions</small>}
       {s.error&&<small className="notice error">{s.error}</small>}</div>
     <div className="actions"><Button primary icon="save" label="Accept" onClick={()=>decide(s,true)}/><Button icon="close" label="Dismiss" onClick={()=>decide(s,false)}/></div>
   </li>)}</ul>;
 }
 
-function SettingField({setting}){
+export function SettingField({setting}){
   const common={name:setting.key,required:setting.required&&!setting.isSet&&setting.type!=='boolean'};
+  if(setting.type==='choice')return <label>{setting.label}<select {...common} defaultValue={setting.value??''}>{!setting.required&&<option value="">–</option>}
+    {(setting.options||[]).map(o=><option key={o} value={o}>{o}</option>)}</select>{setting.description&&<small>{setting.description}</small>}</label>;
   if(setting.type==='boolean')return <label><input type="checkbox" name={setting.key} defaultChecked={Boolean(setting.value)}/><span>{setting.label}{setting.description&&<small>{setting.description}</small>}</span></label>;
   return <label>{setting.label}
     {setting.type==='secret'?<input {...common} type="password" autoComplete="off" required={setting.required&&!setting.isSet} placeholder={setting.isSet?'Stored · leave empty to keep':''}/>:
@@ -148,7 +151,7 @@ function Detail({id,state,api,run,report}){
     </dl>
     {installed&&<>
       <section className="group"><div className="heading"><h2>Operation</h2>
-        {plugin.enabled?<Button icon="power" label="Disable" onClick={()=>change({enabled:false},'Plugin disabled.')}/>:
+        {plugin.builtin?<Badge>Built in</Badge>:plugin.enabled?<Button icon="power" label="Disable" onClick={()=>change({enabled:false},'Plugin disabled.')}/>:
           <Button primary icon="power" label="Enable" onClick={()=>change({enabled:true},'Plugin enabled.')}/>}</div>
         <p>{plural(plugin.stats.applied,'file','files')} imported · {plugin.stats.suggested} to confirm · {plugin.stats.none} without match · {plugin.stats.failed} failed</p>
         <div className="actions"><Button icon="scan" label="Check unmatched files again" onClick={()=>run(async()=>{await api(path+'/recheck','POST');await reload();},'Unmatched files are checked again.')}/>
@@ -158,10 +161,11 @@ function Detail({id,state,api,run,report}){
           {t.lastError?<Badge tone="warn">Failed</Badge>:<Badge tone="ok">OK</Badge>}<small>{t.lastRun?'Last run '+formatDate(t.lastRun):'Not run yet'}{t.lastError&&' · '+t.lastError}</small></div></li>)}</ul>}
       </section>
       <section className="group"><h2>Libraries</h2>
-        <p>The plugin matches new files and writes metadata only in the libraries selected here.</p>
+        <p>The plugin matches files and writes metadata only in the libraries selected here. Set its priority and its settings for each library under the library's Plugins tab.</p>
+        <p>{plural(plugin.ownedVideos,'video belongs','videos belong')} to this plugin.{plugin.profiles&&!plugin.profiles.includes('*')&&<> Supported profiles: {plugin.profiles.join(', ')}.</>}</p>
         <fieldset className="options"><legend>Enabled for</legend>
           {state.libraries.map(l=><label key={l.id}><input type="checkbox" checked={plugin.libraries.includes(l.id)} onChange={e=>run(async()=>{
-            await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/><span>{l.name}</span></label>)}
+            await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/><span>{l.name} <a href={'#libraries/'+l.id+'/plugins'}>Plugins of this library</a></span></label>)}
           {!state.libraries.length&&<p className="empty">No libraries yet.</p>}
         </fieldset>
       </section>
@@ -183,10 +187,13 @@ function Detail({id,state,api,run,report}){
         </form>
       </section>
     </>}
-    <section className="group danger-zone"><h2>Remove plugin</h2><p>Removes the plugin at the next restart. Metadata it imported stays in the libraries.</p>
+    {(plugin.bundledProfiles.length>0||plugin.profileErrors.length>0)&&<section className="group"><h2>Profiles in the package</h2>
+      <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · revision {p.revision}</li>)}</ul>
+      {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</section>}
+    {!plugin.builtin&&<section className="group danger-zone"><h2>Remove plugin</h2><p>Removes the plugin at the next restart. Metadata it imported stays in the libraries; its videos no longer have an owner and other plugins can take them over. Its profiles stay in the catalog.</p>
       <Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={()=>{
         if(confirm('Remove '+plugin.name+'?'))run(async()=>{await api(path,'DELETE');await reload();},'The plugin is removed at the next restart.');
-      }}/></section>
+      }}/></section>}
   </>;
 }
 

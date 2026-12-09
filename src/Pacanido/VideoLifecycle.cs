@@ -8,13 +8,13 @@ static class VideoLifecycle
     public static void Map(WebApplication app, Database store)
     {
         const string root = "/api/provider/libraries/{library}/videos/{id}";
-        app.MapDelete(root, (HttpContext ctx, string library, string id, string providerProfileId) =>
+        app.MapDelete(root, (HttpContext ctx, string library, string id) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, providerProfileId);
+            var provider = Access.Library(ctx, db, library, true, true);
             Metadata.Match(ctx, Version(db, library, id));
+            Ownership.Require(db, library, id, provider, locked: Ownership.LockParameter(ctx));
             var previews = db.Rows("SELECT id FROM previews WHERE video=$id", ("id", id));
             db.Run("""
                 UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
@@ -35,12 +35,14 @@ static class VideoLifecycle
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, input.ProviderProfileId);
+            var provider = Access.Library(ctx, db, library, true, true);
             Metadata.Match(ctx, Version(db, library, id));
             if (id == input.TargetId || Version(db, library, input.TargetId) != input.TargetRevision)
                 throw new ApiError(409, "invalid_merge_target", "Select a distinct target with its current revision.", "targetId");
-            var args = new (string, object?)[] { ("id", id), ("target", input.TargetId) };
+            // Both videos change, so the provider owns both or states the lock of a locked one.
+            Ownership.Require(db, library, id, provider, locked: input.Locked);
+            Ownership.Require(db, library, input.TargetId, provider, locked: input.Locked);
+            var args = new (string, object?)[] { ("id", id), ("target", input.TargetId), ("locked", input.Locked) };
             db.Run("""
                 UPDATE files SET video=$target,revision=revision+1 WHERE video=$id;
                 UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
@@ -50,6 +52,7 @@ static class VideoLifecycle
                 INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT $target,record,role,sortOrder FROM associations WHERE video=$id;
                 INSERT OR IGNORE INTO covers(video,preview) SELECT $target,preview FROM covers WHERE video=$id;
                 UPDATE pluginMatches SET video=$target WHERE video=$id;
+                DELETE FROM handovers WHERE video=$id;
                 INSERT INTO feedback(user,subject,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt)
                 SELECT user,$target,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt FROM feedback WHERE subject=$id
                 ON CONFLICT(user,subject) DO UPDATE SET
@@ -59,7 +62,7 @@ static class VideoLifecycle
                 watched=CASE WHEN excluded.watchedAt>coalesce(watchedAt,0) THEN excluded.watched ELSE watched END,watchedAt=max(coalesce(watchedAt,0),coalesce(excluded.watchedAt,0));
                 DELETE FROM feedback WHERE subject=$id;
                 DELETE FROM videos WHERE id=$id;
-                UPDATE videos SET revision=revision+1 WHERE id=$target
+                UPDATE videos SET revision=revision+1,locked=coalesce($locked,locked) WHERE id=$target
                 """, args);
             tx.Commit();
             return Results.NoContent();
@@ -68,17 +71,19 @@ static class VideoLifecycle
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, input.ProviderProfileId);
-            if (input.VideoId != null) Version(db, library, input.VideoId);
+            var provider = Access.Library(ctx, db, library, true, true);
+            // Adding a version changes the target video; moving or releasing one changes its current video.
+            if (input.VideoId != null) Ownership.Require(db, library, input.VideoId, provider, locked: input.Locked);
+            Ownership.RequireFile(db, library, id, provider);
             var row = db.Rows("SELECT f.revision FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
                 ?? throw new ApiError(404, "unknown_file", "Media file was not found.");
             Metadata.Match(ctx, (long)row["revision"]!);
             db.Run("UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$file", ("video", input.VideoId), ("label", input.VersionLabel), ("file", id));
+            if (input.VideoId != null && input.Locked != null) db.Run("UPDATE videos SET locked=$locked,revision=revision+1 WHERE id=$id AND locked<>$locked", ("locked", input.Locked), ("id", input.VideoId));
             tx.Commit();
             return Results.NoContent();
         });
     }
 }
-record MergeInput(string ProviderProfileId, string TargetId, long TargetRevision);
-record Assignment(string ProviderProfileId, string? VideoId, string? VersionLabel);
+record MergeInput(string TargetId, long TargetRevision, bool? Locked = null);
+record Assignment(string? VideoId, string? VersionLabel, bool? Locked = null);

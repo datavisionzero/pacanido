@@ -6,7 +6,7 @@ const library=env.PACANIDO_LIBRARY!;
 if (process.argv[2]==='provider') {
   const files=await client.files(library,env.PACANIDO_OSHASH!);
   if(files.length!==1) throw new Error('Expected one matching file.');
-  await client.createVideo(library,env.PACANIDO_PROFILE!,'SDK sample',files.map(({id,revision})=>({id,revision})));
+  await client.createVideo(library,'SDK sample',files.map(({id,revision})=>({id,revision})));
 } else {
   await client.login(env.PACANIDO_USERNAME!,env.PACANIDO_PASSWORD!);
   const [video]=await client.videos(library,'SDK sample');

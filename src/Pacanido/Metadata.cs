@@ -5,11 +5,6 @@ using System.Text.Json.Nodes;
 static class Metadata
 {
     static readonly string[] Kinds = ["people", "studios", "sources", "genres", "tags", "categories"];
-    public static void RequireProfile(SqliteConnection db, string library, string? profile)
-    {
-        if (db.Rows("SELECT id FROM libraries WHERE id=$id AND profile=$profile", ("id", library), ("profile", profile)).Count == 0)
-            throw new ApiError(409, "profile_mismatch", "Supply the library's selected provider profile.", "providerProfileId");
-    }
     static void Kind(string kind)
     {
         if (!Kinds.Contains(kind)) throw new ApiError(404, "unknown_kind", "Unknown catalog record type.");
@@ -23,7 +18,7 @@ static class Metadata
         var fields = (JsonObject)original.DeepClone();
         foreach (var (key, value) in patch)
         {
-            if (key == "providerProfileId") continue;
+            if (key == "providerProfileId") throw Profiles.Removed();
             string? type = key switch
             {
                 "name" or "description" => "text",
@@ -202,7 +197,6 @@ static class Metadata
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var owner = Access.Library(ctx, db, library, true, true);
-            RequireProfile(db, library, (string?)body["providerProfileId"]);
             var original = new JsonObject();
             long revision = 1;
             if (ctx.Request.Method == "PATCH")
@@ -226,8 +220,7 @@ static class Metadata
             if (validateOnly == true) return Results.Ok(new { valid = true });
             id ??= Guid.NewGuid().ToString();
             db.Run("""
-                INSERT INTO records VALUES($id,$lib,$kind,$data,$revision) ON CONFLICT(id) DO UPDATE SET data=$data,revision=$revision;
-                UPDATE libraries SET profileLocked=1 WHERE id=$lib
+                INSERT INTO records VALUES($id,$lib,$kind,$data,$revision) ON CONFLICT(id) DO UPDATE SET data=$data,revision=$revision
                 """, ("id", id), ("lib", library), ("kind", kind), ("data", prepared.ToJsonString()), ("revision", revision));
             var result = Represent(Find(db, library, kind, id));
             if (key != "" && revision == 1) db.Run("""
@@ -237,12 +230,11 @@ static class Metadata
             ctx.Response.Headers.ETag = "\"" + revision + "\"";
             return Results.Json(result);
         });
-        app.MapDelete(root + "/{id}", (HttpContext ctx, string library, string kind, string id, string providerProfileId) =>
+        app.MapDelete(root + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             Access.Library(ctx, db, library, true, true);
-            RequireProfile(db, library, providerProfileId);
             Match(ctx, (long)Find(db, library, kind, id)["revision"]!);
             if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
                 throw new ApiError(409, "category_has_children", "Move or delete the subcategories first.");

@@ -10,16 +10,17 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pacanido.Plugins;
 
 /// <summary>A setting that the administrator fills in for a plugin.</summary>
-sealed record PluginSetting(string Key, string Label, string Type = "text", bool Required = false, string? Description = null, JsonNode? Default = null);
+sealed record PluginSetting(string Key, string Label, string Type = "text", bool Required = false, string? Description = null, JsonNode? Default = null, string[]? Options = null);
 
 /// <summary>The plugin.json file at the root of a plugin package.</summary>
 sealed record PluginManifest(string Id, string Name, string Version, string Assembly, int PluginApi, string? Description = null,
-    string? Author = null, string? SourceUrl = null, string? MinServerVersion = null, PluginSetting[]? Settings = null)
+    string? Author = null, string? SourceUrl = null, string? MinServerVersion = null, PluginSetting[]? Settings = null,
+    string[]? Profiles = null, PluginSetting[]? LibrarySettings = null)
 {
     public const string FileName = "plugin.json";
     static readonly Regex IdPattern = new("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$", RegexOptions.CultureInvariant);
     static readonly Regex KeyPattern = new("^[A-Za-z][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant);
-    public static readonly string[] SettingTypes = ["text", "secret", "url", "number", "boolean"];
+    public static readonly string[] SettingTypes = ["text", "secret", "url", "number", "boolean", "choice"];
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static PluginManifest Parse(string json)
     {
@@ -44,14 +45,22 @@ sealed record PluginManifest(string Id, string Name, string Version, string Asse
         if (Description is { Length: > 1000 } || Author is { Length: > 200 }) throw Invalid("Shorten the description or author.");
         if (SourceUrl != null && !ValidSourceUrl(SourceUrl))
             throw Invalid("Use an http or https source URL.");
-        var keys = new HashSet<string>();
-        foreach (var setting in Settings ?? [])
+        foreach (var list in new[] { Settings, LibrarySettings })
         {
-            if (setting.Key is null || !KeyPattern.IsMatch(setting.Key) || !keys.Add(setting.Key)) throw Invalid("Each setting needs a unique key of letters, digits and underscores.");
-            if (setting.Label is not { Length: >= 1 and <= 100 }) throw Invalid("Each setting needs a label.");
-            if (!SettingTypes.Contains(setting.Type)) throw Invalid("Setting types are text, secret, url, number and boolean.");
+            var keys = new HashSet<string>();
+            foreach (var setting in list ?? [])
+            {
+                if (setting.Key is null || !KeyPattern.IsMatch(setting.Key) || !keys.Add(setting.Key)) throw Invalid("Each setting needs a unique key of letters, digits and underscores.");
+                if (setting.Label is not { Length: >= 1 and <= 100 }) throw Invalid("Each setting needs a label.");
+                if (!SettingTypes.Contains(setting.Type)) throw Invalid("Setting types are text, secret, url, number, boolean and choice.");
+                if (setting.Type == "choice" && setting.Options is not { Length: > 0 }) throw Invalid("A choice setting lists its options.");
+            }
         }
+        if (Profiles != null && (Profiles.Length == 0 || Profiles.Any(p => p is not { Length: >= 1 and <= 100 })))
+            throw Invalid("List the supported profile IDs, or * for a plugin that writes standard fields only.");
     }
+    /// <summary>True when the plugin can write to a library with this profile. A plugin without a list suits every profile.</summary>
+    public bool Supports(string? profile) => Profiles == null || Profiles.Contains("*") || Profiles.Contains(profile);
     /// <summary>The reason this server cannot run the plugin, or null when it can.</summary>
     public string? Incompatibility()
     {
@@ -227,6 +236,10 @@ sealed class LoadedPlugin(PluginManifest manifest, string directory)
     public IScheduledTask[] Tasks { get; set; } = [];
     public IHashAlgorithm[] Hashes { get; set; } = [];
     public bool Endpoints { get; set; }
+    /// <summary>True for the file name plugin that ships with the server.</summary>
+    public bool Builtin { get; init; }
+    /// <summary>Problems with the profiles in the plugin package.</summary>
+    public List<string> ProfileErrors { get; } = [];
 }
 
 sealed class PluginContext(PluginHost host, LoadedPlugin plugin, ILogger logger, HttpClient providerApi) : IPluginContext
@@ -234,7 +247,8 @@ sealed class PluginContext(PluginHost host, LoadedPlugin plugin, ILogger logger,
     public string PluginId => plugin.Id;
     public string Version => plugin.Manifest.Version;
     public string ServerVersion => Server.Version;
-    public string DataDirectory { get; } = System.IO.Directory.CreateDirectory(Path.Combine(PluginPackages.DataRoot, plugin.Id)).FullName;
+    // Created on first use, so plugins without own files, such as the built-in one, leave no directory behind.
+    public string DataDirectory => System.IO.Directory.CreateDirectory(Path.Combine(PluginPackages.DataRoot, plugin.Id)).FullName;
     public PluginSettings Settings => new(host.Settings(plugin.Id));
     public ILogger Logger => logger;
     public HttpClient ProviderApi => providerApi;
@@ -245,9 +259,10 @@ sealed class PluginContext(PluginHost host, LoadedPlugin plugin, ILogger logger,
         get
         {
             using var db = host.Store.Open();
-            return db.Rows("SELECT library FROM providerAccess WHERE provider=$p AND writable", ("p", plugin.ProviderId)).Select(r => (string)r["library"]!).ToArray();
+            return db.Rows("SELECT library FROM libraryPlugins WHERE plugin=$p", ("p", plugin.Id)).Select(r => (string)r["library"]!).ToArray();
         }
     }
+    public PluginSettings GetLibrarySettings(string libraryId) => new(host.LibrarySettings(plugin.Id, libraryId));
     public bool IsAdministrator(HttpContext context)
     {
         using var db = host.Store.Open();
@@ -298,28 +313,44 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         }
     }
     public void SettingsChanged(string id) { lock (settings) settings.Remove(id); }
+    /// <summary>The plugin's settings for a library, with the defaults of the manifest.</summary>
+    public IReadOnlyDictionary<string, JsonNode?> LibrarySettings(string plugin, string library)
+    {
+        using var db = store.Open();
+        var json = (string?)db.Rows("SELECT settings FROM libraryPlugins WHERE plugin=$p AND library=$l", ("p", plugin), ("l", library)).FirstOrDefault()?["settings"] ?? "{}";
+        var values = (JsonNode.Parse(json) as JsonObject ?? []).ToDictionary(p => p.Key, p => p.Value?.DeepClone());
+        foreach (var setting in Find(plugin)?.Manifest.LibrarySettings ?? [])
+            if (!values.ContainsKey(setting.Key) && setting.Default != null) values[setting.Key] = setting.Default.DeepClone();
+        return values;
+    }
     /// <summary>Ensures the plugin's row and provider identity, which survive updates and reinstalls.</summary>
     public static string Register(Microsoft.Data.Sqlite.SqliteConnection db, PluginManifest manifest)
     {
         if (db.Rows("SELECT provider FROM plugins WHERE id=$id", ("id", manifest.Id)).FirstOrDefault() is { } row)
         {
-            db.Run("UPDATE providers SET name=$name WHERE id=$p", ("name", "Plugin: " + manifest.Name), ("p", row["provider"]));
+            db.Run("UPDATE providers SET name=$name WHERE id=$p; UPDATE plugins SET name=$plain WHERE id=$id AND name IS NOT $plain",
+                ("name", "Plugin: " + manifest.Name), ("p", row["provider"]), ("plain", manifest.Name), ("id", manifest.Id));
             return (string)row["provider"]!;
         }
         var provider = Guid.NewGuid().ToString();
         db.Run("INSERT INTO providers(id,name,token) VALUES($id,$name,$token)", ("id", provider), ("name", "Plugin: " + manifest.Name), ("token", Access.Digest(Access.Token())));
-        db.Run("INSERT INTO plugins(id,provider) VALUES($id,$provider)", ("id", manifest.Id), ("provider", provider));
+        db.Run("INSERT INTO plugins(id,provider,name) VALUES($id,$provider,$plain)", ("id", manifest.Id), ("provider", provider), ("plain", manifest.Name));
         return provider;
     }
     public void Load(WebApplication app)
     {
+        // The file name plugin is part of the server and runs in safe mode as well.
+        var builtin = new LoadedPlugin(FileNames.Manifest, AppContext.BaseDirectory) { Builtin = true };
+        StartBuiltin(builtin);
+        Plugins = [builtin];
+        app.Lifetime.ApplicationStarted.Register(() => LocalAddress = Loopback(app.Urls));
         if (SafeMode) { log.LogWarning("Safe mode: plugins are not loaded."); return; }
         try { PluginPackages.ApplyPending(log); }
         catch (Exception e) { log.LogError(e, "Pending plugin changes could not be applied"); }
         var directories = System.IO.Directory.GetDirectories(PluginPackages.Root).Where(d => !Path.GetFileName(d).StartsWith('.')).ToList();
         // Development: plugin build output directories, separated like PATH.
         directories.AddRange((Environment.GetEnvironmentVariable("PACANIDO_PLUGIN_PATHS") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        var plugins = new List<LoadedPlugin>();
+        var plugins = new List<LoadedPlugin> { builtin };
         foreach (var directory in directories)
         {
             PluginManifest manifest;
@@ -341,7 +372,52 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             }
         }
         Plugins = plugins;
-        app.Lifetime.ApplicationStarted.Register(() => LocalAddress = Loopback(app.Urls));
+        // A removed plugin leaves its videos without an owner and its libraries; its profiles stay in the catalog.
+        using var db = store.Open();
+        db.Run("""
+            UPDATE videos SET owner=NULL WHERE owner IN(SELECT provider FROM plugins WHERE id NOT IN(SELECT value FROM json_each($installed)));
+            DELETE FROM providerAccess WHERE provider IN(SELECT provider FROM plugins WHERE id NOT IN(SELECT value FROM json_each($installed)));
+            DELETE FROM libraryPlugins WHERE plugin NOT IN(SELECT value FROM json_each($installed));
+            """, ("installed", JsonSerializer.Serialize(plugins.Select(p => p.Id))));
+    }
+    // The built-in plugin is an ordinary plugin with its own provider identity, without an assembly to load.
+    void StartBuiltin(LoadedPlugin plugin)
+    {
+        string token = Access.Token();
+        using (var db = store.Open())
+        {
+            using var tx = db.BeginTransaction();
+            plugin.ProviderId = Register(db, plugin.Manifest);
+            db.Run("UPDATE providers SET token=$token,active=1 WHERE id=$p", ("token", Access.Digest(token)), ("p", plugin.ProviderId));
+            // It cannot be switched off as a whole, only for each library.
+            db.Run("UPDATE plugins SET version=$version,enabled=1,disabledReason=NULL WHERE id=$id", ("version", plugin.Manifest.Version), ("id", plugin.Id));
+            tx.Commit();
+        }
+        var client = new HttpClient(new LoopbackHandler(this, token)) { BaseAddress = LoopbackHandler.Placeholder, Timeout = TimeSpan.FromMinutes(2) };
+        plugin.Context = new PluginContext(this, plugin, logs.CreateLogger("Plugin." + plugin.Id), client);
+        plugin.Matchers = [new FileNames.Matcher(store)];
+        plugin.Loaded = true;
+    }
+    /// <summary>Registers the profiles in the package's profiles directory, or their new revisions.</summary>
+    void RegisterProfiles(LoadedPlugin plugin)
+    {
+        var directory = Path.Combine(plugin.Directory, "profiles");
+        if (!System.IO.Directory.Exists(directory)) return;
+        foreach (var file in System.IO.Directory.GetFiles(directory, "*.json").Order(StringComparer.Ordinal))
+        {
+            try
+            {
+                using var db = store.Open();
+                using var tx = db.BeginTransaction();
+                Profiles.Register(db, Profiles.Parse(JsonNode.Parse(File.ReadAllText(file))), "plugin", plugin.Id);
+                tx.Commit();
+            }
+            catch (Exception e) when (e is ApiError or JsonException or IOException)
+            {
+                plugin.ProfileErrors.Add(Path.GetFileName(file) + ": " + e.Message);
+                log.LogError("Profile {File} of plugin {Plugin} was not registered: {Reason}", Path.GetFileName(file), plugin.Id, e.Message);
+            }
+        }
     }
     void Start(WebApplication app, LoadedPlugin plugin)
     {
@@ -358,6 +434,8 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             enabled = (long)db.Rows("SELECT enabled FROM plugins WHERE id=$id", ("id", manifest.Id))[0]["enabled"]! != 0;
             tx.Commit();
         }
+        // Profiles are data, not code: they are registered even while the plugin is disabled.
+        RegisterProfiles(plugin);
         if (manifest.Incompatibility() is { } reason) { plugin.Error = reason; return; }
         // A disabled plugin's code is not run at all, so a plugin that breaks the server can be switched off.
         if (!enabled) return;

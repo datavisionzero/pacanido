@@ -87,7 +87,7 @@ assert request(root, token=key) == [
     {"id": "status-library", "name": "status-library", "writable": True}
 ]
 request(root + "/hidden/scan-status", token=key, status=403)
-request(root + "/read-only/profile", "PUT", {"providerProfileId": "unknown"}, key, status=403)
+request(root + "/read-only/videos", "POST", {"title": "Refused"}, key, status=403)
 empty = request(root + "/read-only/scan-status", token=key)
 assert empty["lastSuccessfulScan"] is None and empty["lastScan"] is None
 assert empty["folders"] == {"total": 0, "reachable": 0, "unreachable": 0}

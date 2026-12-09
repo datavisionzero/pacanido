@@ -19,16 +19,11 @@ provider = api(base,"/admin/providers","POST",{"name":"SDK samples"},admin)
 manifest = json.loads((root / "samples/manifest.json").read_text())
 oshash = manifest["signal-320.mp4"]["oshash"]
 catalogs = {}
-profile = "org.pacanido.sdk"
 for lang in ("dotnet","typescript","swift","kotlin"):
     lib = api(base,"/admin/libraries","POST",{"name":lang,"folders":["/media"]},admin)["id"]
     grants = "/admin/libraries/"+lib+"/grants/"
     api(base,grants+"user/"+user,"PUT",{"enabled":True},admin)
     api(base,grants+"provider/"+provider["id"],"PUT",{"enabled":True,"writable":True},admin)
-    prefix = "/api/provider/libraries/"+lib
-    if not catalogs:
-        api(base,prefix+"/profiles/"+profile,"PUT",{"labels":{}},provider["token"])
-    api(base,prefix+"/profile","PUT",{"providerProfileId":profile},provider["token"])
     catalogs[lang] = lib
 
 for lang,lib in catalogs.items():
@@ -39,7 +34,7 @@ for lang,lib in catalogs.items():
         time.sleep(1)
     else:
         raise RuntimeError("Sample analysis did not finish")
-    env = dict(PACANIDO_BASE_URL=base, PACANIDO_LIBRARY=lib, PACANIDO_PROFILE=profile,
+    env = dict(PACANIDO_BASE_URL=base, PACANIDO_LIBRARY=lib,
                PACANIDO_PROVIDER_KEY=provider["token"], PACANIDO_OSHASH=oshash,
                PACANIDO_USERNAME="sdk-viewer",PACANIDO_PASSWORD=password)
     common = ["docker","run","--rm","--network","host","--user",f"{os.getuid()}:{os.getgid()}"]

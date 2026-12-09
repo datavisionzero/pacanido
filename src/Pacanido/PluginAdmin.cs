@@ -29,6 +29,7 @@ static class PluginAdmin
             {
                 "boolean" => v.TryGetValue<bool>(out _),
                 "number" => v.TryGetValue<double>(out var n) && double.IsFinite(n),
+                "choice" => v.TryGetValue<string>(out var c) && (c == "" || (setting.Options ?? []).Contains(c)),
                 "url" => v.TryGetValue<string>(out var u) && (u == "" || Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") && u.Length <= 2000,
                 _ => v.TryGetValue<string>(out var t) && t.Length <= 4000
             };
@@ -79,7 +80,12 @@ static class PluginAdmin
                 value = s.Type == "secret" ? null : values[s.Key]?.DeepClone() ?? s.Default?.DeepClone(),
                 isSet = values.ContainsKey(s.Key)
             }).ToArray() ?? [],
-            libraries = row == null ? [] : db.Rows("SELECT library FROM providerAccess WHERE provider=$p AND writable", ("p", row["provider"])).Select(r => (string)r["library"]!).ToArray(),
+            libraries = row == null ? [] : db.Rows("SELECT library FROM libraryPlugins WHERE plugin=$id", ("id", id)).Select(r => (string)r["library"]!).ToArray(),
+            builtin = plugin?.Builtin ?? false,
+            profiles = manifest.Profiles,
+            profileErrors = plugin?.ProfileErrors.ToArray() ?? [],
+            bundledProfiles = db.Rows("SELECT id,name,revision FROM profiles WHERE source='plugin' AND origin=$id ORDER BY id", ("id", id)),
+            ownedVideos = row == null ? 0 : (long)db.Rows("SELECT count(*) AS n FROM videos WHERE owner=$p", ("p", row["provider"]))[0]["n"]!,
             stats = new { applied = stats.GetValueOrDefault("applied"), suggested = stats.GetValueOrDefault("suggested"), none = stats.GetValueOrDefault("none"), failed = stats.GetValueOrDefault("failed") },
             tasks = db.Rows("SELECT name,lastRun,lastError FROM pluginTasks WHERE plugin=$id ORDER BY name", ("id", id)),
             recentErrors = db.Rows("SELECT m.file,f.rel,m.error,m.at FROM pluginMatches m JOIN files f ON f.id=m.file WHERE m.plugin=$id AND m.state='failed' ORDER BY m.at DESC LIMIT 10", ("id", id))
@@ -134,6 +140,27 @@ static class PluginAdmin
             .Where(v => SemanticVersion.TryParse(Text(v["version"]), out _) && v["pluginApi"] is JsonValue api && api.TryGetValue<int>(out var major) && major == Pacanido.Plugins.PluginApi.Major
                 && (Text(v["minServerVersion"]) is not { } min || SemanticVersion.Compare(Server.Version, min) >= 0))
             .OrderByDescending(v => (string)v["version"]!, Comparer<string>.Create(SemanticVersion.Compare)).FirstOrDefault();
+
+    /// <summary>Enables or disables a plugin for a library. Enabled plugins write with their own provider identity.</summary>
+    public static void EnableForLibrary(SqliteConnection db, LoadedPlugin plugin, string library, bool enabled)
+    {
+        var profile = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault()?["profile"]
+            ?? throw new ApiError(404, "unknown_library", "Library was not found.");
+        var provider = PluginHost.Register(db, plugin.Manifest);
+        if (!enabled)
+        {
+            db.Run("DELETE FROM libraryPlugins WHERE plugin=$id AND library=$lib; DELETE FROM providerAccess WHERE provider=$p AND library=$lib", ("id", plugin.Id), ("p", provider), ("lib", library));
+            return;
+        }
+        if (!plugin.Manifest.Supports((string?)profile))
+            throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the library's profile " + profile + ".");
+        // A new plugin ranks after the plugins already enabled; the file name plugin always ranks last.
+        db.Run("""
+            INSERT INTO libraryPlugins(library,plugin,priority) SELECT $lib,$id,CASE WHEN $builtin THEN $last ELSE coalesce((SELECT max(priority) FROM libraryPlugins WHERE library=$lib AND priority<$last),0)+1 END
+            WHERE NOT EXISTS(SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id);
+            INSERT INTO providerAccess VALUES($p,$lib,1) ON CONFLICT DO UPDATE SET writable=1
+            """, ("lib", library), ("id", plugin.Id), ("p", provider), ("builtin", plugin.Builtin), ("last", FileNames.LastPriority));
+    }
 
     public static void Map(WebApplication app, Database store)
     {
@@ -245,6 +272,7 @@ static class PluginAdmin
         {
             Admin(ctx);
             if (!PluginManifest.ValidId(id)) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            if (host.Find(id)?.Builtin == true) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server. Disable it for individual libraries instead.");
             if (host.Find(id) == null && PluginPackages.PendingManifest(id) == null) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             PluginPackages.ScheduleRemoval(id);
             return Results.NoContent();
@@ -253,6 +281,7 @@ static class PluginAdmin
         {
             Admin(ctx);
             var manifest = host.Find(id)?.Manifest ?? throw new ApiError(404, "unknown_plugin", "Restart the server to finish installing the plugin.");
+            if (host.Find(id)!.Builtin && body.Enabled == false) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server. Disable it for individual libraries instead.");
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             PluginHost.Register(db, manifest);
@@ -273,12 +302,11 @@ static class PluginAdmin
         app.MapPut("/admin/plugins/{id}/libraries/{library}", (HttpContext ctx, string id, string library, Grant body) =>
         {
             Admin(ctx);
-            var manifest = host.Find(id)?.Manifest ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             using var db = store.Open();
-            if (db.Rows("SELECT 1 FROM libraries WHERE id=$id", ("id", library)).Count == 0) throw new ApiError(404, "unknown_library", "Library was not found.");
-            var provider = PluginHost.Register(db, manifest);
-            db.Run(body.Enabled ? "INSERT INTO providerAccess VALUES($p,$lib,1) ON CONFLICT DO UPDATE SET writable=1" : "DELETE FROM providerAccess WHERE provider=$p AND library=$lib",
-                ("p", provider), ("lib", library));
+            using var tx = db.BeginTransaction();
+            EnableForLibrary(db, plugin, library, body.Enabled);
+            tx.Commit();
             PluginRunner.Wake();
             return Results.NoContent();
         });
@@ -295,7 +323,7 @@ static class PluginAdmin
             Admin(ctx);
             using var db = store.Open();
             return db.Rows("""
-                SELECT m.plugin,m.file,m.result,m.error,m.at,f.rel,d.library,l.name AS libraryName FROM pluginMatches m JOIN files f ON f.id=m.file
+                SELECT m.plugin,m.file,m.result,m.error,m.at,f.rel,d.library,l.name AS libraryName,f.video,(SELECT title FROM videos WHERE id=f.video) AS videoTitle FROM pluginMatches m JOIN files f ON f.id=m.file
                 JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library WHERE m.state='suggested' ORDER BY m.at,m.file LIMIT 200
                 """).Select(r =>
             {
@@ -308,7 +336,7 @@ static class PluginAdmin
                     title = Text((doc?["video"] as JsonObject)?["title"]), description = Text((doc?["video"] as JsonObject)?["description"]),
                     people = (doc?["people"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(10).ToArray(),
                     studios = (doc?["studios"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(5).ToArray(),
-                    confidence = Text(result["confidence"]), note = Text(result["note"]), error = r["error"], at = r["at"]
+                    confidence = Text(result["confidence"]), note = Text(result["note"]), error = r["error"], at = r["at"], video = r["video"], videoTitle = r["videoTitle"]
                 };
             }).ToArray();
         });
@@ -326,9 +354,81 @@ static class PluginAdmin
                 return Results.NoContent();
             }
             var loaded = host.Find(plugin) is { Loaded: true } p ? p : throw new ApiError(409, "plugin_unavailable", "The plugin is not running.");
-            if (await PluginRunner.ApplyStored(host, loaded, (string)row["library"]!, file, JsonNode.Parse((string)row["result"]!)!.AsObject(), cancel) is { } error)
+            // Applying a suggestion is the administrator's decision: the plugin takes the video over.
+            if (await PluginRunner.ApplyStored(host, loaded, (string)row["library"]!, file, JsonNode.Parse((string)row["result"]!)!.AsObject(), cancel, confirmed: true) is { } error)
                 throw new ApiError(409, "match_failed", error);
             return Results.NoContent();
+        });
+        app.MapGet("/admin/libraries/{library}/plugins", (HttpContext ctx, string library) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            var profile = (string?)db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault()?["profile"]
+                ?? throw new ApiError(404, "unknown_library", "Library was not found.");
+            var enabled = db.Rows("SELECT plugin,priority,settings FROM libraryPlugins WHERE library=$lib", ("lib", library)).ToDictionary(r => (string)r["plugin"]!);
+            var owned = db.Rows("SELECT owner,count(*) AS n FROM videos WHERE library=$lib AND owner IS NOT NULL GROUP BY owner", ("lib", library))
+                .ToDictionary(r => (string)r["owner"]!, r => (long)r["n"]!);
+            var plugins = host.Plugins.Select(p =>
+            {
+                var row = enabled.GetValueOrDefault(p.Id);
+                var values = row == null ? new JsonObject() : JsonNode.Parse((string)row["settings"]!)!.AsObject();
+                return new
+                {
+                    id = p.Id, name = p.Manifest.Name, builtin = p.Builtin, enabled = row != null, priority = (long?)row?["priority"],
+                    supported = p.Manifest.Supports(profile), matches = p.Matchers.Length > 0 || !p.Loaded,
+                    running = p.Loaded && host.Enabled(p.Id), ownedVideos = owned.GetValueOrDefault(p.ProviderId),
+                    settings = p.Builtin ? (JsonNode)values : JsonSerializer.SerializeToNode((p.Manifest.LibrarySettings ?? []).Select(s => new
+                    {
+                        key = s.Key, label = s.Label, type = s.Type, required = s.Required, description = s.Description, options = s.Options,
+                        value = s.Type == "secret" ? null : values[s.Key]?.DeepClone() ?? s.Default?.DeepClone(), isSet = values.ContainsKey(s.Key)
+                    }).ToArray())
+                };
+            }).OrderBy(p => p.priority ?? long.MaxValue).ThenBy(p => p.name).ToArray();
+            var handovers = db.Rows("""
+                SELECT h.plugin,h.state,count(*) AS n FROM handovers h JOIN videos v ON v.id=h.video WHERE v.library=$lib GROUP BY h.plugin,h.state
+                """, ("lib", library));
+            return new
+            {
+                plugins,
+                unowned = (long)db.Rows("SELECT count(*) AS n FROM videos WHERE library=$lib AND owner IS NULL", ("lib", library))[0]["n"]!,
+                locked = (long)db.Rows("SELECT count(*) AS n FROM videos WHERE library=$lib AND locked", ("lib", library))[0]["n"]!,
+                handovers
+            };
+        });
+        app.MapPut("/admin/libraries/{library}/plugins/order", (HttpContext ctx, string library, PluginOrder body) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            int priority = 0;
+            // The file name plugin keeps its place at the end.
+            foreach (var id in body.Plugins.Where(p => p != FileNames.Id))
+                if (db.Run("UPDATE libraryPlugins SET priority=$priority WHERE library=$lib AND plugin=$id", ("priority", ++priority), ("lib", library), ("id", id)) == 0)
+                    throw new ApiError(400, "plugin_not_enabled", "List only plugins enabled for the library.", "plugins");
+            tx.Commit();
+            PluginRunner.Wake();
+            return Results.NoContent();
+        });
+        app.MapPut("/admin/libraries/{library}/plugins/{id}/settings", (HttpContext ctx, string library, string id, JsonObject body) =>
+        {
+            Admin(ctx);
+            var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var stored = db.Rows("SELECT settings FROM libraryPlugins WHERE library=$lib AND plugin=$id", ("lib", library), ("id", id)).FirstOrDefault()
+                ?? throw new ApiError(409, "plugin_not_enabled", "Enable the plugin for the library first.");
+            var settings = plugin.Builtin ? FileNames.Validate(body)
+                : MergeSettings(plugin.Manifest.LibrarySettings ?? [], JsonNode.Parse((string)stored["settings"]!)!.AsObject(), body);
+            db.Run("UPDATE libraryPlugins SET settings=$s WHERE library=$lib AND plugin=$id", ("s", settings.ToJsonString()), ("lib", library), ("id", id));
+            tx.Commit();
+            return Results.NoContent();
+        });
+        app.MapPost("/admin/libraries/{library}/plugins/" + FileNames.Id + "/preview", (HttpContext ctx, string library, JsonObject body) =>
+        {
+            Admin(ctx);
+            using var db = store.Open();
+            if (db.Rows("SELECT 1 FROM libraries WHERE id=$id", ("id", library)).Count == 0) throw new ApiError(404, "unknown_library", "Library was not found.");
+            return FileNames.Preview(db, library, FileNames.Validate(body));
         });
         app.MapPost("/admin/server/restart", (HttpContext ctx) =>
         {
@@ -341,6 +441,7 @@ static class PluginAdmin
     }
 }
 record RepositoryInput(string[]? Urls);
+record PluginOrder(string[] Plugins);
 record InstallInput(string Repository, string Id, string? Version = null);
 record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null);
 record SuggestionInput(bool Accept);

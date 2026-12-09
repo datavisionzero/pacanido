@@ -57,10 +57,11 @@ static class Sync
         }
         Track("videos", "videos", "@.library", """
             json_set(@.data,'$.id',@.id,'$.title',@.title,'$.createdAt',@.createdAt,'$.revision',@.revision,
+            '$.owner',json(OWNER),'$.locked',json(CASE WHEN @.locked THEN 'true' ELSE 'false' END),
             '$.associations',(SELECT json_group_array(json_object('recordId',record,'role',role,'sortOrder',sortOrder)) FROM associations WHERE video=@.id),
             '$.previews',(SELECT json_group_array(json_object('id',id,'width',width,'height',height,'origin',origin)) FROM previews WHERE video=@.id),
             '$.primaryPreviewImageId',(SELECT preview FROM covers WHERE video=@.id))
-            """);
+            """.Replace("OWNER", Ownership.OwnerJson("@.owner")));
         Track("records", "@.kind", "@.library", "json_set(@.data,'$.id',@.id,'$.revision',@.revision,'$.portraitId',(SELECT id FROM portraits WHERE person=@.id))");
         const string fileData = """
             json_object('id',@.id,'folderId',@.folder,'relativePath',@.rel,'videoId',@.video,'versionLabel',@.label,'revision',@.revision,
@@ -83,7 +84,7 @@ static class Sync
         db.Run("""
             DROP TRIGGER IF EXISTS sync_profile_selection;
             CREATE TRIGGER sync_profile_selection AFTER UPDATE OF profile ON libraries WHEN NEW.profile IS NOT NULL AND NEW.profile IS NOT OLD.profile BEGIN
-            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'revision',p.revision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
+            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
             INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',OLD.profile,NULL,CAST(strftime('%s','now') AS INTEGER) WHERE OLD.profile IS NOT NULL;
             END;
             CREATE TRIGGER IF NOT EXISTS sync_folder_state AFTER UPDATE OF reachable ON folders WHEN NEW.reachable<>OLD.reachable

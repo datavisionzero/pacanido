@@ -42,7 +42,7 @@ def check(base, api, library, provider, viewer, video):
             raw = response.read()
             return response.status, response.headers, (json.loads(raw) if raw else None)
     _, headers, details = send("GET", path)
-    title = {"providerProfileId": "org.pacanido.signal", "title": details["title"]}
+    title = {"title": details["title"]}
     status, _, body = send("PATCH", path + "?validateOnly=true", title, headers["ETag"])
     assert status == 200 and body == {"valid": True}
     status, edited, _ = send("PATCH", path, title, headers["ETag"])

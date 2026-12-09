@@ -2,7 +2,7 @@
 # The browser player keeps its session across reloads; pages load without content policy violations.
 set -eu
 . "$(dirname "$0")/lib.sh"
-s=$(docker run --rm -d -p 127.0.0.1::8080 -v "$PWD/samples/library:/media:ro" "${1:-pacanido:0.1.0-rc.11}")
+s=$(docker run --rm -d -p 127.0.0.1::8080 -v "$PWD/samples/library:/media:ro" "${1:-pacanido:0.1.0-rc.12}")
 trap 'docker stop "$s" >/dev/null' EXIT
 PACANIDO_BASE_URL=http://$(docker port "$s" 8080/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')

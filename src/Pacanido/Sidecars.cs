@@ -55,7 +55,7 @@ static class Sidecars
                 ?? throw new ApiError(404, "unknown_video", "Video was not found.");
             var fields = JsonNode.Parse((string)video["data"]!)!.AsObject();
             fields["id"] = id; fields["title"] = (string)video["title"]!;
-            var doc = new JsonObject { ["schemaVersion"] = "1", ["providerProfileId"] = (string)video["profile"]!, ["providerProfileRevision"] = (long)video["profileRevision"]!, ["video"] = fields };
+            var doc = new JsonObject { ["schemaVersion"] = "1", ["profileId"] = (string)video["profile"]!, ["profileRevision"] = (long)video["profileRevision"]!, ["video"] = fields };
             var related = db.Rows("""
                 WITH RECURSIVE linked(id) AS (
                     SELECT record FROM associations WHERE video=$id
@@ -115,12 +115,25 @@ static class Sidecars
             using var tx = db.BeginTransaction();
             var owner = Access.Library(ctx, db, library, true, true);
             var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
-            string profile = Required(doc, "providerProfileId");
-            Metadata.RequireProfile(db, library, profile);
             if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
-            var revision = (long)db.Rows("SELECT revision FROM profiles WHERE id=$id", ("id", profile))[0]["revision"]!;
-            if (JsonFields.Integer(doc["providerProfileRevision"], "providerProfileRevision") is not long sourceRevision || sourceRevision > revision)
-                throw new ApiError(409, "profile_outdated", $"The export uses revision {doc["providerProfileRevision"]}. The destination has revision {revision}.", "providerProfileRevision");
+            // Exports made before the profile catalog name the profile providerProfileId.
+            var profileField = doc.ContainsKey("profileId") || !doc.ContainsKey("providerProfileId") ? "profileId" : "providerProfileId";
+            var revisionField = profileField == "profileId" ? "profileRevision" : "providerProfileRevision";
+            string profile = Required(doc, profileField);
+            var current = db.Rows("SELECT p.id,p.revision FROM libraries l JOIN profiles p ON p.id=l.profile WHERE l.id=$lib", ("lib", library)).Single();
+            var revision = (long)current["revision"]!;
+            if (profile == (string)current["id"]!)
+            {
+                if (JsonFields.Integer(doc[revisionField], revisionField) is not long sourceRevision || sourceRevision > revision)
+                    throw new ApiError(409, "profile_outdated", $"The export uses revision {doc[revisionField]}. The destination has revision {revision}.", revisionField);
+            }
+            // Titles, dates, studios, tags and the other standard fields mean the same under every profile.
+            else if (Profiles.UsesProfileData(doc))
+                throw new ApiError(409, "profile_mismatch", "The document uses custom fields, coded fields or external IDs of the profile " + profile + "; this library uses " + current["id"] + ".", profileField);
+            var takeover = JsonFields.Boolean(plan["takeover"], "takeover") ?? false;
+            var locked = JsonFields.Boolean(plan["locked"], "locked");
+            // A takeover or an explicit replacement makes the document the complete description of the video.
+            var replace = takeover || (JsonFields.Boolean(plan["replace"], "replace") ?? false);
             var retryKey = ctx.Request.Headers["Idempotency-Key"].ToString();
             if (retryKey != "" && validateOnly != true && db.Rows("SELECT * FROM retries WHERE library=$lib AND provider=$owner AND operation='import' AND key=$key AND expires>$now",
                 ("lib", library), ("owner", owner), ("key", retryKey), ("now", Scanner.Now)).FirstOrDefault() is { } previous)
@@ -149,6 +162,17 @@ static class Sidecars
                 throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
             var videoLocal = Required(video, "id");
             var videoId = Resolve(videoLocal);
+            var previousImages = new List<string>();
+            if (bindings[videoLocal] is JsonObject)
+            {
+                Ownership.Require(db, library, videoId, owner, takeover, locked);
+                if (replace && JsonFields.Text(JsonFields.Object(bindings[videoLocal], "bindings." + videoLocal)!["action"], "bindings." + videoLocal + ".action") != "reuse")
+                {
+                    // Credits, links, uploaded previews and the cover of the previous description go; generated images stay.
+                    previousImages.AddRange(db.Rows("SELECT id FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId)).Select(r => (string)r["id"]!));
+                    db.Run("DELETE FROM associations WHERE video=$v; DELETE FROM covers WHERE video=$v; DELETE FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId));
+                }
+            }
             var issues = new List<string>();
             var replaced = new List<string>();
             string? Attach(string path, string target, bool portrait)
@@ -175,7 +199,7 @@ static class Sidecars
                     if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
                         throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
                     if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
-                    original = JsonNode.Parse((string)existing["data"]!)!.AsObject();
+                    original = kind == "videos" && replace ? new JsonObject() : JsonNode.Parse((string)existing["data"]!)!.AsObject();
                 }
                 foreach (var (field, expected) in new[] { ("ownerPersonId", "people"), ("parentId", "categories"), ("sourceId", "sources") })
                     if (fields[field] is JsonValue r) fields[field] = Resolve(JsonFields.Text(r, field)!, expected);
@@ -186,9 +210,10 @@ static class Sidecars
                 {
                     var data = VideoMetadata.Validate(db, library, fields, original);
                     db.Run("""
-                        INSERT INTO videos VALUES($id,$lib,$title,$now,1,$data)
-                        ON CONFLICT(id) DO UPDATE SET title=$title,data=$data,revision=revision+1
-                        """, ("id", id), ("lib", library), ("title", (string?)data["title"]), ("data", data.ToJsonString()), ("now", DateTimeOffset.UtcNow.ToString("O")));
+                        INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,$owner,coalesce($locked,0))
+                        ON CONFLICT(id) DO UPDATE SET title=$title,data=$data,revision=revision+1,owner=$owner,locked=coalesce($locked,locked)
+                        """, ("id", id), ("lib", library), ("title", (string?)data["title"]), ("data", data.ToJsonString()), ("now", DateTimeOffset.UtcNow.ToString("O")),
+                        ("owner", owner), ("locked", locked));
                 }
                 else
                 {
@@ -252,14 +277,16 @@ static class Sidecars
             // The sync journal entry is written when the row changes, before credits, previews, cover and
             // portraits exist. Touch the rows once more so the journal holds the complete import.
             db.Run("UPDATE videos SET revision=revision WHERE id=$v", ("v", videoId));
+            // A reused video is not rewritten, but its files changed: the importer owns it from now on.
+            Ownership.Claim(db, videoId, owner, locked);
+            db.Run("DELETE FROM handovers WHERE video=$v", ("v", videoId));
             foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
             var result = new JsonObject { ["mapping"] = System.Text.Json.JsonSerializer.SerializeToNode(mapping), ["unresolved"] = System.Text.Json.JsonSerializer.SerializeToNode(issues) };
             if (validateOnly == true) return result;
             if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
-            db.Run("UPDATE libraries SET profileLocked=1 WHERE id=$lib", ("lib", library));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
             tx.Commit();
-            foreach (var asset in replaced) Artwork.Delete(asset);
+            foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);
             return result;
         });
     }

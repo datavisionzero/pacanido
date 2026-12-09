@@ -23,12 +23,11 @@ static class MissingFiles
             ctx.Response.Headers.ETag = "\"" + row["revision"] + "\"";
             return new { hasPlaybackData = (long)row["hasPlaybackData"]! != 0, missingSince = (long?)row["missingSince"] };
         });
-        app.MapDelete(root, (HttpContext ctx, string library, string id, string providerProfileId) =>
+        app.MapDelete(root, (HttpContext ctx, string library, string id) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             Access.Library(ctx, db, library, true, true);
-            Metadata.RequireProfile(db, library, providerProfileId);
             Metadata.Match(ctx, (long)Load(db, library, id)["revision"]!);
             var assets = db.Rows("SELECT id FROM sprites WHERE file=$id", ("id", id));
             db.Run("DELETE FROM intervals WHERE file=$id; DELETE FROM progress WHERE file=$id; DELETE FROM playback WHERE file=$id; DELETE FROM files WHERE id=$id", ("id", id));

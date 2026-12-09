@@ -37,6 +37,8 @@ jobs:
         run: sh tests/docker-playback.sh "$IMAGE"
       - name: Provider status
         run: sh tests/provider-status.sh "$IMAGE"
+      - name: Ownership and file names
+        run: sh tests/ownership.sh "$IMAGE"
       - name: Provider synchronization
         run: sh tests/provider-sync.sh "$IMAGE"
       - name: External record IDs

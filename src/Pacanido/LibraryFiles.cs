@@ -142,13 +142,14 @@ static class LibraryFiles
             var summary = db.Rows("SELECT count(*) AS total,coalesce(sum(" + Available + "),0) AS available,coalesce(sum(f.missing),0) AS missing,coalesce(sum(f.video IS NULL),0) AS unassigned,coalesce(sum(f.oshash IS NOT NULL),0) AS hashed" + Join + " WHERE d.library=$lib", ("lib", library))[0];
             var total = (long)db.Rows("SELECT count(*) AS count" + Join + where, args)[0]["count"]!;
             var items = db.Rows("""
-                SELECT f.id,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.video AS videoId,v.title AS videoTitle,
+                SELECT f.id,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.video AS videoId,v.title AS videoTitle,v.locked AS videoLocked,
+                  (SELECT coalesce(pl.name,pr.name) FROM providers pr LEFT JOIN plugins pl ON pl.provider=pr.id WHERE pr.id=v.owner) AS videoOwner,
                   f.size AS sizeBytes,f.oshash,f.sha256,f.missing,
                 """ + Available + " AS available," + """
                   CASE WHEN f.analysisError IS NOT NULL THEN 'error' WHEN f.analysis IS NULL THEN 'pending' ELSE 'ready' END AS analysisStatus,
                   f.analysisError,f.hashError,f.shaError,f.missingSince,json_extract(f.analysis,'$.durationMs') AS durationMs
                 """ + Join + where + " ORDER BY f.rel COLLATE NOCASE,f.id LIMIT $limit OFFSET $offset", [.. args, ("limit", size), ("offset", skip)]);
-            foreach (var item in items) { item["missing"] = (long)item["missing"]! != 0; item["available"] = (long)item["available"]! != 0; }
+            foreach (var item in items) { item["missing"] = (long)item["missing"]! != 0; item["available"] = (long)item["available"]! != 0; item["videoLocked"] = item["videoLocked"] is long l && l != 0; }
             return new { items, total, offset = skip, limit = size, summary, folders };
         });
         app.MapGet(root + "/files/{id}/content", (HttpContext ctx, string library, string id) =>

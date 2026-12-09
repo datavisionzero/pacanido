@@ -29,8 +29,9 @@ export class Pacanido {
   files(library:string,oshash:string,signal?:AbortSignal) {
     return this.request<{id:string;revision:number}[]>('/api/provider/libraries/'+encodeURIComponent(library)+'/files?'+new URLSearchParams({oshash}),'GET',undefined,signal);
   }
-  createVideo(library:string,providerProfileId:string,title:string,files:{id:string;revision:number;versionLabel?:string}[],signal?:AbortSignal) {
-    return this.request<{id:string}>('/api/provider/libraries/'+encodeURIComponent(library)+'/videos','POST',{providerProfileId,title,files},signal);
+  /** Creates a video owned by this API key. Pass locked:true to keep later plugin results from replacing it. */
+  createVideo(library:string,title:string,files:{id:string;revision:number;versionLabel?:string}[],options:{locked?:boolean}={},signal?:AbortSignal) {
+    return this.request<{id:string}>('/api/provider/libraries/'+encodeURIComponent(library)+'/videos','POST',{title,files,...options},signal);
   }
   videos(library:string,search:string,signal?:AbortSignal) {
     return this.request<{id:string;title:string}[]>('/api/media/libraries/'+encodeURIComponent(library)+'/videos?'+new URLSearchParams({search}),'GET',undefined,signal);

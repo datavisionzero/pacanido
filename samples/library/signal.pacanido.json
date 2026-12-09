@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
-  "providerProfileId": "org.pacanido.signal",
-  "providerProfileRevision": 1,
+  "profileId": "org.pacanido.standard",
+  "profileRevision": 1,
   "video": {
     "id": "v1",
     "title": "Signal study",

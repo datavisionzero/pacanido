@@ -22,9 +22,9 @@ api(base,grant+"provider/"+prov["id"],"PUT",{"enabled":True,"writable":True},adm
 prefix=f"/api/provider/libraries/{lib}"
 media=f"/api/media/libraries/{lib}"
 token=prov["token"]
-profile={"providerProfileId":"org.pacanido.lifecycle"}
-api(base,prefix+"/profiles/"+profile["providerProfileId"],"PUT",{"labels":{}},token)
-api(base,prefix+"/profile","PUT",profile,token)
+# Every library has a profile; new libraries use the standard profile.
+assert api(base,prefix+"/profile",token=token)["profileId"]=="org.pacanido.standard"
+profile={}
 source,target=[api(base,prefix+"/videos","POST",{**profile,"title":name},token)["id"] for name in ("Source","Target")]
 playlist=api(base,media+"/playlists","POST",{"name":"Ordered"},admin)["id"]
 edits=media+"/playlists/"+playlist+"/edits"
@@ -46,7 +46,7 @@ assert [e["videoId"] for e in before["entries"]]==[target]*3
 api(base,edits,"POST",{"operation":"deduplicate","revision":before["revision"]},admin)
 after=api(base,url,token=admin)
 assert after["entries"]==before["entries"][:1]
-mutate("/videos/"+target+"?providerProfileId="+profile["providerProfileId"],"DELETE",None,'"2"')
+mutate("/videos/"+target,"DELETE",None,'"2"')
 assert api(base,url,token=admin)["entries"]==[]
 deadline=time.monotonic()+150
 while not (ready:=[f for f in api(base,prefix+"/files",token=token) if f["analysisStatus"]=="ready"]):

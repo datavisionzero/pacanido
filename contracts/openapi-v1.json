@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "pacanido metadata and media API",
-    "version": "1.2.0"
+    "version": "2.0.0"
   },
   "servers": [
     {
@@ -131,14 +131,6 @@
           {
             "name": "id",
             "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "providerProfileId",
-            "in": "query",
             "required": true,
             "schema": {
               "type": "string"
@@ -831,183 +823,6 @@
         ]
       }
     },
-    "/api/provider/libraries/{library}/profiles/{id}": {
-      "put": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonElement"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/profile": {
-      "put": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProfileSelection"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "get": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "required": [
-                    "providerProfileId",
-                    "revision",
-                    "definition"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "providerProfileId": {
-                      "type": [
-                        "null",
-                        "string"
-                      ]
-                    },
-                    "revision": {
-                      "type": "integer",
-                      "format": "int64"
-                    },
-                    "definition": {
-                      "$ref": "#/components/schemas/JsonNode"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
     "/api/provider/libraries/{library}/files": {
       "get": {
         "tags": [
@@ -1454,6 +1269,39 @@
         ]
       }
     },
+    "/api/provider/libraries/{library}/profile": {
+      "get": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "providerKey": [ ]
+          }
+        ]
+      }
+    },
     "/api/provider/libraries/{library}/capabilities": {
       "get": {
         "tags": [
@@ -1542,6 +1390,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.",
         "parameters": [
           {
             "name": "library",
@@ -1557,29 +1406,7 @@
             "description": "OK",
             "content": {
               "application/json": {
-                "schema": {
-                  "required": [
-                    "providerProfileId",
-                    "revision",
-                    "definition"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "providerProfileId": {
-                      "type": [
-                        "null",
-                        "string"
-                      ]
-                    },
-                    "revision": {
-                      "type": "integer",
-                      "format": "int64"
-                    },
-                    "definition": {
-                      "$ref": "#/components/schemas/JsonNode"
-                    }
-                  }
-                }
+                "schema": { }
               }
             }
           }
@@ -1721,6 +1548,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.",
         "parameters": [
           {
             "name": "library",
@@ -2063,14 +1891,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "providerProfileId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -2296,6 +2116,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock. A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -2346,6 +2167,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -2364,11 +2186,11 @@
             }
           },
           {
-            "name": "providerProfileId",
+            "name": "locked",
             "in": "query",
-            "required": true,
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
             "schema": {
-              "type": "string"
+              "type": "boolean"
             }
           }
         ],
@@ -2431,6 +2253,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -2457,14 +2280,6 @@
             }
           },
           {
-            "name": "providerProfileId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "role",
             "in": "query",
             "schema": {
@@ -2477,6 +2292,14 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "locked",
+            "in": "query",
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2495,6 +2318,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -2521,14 +2345,6 @@
             }
           },
           {
-            "name": "providerProfileId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "role",
             "in": "query",
             "schema": {
@@ -2541,6 +2357,14 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "locked",
+            "in": "query",
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2561,6 +2385,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -3811,6 +3636,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -3829,11 +3655,11 @@
             }
           },
           {
-            "name": "providerProfileId",
+            "name": "locked",
             "in": "query",
-            "required": true,
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
             "schema": {
-              "type": "string"
+              "type": "boolean"
             }
           }
         ],
@@ -3870,14 +3696,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "providerProfileId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -3901,14 +3719,6 @@
           {
             "name": "library",
             "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "providerProfileId",
-            "in": "query",
             "required": true,
             "schema": {
               "type": "string"
@@ -4010,6 +3820,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -4055,6 +3866,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
         "parameters": [
           {
             "name": "library",
@@ -4081,11 +3893,11 @@
             }
           },
           {
-            "name": "providerProfileId",
+            "name": "locked",
             "in": "query",
-            "required": true,
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
             "schema": {
-              "type": "string"
+              "type": "boolean"
             }
           }
         ],
@@ -4238,14 +4050,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "providerProfileId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -4293,15 +4097,11 @@
     "schemas": {
       "Assignment": {
         "required": [
-          "providerProfileId",
           "videoId",
           "versionLabel"
         ],
         "type": "object",
         "properties": {
-          "providerProfileId": {
-            "type": "string"
-          },
           "videoId": {
             "type": [
               "null",
@@ -4313,23 +4113,31 @@
               "null",
               "string"
             ]
+          },
+          "locked": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
       "CoverInput": {
         "required": [
-          "providerProfileId",
           "previewImageId"
         ],
         "type": "object",
         "properties": {
-          "providerProfileId": {
-            "type": "string"
-          },
           "previewImageId": {
             "type": [
               "null",
               "string"
+            ]
+          },
+          "locked": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }
@@ -4398,7 +4206,6 @@
         }
       },
       "JsonElement": { },
-      "JsonNode": { },
       "JsonObject": {
         "type": "object"
       },
@@ -4425,21 +4232,23 @@
       },
       "MergeInput": {
         "required": [
-          "providerProfileId",
           "targetId",
           "targetRevision"
         ],
         "type": "object",
         "properties": {
-          "providerProfileId": {
-            "type": "string"
-          },
           "targetId": {
             "type": "string"
           },
           "targetRevision": {
             "type": "integer",
             "format": "int64"
+          },
+          "locked": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
@@ -4596,17 +4405,6 @@
           }
         }
       },
-      "ProfileSelection": {
-        "required": [
-          "providerProfileId"
-        ],
-        "type": "object",
-        "properties": {
-          "providerProfileId": {
-            "type": "string"
-          }
-        }
-      },
       "ProgressInput": {
         "required": [
           "positionMs"
@@ -4724,7 +4522,7 @@
     "securitySchemes": {
       "providerKey": {
         "type": "http",
-        "description": "Dedicated key for a metadata provider.",
+        "description": "Named API key issued in the admin console for a script or agent that reads and writes metadata.",
         "scheme": "bearer"
       },
       "userSession": {

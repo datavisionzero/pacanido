@@ -8,7 +8,6 @@ struct Record: Decodable { let id:String; let revision:Int? }
 struct Playback: Decodable { let url:String; let sessionId:String }
 struct Input: Encodable {
     struct File: Encodable { let id:String; let revision:Int }
-    let providerProfileId:String
     let title="SDK sample"
     let files:[File]
 }
@@ -25,7 +24,7 @@ if CommandLine.arguments.last=="provider" {
     let data=try await client.request("GET",root+"/files?oshash="+env("OSHASH"))
     let files=try decoder.decode([Record].self,from:data)
     guard files.count==1,let file=files.first,let revision=file.revision else {throw URLError(.resourceUnavailable)}
-    let input=Input(providerProfileId:try env("PROFILE"),files:[.init(id:file.id,revision:revision)])
+    let input=Input(files:[.init(id:file.id,revision:revision)])
     _=try await client.request("POST",root+"/videos",body:JSONEncoder().encode(input))
 } else {
     let client=Client(base:base)

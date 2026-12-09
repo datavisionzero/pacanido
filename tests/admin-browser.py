@@ -13,6 +13,8 @@ with sync_playwright() as playwright:
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     link = lambda name: page.get_by_role("link", name=name, exact=True)
     current = lambda name: expect(link(name)).to_have_attribute("aria-current", "page")
+    # The main navigation and the library tabs both have a Plugins link.
+    menu = lambda name: page.get_by_role("navigation", name="Main navigation").get_by_role("link", name=name, exact=True)
     no_page_scroll = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     # Signed out: a standalone sign-in page without the navigation shell.
@@ -43,6 +45,21 @@ with sync_playwright() as playwright:
         link(name).click()
         current(name)
     expect(page.get_by_text("Library ID")).to_be_visible()
+    expect(page.locator("select[name=profile]")).to_have_value("org.pacanido.standard")
+
+    # The library's plugins: the built-in file name plugin with its preview, enabled on request.
+    page.get_by_role("navigation", name="UI pilot sections").get_by_role("link", name="Plugins", exact=True).click()
+    expect(page.get_by_role("heading", name="Folder and file names")).to_be_visible()
+    expect(page.get_by_text("No plugin is enabled.")).to_be_visible()
+    page.locator("select[name=template]").select_option("custom")
+    expect(page.locator("input[name=pattern]")).to_have_value("{studio}/**/{title}")
+    page.locator("select[name=template]").select_option("studioTitle")
+    with page.expect_response(lambda r: r.url.endswith("/preview") and r.status == 200):
+        button("Preview").click()
+    button("Enable with these settings").click()
+    expect(page.get_by_role("status")).to_contain_text("File name plugin enabled")
+    expect(button("Save settings")).to_be_visible()
+    expect(page.locator(".cards")).to_contain_text("Built in · always last")
 
     # Durations are entered with a unit and stored in seconds.
     link("Scan & previews").click()
@@ -131,18 +148,20 @@ with sync_playwright() as playwright:
 
     # Providers: creation in the drawer, management on the detail page.
     page.set_viewport_size({"width": 1200, "height": 812})
-    link("Providers").click()
-    link("Add provider").click()
-    page.get_by_label("Provider name").fill("UI catalog")
+    menu("API keys").click()
+    link("Add API key").click()
+    page.get_by_role("dialog").locator("input[name=name]").fill("UI catalog")
+    # Grants can be given right away; this test sets them on the library's Access tab instead.
+    page.get_by_role("dialog").locator("select[name^=lib-]").select_option("none")
     button("Issue API key").click()
     expect(page.locator(".key code")).to_be_visible()
     assert len(page.locator(".key code").inner_text()) == 64
-    link("Open provider").click()
+    link("Open API key").click()
     expect(page.get_by_role("heading", level=1, name="UI catalog")).to_be_visible()
     expect(page.locator(".key code")).to_have_count(0)
     current("Overview")
-    expect(button("Disable provider")).to_be_visible()
-    link("API keys").click()
+    expect(button("Disable API key")).to_be_visible()
+    link("Key").click()
     expect(button("Replace key…")).to_be_visible()
 
     # Access changes save immediately per account.
@@ -160,10 +179,10 @@ with sync_playwright() as playwright:
 
     # Plugins: installed list with upload, catalog with repositories, suggestions.
     button("Menu").click()
-    link("Plugins").click()
+    menu("Plugins").click()
     expect(page.get_by_role("heading", name="Plugins", exact=True)).to_be_visible()
     current("Installed")
-    expect(page.get_by_text("No plugins installed.")).to_be_visible()
+    expect(page.locator(".cards")).to_contain_text("Folder and file names")
     expect(page.get_by_label("Plugin package")).to_be_visible()
     link("Catalog").click()
     current("Catalog")
@@ -171,13 +190,17 @@ with sync_playwright() as playwright:
     link("Suggestions").click()
     current("Suggestions")
     expect(page.get_by_text("No matches wait for confirmation.")).to_be_visible()
+    link("Profiles").click()
+    current("Profiles")
+    expect(page.locator(".cards")).to_contain_text("org.pacanido.standard")
+    expect(page.get_by_label("Profile address")).to_be_visible()
     page.goto(base + "/#plugins/org.example.missing")
     expect(page.get_by_role("heading", name="Plugin not found")).to_be_visible()
     assert no_page_scroll()
 
     # System settings are a page with sections, not a drawer.
     button("Menu").click()
-    link("System").click()
+    menu("System").click()
     expect(page.get_by_role("heading", name="System", exact=True)).to_be_visible()
     current("Server")
     expect(page.get_by_text("Not configured")).to_be_visible()
