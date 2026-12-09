@@ -3,7 +3,7 @@
 # The lookup service and plugin repository are a static web server on a private Docker network.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.14}
+image=${1:-pacanido:0.1.0-rc.15}
 work=$(mktemp -d)
 network=pacanido-plugins-$$
 server=
