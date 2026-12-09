@@ -1,10 +1,11 @@
 """Provision a library through setup and manage its grants on desktop and mobile."""
 import os
 from playwright.sync_api import sync_playwright, expect
+from current_chrome import like_current_chrome
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
-    page = browser.new_page()
+    page = like_current_chrome(browser.new_page())
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     base = os.environ["PACANIDO_BASE_URL"]

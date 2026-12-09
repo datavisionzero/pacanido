@@ -6,6 +6,7 @@ import urllib.request
 from pathlib import Path
 from urllib.error import HTTPError
 from playwright.sync_api import sync_playwright, expect
+from current_chrome import like_current_chrome
 
 base = os.environ["PACANIDO_BASE_URL"]
 password = os.environ["PACANIDO_TEST_PASSWORD"]
@@ -54,7 +55,7 @@ trip = api(root + "/videos", "POST", {"fields": {"title": "The Big Trip"}, "lock
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
-    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    page = like_current_chrome(browser.new_page(viewport={"width": 1440, "height": 1000}))
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(base)

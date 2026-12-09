@@ -153,7 +153,7 @@ export function ConfirmDialog({title,children,confirmLabel,danger=false,disabled
 /** Thumbnail of a stored preview image, with a symbol when there is none or it cannot be loaded. */
 export function Thumb({lib,image,icon='video',large=false}){
   const [failed,setFailed]=useState(false);
-  useEffect(()=>setFailed(false),[image]);
+  useEffect(()=>{setFailed(false);},[image]);
   return <span className={'thumb'+(large?' large':'')}>{image&&!failed?
     <img src={'/admin/libraries/'+lib+'/previews/'+image+'?size='+(large?1280:320)} alt="" loading="lazy" onError={()=>setFailed(true)}/>:<Glyph icon={icon}/>}</span>;
 }

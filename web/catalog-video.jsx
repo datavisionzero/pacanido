@@ -57,7 +57,7 @@ export function VideoView({lib,id}){
   const {data:video,error,reload}=useDetail(path);
   const {message,setMessage,working,act}=useActions(reload);
   const [dialog,setDialog]=useState(null),[plugin,setPlugin]=useState('');
-  useEffect(()=>window.scrollTo(0,0),[id]);
+  useEffect(()=>{window.scrollTo(0,0);},[id]);
   const back=listHash(libId);
   if(error)return <Missing error={error} back={back} noun="video"/>;
   if(!video)return <p role="status" className="hint">Loading video …</p>;
@@ -205,7 +205,7 @@ export function FileView({lib,id}){
   const libId=lib.id,{data,error,reload}=useDetail('libraries/'+libId+'/files/'+id);
   const {message,setMessage,working,act}=useActions(reload);
   const [assign,setAssign]=useState(false);
-  useEffect(()=>window.scrollTo(0,0),[id]);
+  useEffect(()=>{window.scrollTo(0,0);},[id]);
   const back=listHash(libId);
   if(error)return <Missing error={error} back={back} noun="file"/>;
   if(!data)return <p role="status" className="hint">Loading file …</p>;

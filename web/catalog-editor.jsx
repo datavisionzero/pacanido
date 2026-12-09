@@ -74,7 +74,7 @@ export function VideoEditor({lib,id,fileId}){
     }).catch(e=>{if(live)setLoadError(e);});
     return ()=>{live=false;};
   },[path,generation]);
-  useEffect(()=>window.scrollTo(0,0),[path]);
+  useEffect(()=>{window.scrollTo(0,0);},[path]);
   const dirty=!!form&&JSON.stringify(form)!==initial.current;
   const leaving=useLeaveGuard(dirty,'Leave without saving? Your changes to this video will be lost.');
   if(loadError)return <Missing error={loadError} back={returnTo} noun={creating?'file':'video'}/>;
