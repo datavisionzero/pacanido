@@ -55,6 +55,12 @@ jobs:
         run: sh tests/https.sh "$IMAGE"
       - name: Plugin installation and matching
         run: sh tests/plugins.sh "$IMAGE"
+      # Gradle dependencies from earlier runs, so the Kotlin build rarely needs Maven Central (HTTP 429).
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pacanido/gradle/caches/modules-2
+          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: SDK builds, Kotlin tests, TypeScript type check and examples
         run: sh tests/sdk-build.sh "$IMAGE"
       - name: Plugin template
