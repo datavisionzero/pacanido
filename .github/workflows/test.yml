@@ -56,13 +56,21 @@ jobs:
       - name: Plugin installation and matching
         run: sh tests/plugins.sh "$IMAGE"
       # Gradle dependencies from earlier runs, so the Kotlin build rarely needs Maven Central (HTTP 429).
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - id: gradle-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pacanido/gradle/caches/modules-2
-          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts', 'tests/gradle-mirror.gradle') }}
           restore-keys: gradle-${{ runner.os }}-
-      - name: SDK builds, Kotlin tests, TypeScript type check and examples
+      - id: sdk
+        name: SDK builds, Kotlin tests, TypeScript type check and examples
         run: sh tests/sdk-build.sh "$IMAGE"
+      # Saved even when a later step fails, so main always gets a cache that pull requests can restore.
+      - if: always() && steps.sdk.outcome != 'skipped' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pacanido/gradle/caches/modules-2
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Plugin template
         run: sh tests/plugin-template.sh
       - name: Administration console in Chromium

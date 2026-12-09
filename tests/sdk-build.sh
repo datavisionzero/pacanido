@@ -2,17 +2,17 @@
 set -eu
 dotnet build sdk/dotnet/examples
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/swift -v "$PWD/sdk/swift:/src" -w /src swift:6.2 swift build
-# Keep downloaded dependencies between runs (CI restores this folder from its cache), so a build
-# rarely needs Maven Central; Gradle retries transient errors itself, and the whole build runs
-# again when a dependency still could not be downloaded, such as after HTTP 429 from Maven Central.
+# Keep downloaded dependencies between runs (CI restores this folder from its cache) and download
+# from a mirror of Maven Central first (tests/gradle-mirror.gradle). Gradle retries transient errors
+# itself, and the whole build runs again when a dependency still could not be downloaded (HTTP 429).
 gradle_home="${PACANIDO_GRADLE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/pacanido/gradle}"
 mkdir -p "$gradle_home"
 gradle_log=$(mktemp)
 trap 'rm -f "$gradle_log"' EXIT
 for attempt in 1 2 3; do
     status=0
-    docker run --rm --user "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/gradle -v "$gradle_home:/gradle" -v "$PWD/sdk/kotlin:/src" -w /src gradle:8.13-jdk21 \
-        gradle --no-daemon -Dorg.gradle.internal.repository.max.retries=6 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+    docker run --rm --user "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/gradle -v "$gradle_home:/gradle" -v "$PWD/sdk/kotlin:/src" -v "$PWD/tests/gradle-mirror.gradle:/mirror.gradle:ro" -w /src gradle:8.13-jdk21 \
+        gradle --no-daemon --init-script /mirror.gradle -Dorg.gradle.internal.repository.max.retries=6 -Dorg.gradle.internal.repository.initial.backoff=2000 \
         test installDist > "$gradle_log" 2>&1 || status=$?
     cat "$gradle_log"
     [ "$status" -eq 0 ] && break
