@@ -6,12 +6,14 @@ import {Thumb} from './catalog-controls.jsx';
 import {VideoView,FileView} from './catalog-video.jsx';
 import {VideoEditor} from './catalog-editor.jsx';
 import {RecordView,RecordEditor} from './catalog-records.jsx';
+import {BulkVideoEditor,RecordMerge,RecordDelete} from './catalog-bulk.jsx';
 
-const filters=[['all','Everything','total'],['videos','Videos','videos'],['unassigned','Without video','unassigned'],['unavailable','Not playable','unavailable'],['locked','Locked','locked'],['unowned','No owner','unowned']];
+const videoFilters=[['videos','All videos','videos'],['locked','Locked','locked'],['unowned','No owner','unowned'],['unplayable','Not playable','unplayable']];
+const missingOptions=[['','Anything'],['studios','No studio'],['people','No people'],['tags','No tags'],['genres','No genre'],['categories','No category'],['source','No source']];
 const pageSize=50;
 
 /**
- * The Catalog tab: the list of videos and files without a video, the technical file list, the shared records, and
+ * The Catalog page of a library: lists of videos, files without a video, every file and the shared records, and
  * the read and edit pages of each. Reading and editing are separate pages; editing starts from the read page.
  */
 export function Catalog({lib,api,path,query,report,onChanged}){
@@ -21,24 +23,36 @@ export function Catalog({lib,api,path,query,report,onChanged}){
   if(first==='file'&&second)return third==='new'?<VideoEditor key={'new-'+second} lib={lib} fileId={second}/>:<FileView key={second} lib={lib} id={second}/>;
   if(kinds[first]&&second)return second==='new'?<RecordEditor key="new" lib={lib} kind={first}/>:
     third==='edit'?<RecordEditor key={second} lib={lib} kind={first} id={second}/>:<RecordView key={second} lib={lib} kind={first} id={second}/>;
+  const view=first||'';
   return <section className="catalog" aria-label="Catalog">
-    <CatalogNav lib={lib.id} current={first||''}/>
-    {first==='files'?<LibraryFiles key={lib.id} lib={lib} api={api} onChanged={onChanged} report={report}/>:
-      kinds[first]?<RecordList key={first+query} lib={lib.id} kind={first} query={query}/>:<EntryList key={query} lib={lib.id} query={query}/>}
+    <CatalogNav lib={lib.id} current={view}/>
+    <div className="catalog-body">
+      {view==='files'?<LibraryFiles key={lib.id} lib={lib} api={api} onChanged={onChanged} report={report}/>:
+        view==='unassigned'?<FileInbox key={lib.id+query} lib={lib.id} query={query}/>:
+        kinds[view]?<RecordList key={lib.id+view+query} lib={lib.id} kind={view} query={query}/>:
+        <VideoList key={lib.id+query} lib={lib.id} query={query}/>}
+    </div>
   </section>;
 }
 
+const navGroups=[
+  ['Media',[['','Videos','video'],['unassigned','Without video','file'],['files','All files','folder']]],
+  ['Metadata',Object.entries(kinds).map(([kind,k])=>[kind,k.plural,k.icon])]
+];
 function CatalogNav({lib,current}){
-  const items=[['','Videos & files'],['files','All files'],...Object.entries(kinds).map(([kind,k])=>[kind,k.plural])];
-  return <nav className="catalog-nav" aria-label="Catalog views">{items.map(([view,name])=>
-    <a key={view} href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?'page':undefined}>{name}</a>)}</nav>;
+  return <nav className="catalog-nav" aria-label="Catalog lists">{navGroups.map(([group,items])=><div key={group}>
+    <h2>{group}</h2>
+    <ul>{items.map(([view,name,icon])=><li key={view}><a href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?'page':undefined}>
+      <Glyph icon={icon}/>{name}</a></li>)}</ul>
+  </div>)}</nav>;
 }
 
 /** Search, filters and page of a list, kept in the address so that returning to the list restores them. */
-function useListState(lib,view,query,defaults){
+function useListState(lib,view,query,defaults,allowed={}){
   const [state,setState]=useState(()=>{
     const params=new URLSearchParams(query);
-    return Object.fromEntries(Object.entries(defaults).map(([key,value])=>[key,params.get(key)??value]));
+    // Values a list does not offer, such as filters of older addresses, fall back to the default.
+    return Object.fromEntries(Object.entries(defaults).map(([key,value])=>{const given=params.get(key)??value;return [key,allowed[key]&&!allowed[key].includes(given)?value:given];}));
   });
   const [search,setSearch]=useState(state.q);
   useEffect(()=>{if(search.trim()===state.q)return;const timer=setTimeout(()=>setState(s=>({...s,q:search.trim(),offset:'0'})),250);return ()=>clearTimeout(timer);},[search,state.q]);
@@ -66,6 +80,33 @@ function useList(load,deps,hash){
   return {data,loading,error,reload:()=>setRevision(r=>r+1)};
 }
 
+/** Selected rows of a list, kept across pages and filters until cleared. Values are the rows, or true when only the ID is known. */
+function useSelection(){
+  const [selected,setSelected]=useState(()=>new Map());
+  const toggle=(id,row)=>setSelected(s=>{const next=new Map(s);if(next.has(id))next.delete(id);else next.set(id,row??true);return next;});
+  const setMany=(rows,on)=>setSelected(s=>{const next=new Map(s);for(const [id,row] of rows){if(on)next.set(id,next.get(id)===true||!next.has(id)?row:next.get(id));else next.delete(id);}return next;});
+  return {selected,toggle,setMany,clear:()=>setSelected(new Map())};
+}
+
+function PageCheckbox({rows,selection,label}){
+  const ref=useRef(null);
+  const chosen=rows.filter(([id])=>selection.selected.has(id)).length,all=rows.length>0&&chosen===rows.length;
+  useEffect(()=>{if(ref.current)ref.current.indeterminate=chosen>0&&!all;},[chosen,all]);
+  return <input ref={ref} type="checkbox" className="row-check" aria-label={label} checked={all} disabled={!rows.length} onChange={()=>selection.setMany(rows,!all)}/>;
+}
+
+/** The bar at the bottom of a list while rows are selected: how many, select every match, and the actions. */
+function BulkBar({selection,noun,total,onSelectAll,selectingAll,children}){
+  const n=selection.selected.size;
+  if(!n)return null;
+  return <div className="bulk-bar" role="region" aria-label="Selection">
+    <p><strong>{plural(n,noun[0],noun[1])} selected</strong>
+      {onSelectAll&&total>n&&<button type="button" className="link-button" disabled={selectingAll} onClick={onSelectAll}>{selectingAll?'Selecting …':'Select all '+count(total)+' matching'}</button>}
+      <button type="button" className="link-button" onClick={selection.clear}>Clear selection</button></p>
+    <div className="actions">{children}</div>
+  </div>;
+}
+
 function Pagination({total,offset,loading,onPage,noun}){
   const start=Number(offset);
   return <nav className="file-pagination" aria-label={noun+' pages'}><span>{total?count(start+1)+'–'+count(Math.min(start+pageSize,total))+' of '+count(total):'Nothing to show'}</span><div className="actions">
@@ -74,17 +115,47 @@ function Pagination({total,offset,loading,onPage,noun}){
   </div></nav>;
 }
 
-function EntryList({lib,query}){
-  const {state,set,search,setSearch,hash}=useListState(lib,'',query,{q:'',filter:'all',folder:'',owner:'',record:'',sort:'title',offset:'0'});
+function ListError({error,reload}){return <div className="callout"><p role="alert">{error}</p><Button type="button" icon="scan" label="Try again" onClick={reload}/></div>;}
+function Message({message}){return message?<p className={'notice'+(message.tone==='error'?' error':'')} role="status">{message.text}</p>:<p className="notice" role="status"/>;}
+
+const linkNames=(entry,kind,role)=>(entry.links||[]).filter(l=>l.kind===kind&&(!role||l.role===role));
+function Names({items,max=3,empty='—'}){
+  if(!items.length)return <span className="hint">{empty}</span>;
+  const unique=[...new Map(items.map(i=>[i.id,i])).values()];
+  return <>{unique.slice(0,max).map(i=>i.name).join(', ')}{unique.length>max&&<span className="hint"> +{unique.length-max}</span>}</>;
+}
+
+function VideoList({lib,query}){
+  const {state,set,search,setSearch,hash}=useListState(lib,'',query,{q:'',filter:'videos',missing:'',folder:'',owner:'',record:'',sort:'title',offset:'0'},
+    {filter:videoFilters.map(([value])=>value),missing:missingOptions.map(([value])=>value)});
   const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/catalog?'+new URLSearchParams({...state,limit:String(pageSize)})),[lib,JSON.stringify(state)],hash);
-  const summary=data?.summary;
-  const filtered=state.q||state.folder||state.owner||state.record||state.filter!=='all';
+  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(null),[selectingAll,setSelectingAll]=useState(false),[working,setWorking]=useState(false);
+  const summary=data?.summary,items=data?.items||[];
+  const rows=items.map(entry=>[entry.id,true]);
+  const filtered=state.q||state.folder||state.owner||state.record||state.missing||state.filter!=='videos';
+  async function selectAll(){
+    setSelectingAll(true);
+    try{const result=await request('libraries/'+lib+'/catalog?'+new URLSearchParams({...state,ids:'true'}));selection.setMany(result.ids.map(id=>[id,true]),true);}
+    catch(e){setMessage({text:e.message,tone:'error'});}finally{setSelectingAll(false);}
+  }
+  async function bulk(body,done){
+    await request('libraries/'+lib+'/videos/bulk',{method:'POST',body:{videoIds:[...selection.selected.keys()],...body}});
+    setMessage({text:done});selection.clear();setDialog(null);reload();
+  }
+  async function lock(locked){
+    setWorking(true);setMessage(null);
+    const n=selection.selected.size;
+    try{await bulk({locked},plural(n,'video','videos')+(locked?' locked.':' unlocked.'));}
+    catch(e){setMessage({text:e.message,tone:'error'});}finally{setWorking(false);}
+  }
   return <>
-    <div className="catalog-filters" role="group" aria-label="Show">{filters.map(([value,name,key])=>
+    <div className="heading record-heading"><div><h2>Videos</h2><p className="hint">Select videos to add studios, people, tags and more to all of them at once.</p></div></div>
+    <div className="catalog-filters" role="group" aria-label="Show">{videoFilters.map(([value,name,key])=>
       <button key={value} type="button" className="filter-pill" aria-pressed={state.filter===value} onClick={()=>set({filter:value})}>
         <span>{name}</span><strong>{summary?count(summary[key]):'—'}</strong></button>)}</div>
-    <div className="file-toolbar catalog-toolbar">
+    <div className="file-toolbar catalog-toolbar video-toolbar">
       <label className="file-search">Search<div><Glyph icon="search"/><input type="search" placeholder="Title, file name, path or hash" value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
+      <label>Missing<select value={state.missing} onChange={e=>set({missing:e.target.value})}>{missingOptions.map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>
       <label>Media folder<select value={state.folder} onChange={e=>set({folder:e.target.value})}><option value="">All media folders</option>
         {data?.folders.map(f=><option key={f.id} value={f.id}>{f.path}</option>)}</select></label>
       <label>Owner<select value={state.owner} onChange={e=>set({owner:e.target.value})}><option value="">Any owner</option><option value="none">No owner</option>
@@ -94,38 +165,67 @@ function EntryList({lib,query}){
     </div>
     {data?.record&&<p className="filter-chip"><span>{kinds[data.record.kind]?.singular||'Record'}: <strong>{data.record.name}</strong></span>
       <a href={catalogHash(lib,data.record.kind,data.record.id)}>Open</a><Action type="button" icon="close" label="Remove this filter" onClick={()=>set({record:''})}/></p>}
-    <div className="file-results-heading"><p role="status">{loading&&!data?'Loading catalog …':error?'The catalog could not be loaded.':plural(data?.total,'entry','entries')+(state.q?' matching “'+state.q+'”':'')}</p>
+    <Message message={message}/>
+    <div className="file-results-heading"><p role="status">{loading&&!data?'Loading videos …':error?'The videos could not be loaded.':plural(data?.total,'video','videos')+(state.q?' matching “'+state.q+'”':'')}</p>
       {data?.profile&&<span>Profile: {data.profile.name}</span>}</div>
-    {error?<div className="callout"><p role="alert">{error}</p><Button type="button" icon="scan" label="Try again" onClick={reload}/></div>:
-      data&&data.items.length===0?<div className="file-empty"><Glyph icon="video"/><h3>{summary?.total?'Nothing matches these filters':'No videos or files yet'}</h3>
-        <p>{summary?.total?'Try a different search, filter or media folder.':'Scan a media folder. Its files appear here right away, before any plugin creates videos for them.'}</p>
-        {filtered&&summary?.total>0&&<Button type="button" label="Clear filters" onClick={()=>{setSearch('');set({q:'',filter:'all',folder:'',owner:'',record:''});}}/>}</div>:
-      <ul className="entry-list" aria-busy={loading}>{data?.items.map(entry=>entry.kind==='video'?<VideoEntry key={entry.id} lib={lib} entry={entry}/>:<FileEntry key={entry.id} lib={lib} entry={entry}/>)}</ul>}
-    {data&&data.total>0&&<Pagination total={data.total} offset={state.offset} loading={loading} noun="Catalog" onPage={offset=>set({offset:String(offset)})}/>}
+    {error?<ListError error={error} reload={reload}/>:
+      data&&items.length===0?<div className="file-empty"><Glyph icon="video"/><h3>{summary?.videos?'Nothing matches these filters':'No videos yet'}</h3>
+        <p>{summary?.videos?'Try a different search, filter or media folder.':'Plugins create videos from the scanned files. You can also create one from a file under Without video.'}</p>
+        {filtered&&summary?.videos>0&&<Button type="button" label="Clear filters" onClick={()=>{setSearch('');set({q:'',filter:'videos',missing:'',folder:'',owner:'',record:''});}}/>}</div>:
+      data&&<div className="table-wrap" aria-busy={loading}><table className="list-table video-table">
+        <thead><tr><th scope="col" className="check-cell"><PageCheckbox rows={rows} selection={selection} label="Select all videos on this page"/></th>
+          <th scope="col">Video</th><th scope="col">Studio</th><th scope="col">People</th><th scope="col">Tags &amp; genres</th><th scope="col">Owner</th></tr></thead>
+        <tbody>{items.map(entry=><VideoRow key={entry.id} lib={lib} entry={entry} selected={selection.selected.has(entry.id)} toggle={()=>selection.toggle(entry.id)}/>)}</tbody>
+      </table></div>}
+    {data&&data.total>0&&<Pagination total={data.total} offset={state.offset} loading={loading} noun="Video" onPage={offset=>set({offset:String(offset)})}/>}
+    <BulkBar selection={selection} noun={['video','videos']} total={data?.total||0} onSelectAll={selectAll} selectingAll={selectingAll}>
+      <Button type="button" primary icon="edit" label="Edit metadata" onClick={()=>{setMessage(null);setDialog('edit');}}/>
+      <Button type="button" icon="lock" label="Lock" disabled={working} onClick={()=>lock(true)}/>
+      <Button type="button" icon="unlock" label="Unlock" disabled={working} onClick={()=>lock(false)}/>
+    </BulkBar>
+    {dialog==='edit'&&<BulkVideoEditor lib={lib} profile={data?.profile} count={selection.selected.size} onClose={()=>setDialog(null)}
+      onSave={(body,done)=>bulk(body,done)}/>}
   </>;
 }
 
-function VideoEntry({lib,entry}){
-  const [open,setOpen]=useState(false);
+function VideoRow({lib,entry,selected,toggle}){
   const heights=[...new Set(entry.versions.map(v=>v.height).filter(Boolean))].sort((a,b)=>b-a);
-  const facts=[duration(entry.durationMs),heights.length?heights.map(resolution).join(' · '):null].filter(Boolean);
-  return <li className="entry">
-    <a className="entry-main" href={catalogHash(lib,'video',entry.id)} onClick={saveScroll}>
+  const facts=[plural(entry.versions.length,'version','versions'),duration(entry.durationMs),heights.length?heights.map(resolution).join(' · '):null].filter(Boolean);
+  const labels=[...linkNames(entry,'tags'),...linkNames(entry,'genres'),...linkNames(entry,'categories')];
+  return <tr className={selected?'selected':undefined}>
+    <td className="check-cell"><input type="checkbox" className="row-check" checked={selected} onChange={toggle} aria-label={'Select '+entry.title}/></td>
+    <th scope="row"><a className="row-link" href={catalogHash(lib,'video',entry.id)} onClick={saveScroll}>
       <Thumb lib={lib} image={entry.coverId}/>
-      <span className="entry-text"><strong>{entry.title}</strong><small>{[plural(entry.versions.length,'version','versions'),...facts].join(' · ')}</small></span>
-    </a>
-    <div className="entry-side">
-      <span className="entry-owner">{entry.owner?entry.owner.name:<span className="hint">No owner</span>}</span>
-      <span className="entry-badges">{entry.locked&&<Badge tone="accent">Locked</Badge>}{entry.availableVersions===0&&<Badge tone="warn">Not playable</Badge>}</span>
-      {entry.versions.length>0&&<button type="button" className="entry-toggle quiet" aria-expanded={open} onClick={()=>setOpen(!open)}>
-        <Glyph icon={open?'up':'down'}/><span className="visually-hidden">{open?'Hide':'Show'} versions of {entry.title}</span></button>}
+      <span className="entry-text"><strong>{entry.title}</strong><small>{facts.join(' · ')}</small>
+        {(entry.locked||entry.availableVersions===0)&&<span className="entry-badges">{entry.locked&&<Badge tone="accent">Locked</Badge>}{entry.availableVersions===0&&<Badge tone="warn">Not playable</Badge>}</span>}</span>
+    </a></th>
+    <td data-label="Studio"><Names items={linkNames(entry,'studios')} max={2}/></td>
+    <td data-label="People"><Names items={linkNames(entry,'people')}/></td>
+    <td data-label="Tags & genres">{labels.length?<span className="mini-chips">{labels.slice(0,4).map(l=><span key={l.kind+l.id}>{l.name}</span>)}{labels.length>4&&<span className="hint">+{labels.length-4}</span>}</span>:<span className="hint">—</span>}</td>
+    <td data-label="Owner">{entry.owner?entry.owner.name:<span className="hint">No owner</span>}</td>
+  </tr>;
+}
+
+/** Files that no plugin or administrator turned into a video yet. */
+function FileInbox({lib,query}){
+  const {state,set,search,setSearch,hash}=useListState(lib,'unassigned',query,{q:'',folder:'',sort:'title',offset:'0'});
+  const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/catalog?'+new URLSearchParams({...state,filter:'unassigned',limit:String(pageSize)})),[lib,JSON.stringify(state)],hash);
+  return <>
+    <div className="heading record-heading"><div><h2>Without video</h2><p className="hint">Files no plugin recognized yet. Open one to create a video for it or add it to an existing video as a version.</p></div></div>
+    <div className="file-toolbar catalog-toolbar inbox-toolbar">
+      <label className="file-search">Search<div><Glyph icon="search"/><input type="search" placeholder="File name, path or hash" value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
+      <label>Media folder<select value={state.folder} onChange={e=>set({folder:e.target.value})}><option value="">All media folders</option>
+        {data?.folders.map(f=><option key={f.id} value={f.id}>{f.path}</option>)}</select></label>
+      <label>Sort<select value={state.sort} onChange={e=>set({sort:e.target.value})}><option value="title">Name A–Z</option><option value="recent">Recently found</option></select></label>
+      <Action type="button" icon="scan" label="Refresh" disabled={loading} onClick={reload}/>
     </div>
-    {open&&<ul className="entry-versions">{entry.versions.map(v=><li key={v.id}>
-      <a href={catalogHash(lib,'file',v.id)} onClick={saveScroll}><Glyph icon="file"/><span><strong>{v.versionLabel||'Unlabelled version'}</strong><small>{v.relativePath}</small></span></a>
-      <span>{[resolution(v.height),duration(v.durationMs)].filter(Boolean).join(' · ')}</span>
-      {v.missing?<Badge tone="warn">Missing</Badge>:!v.available?<Badge>Folder unavailable</Badge>:null}
-    </li>)}</ul>}
-  </li>;
+    <div className="file-results-heading"><p role="status">{loading&&!data?'Loading files …':error?'The files could not be loaded.':plural(data?.total,'file','files')+(state.q?' matching “'+state.q+'”':'')}</p></div>
+    {error?<ListError error={error} reload={reload}/>:
+      data&&data.items.length===0?<div className="file-empty"><Glyph icon="file"/><h3>{state.q||state.folder?'No match':'Every file belongs to a video'}</h3>
+        <p>{state.q||state.folder?'Try a different search or media folder.':'New files appear here after a scan until a plugin or you create a video for them.'}</p></div>:
+      <ul className="entry-list" aria-busy={loading}>{data?.items.map(entry=><FileEntry key={entry.id} lib={lib} entry={entry}/>)}</ul>}
+    {data&&data.total>0&&<Pagination total={data.total} offset={state.offset} loading={loading} noun="File" onPage={offset=>set({offset:String(offset)})}/>}
+  </>;
 }
 
 function FileEntry({lib,entry}){
@@ -136,36 +236,59 @@ function FileEntry({lib,entry}){
       <span className="entry-text"><strong>{entry.title}</strong><small>{[directory(entry.relativePath)||entry.folderPath,...facts].join(' · ')}</small></span>
     </a>
     <div className="entry-side">
-      <span className="entry-owner hint">No video</span>
       <span className="entry-badges">{entry.suggestions>0&&<Badge tone="accent">{plural(entry.suggestions,'suggestion','suggestions')}</Badge>}
         {entry.missing?<Badge tone="warn">Missing</Badge>:!entry.available?<Badge>Folder unavailable</Badge>:entry.analysisStatus==='error'?<Badge tone="warn">Analysis failed</Badge>:null}</span>
     </div>
   </li>;
 }
 
+const recordHints={people:'People credited in videos, shared across the library.',studios:'Studios and channels that produced videos.',
+  categories:'Main categories and their subcategories.',genres:'Genres that classify videos.',tags:'Labels that group videos across categories.',sources:'Where videos come from, such as a platform or a camera.'};
+
 function RecordList({lib,kind,query}){
   const {state,set,search,setSearch,hash}=useListState(lib,kind,query,{q:'',offset:'0'});
   const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/records/'+kind+'?'+new URLSearchParams({...state,limit:String(pageSize)})),[lib,kind,JSON.stringify(state)],hash);
-  const k=kinds[kind];
+  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(null);
+  const k=kinds[kind],many=kind==='people'?'people':k.plural.toLowerCase();
   const detail=record=>kind==='categories'?record.relatedName&&'in '+record.relatedName:kind==='studios'?record.relatedName&&'Owner: '+record.relatedName:record.handle&&'@'+record.handle;
+  const rows=(data?.items||[]).map(record=>[record.id,record]);
+  async function bulk(body,done){
+    await request('libraries/'+lib+'/records/'+kind+'/bulk',{method:'POST',body:{ids:[...selection.selected.keys()],...body}});
+    setMessage({text:done});selection.clear();setDialog(null);reload();
+  }
+  const chosen=[...selection.selected.values()];
   return <>
-    <div className="heading record-heading"><div><h2>{k.plural}</h2><p className="hint">{{people:'People credited in videos, shared across the library.',studios:'Studios and channels that produced videos.',
-      categories:'Main categories and their subcategories.',genres:'Genres that classify videos.',tags:'Labels that group videos across categories.',sources:'Where videos come from, such as a platform or a camera.'}[kind]}</p></div>
+    <div className="heading record-heading"><div><h2>{k.plural}</h2><p className="hint">{recordHints[kind]}</p></div>
       <Button icon="add" label={'New '+k.singular} href={catalogHash(lib,kind,'new')}/></div>
     <div className="file-toolbar record-toolbar">
-      <label className="file-search">Search {k.plural.toLowerCase()}<div><Glyph icon="search"/><input type="search" placeholder={kind==='people'||kind==='studios'?'Name or handle':'Name'} value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
+      <label className="file-search">Search {many}<div><Glyph icon="search"/><input type="search" placeholder={kind==='people'||kind==='studios'?'Name or handle':'Name'} value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
       <Action type="button" icon="scan" label="Refresh" disabled={loading} onClick={reload}/>
     </div>
-    <div className="file-results-heading"><p role="status">{loading&&!data?'Loading …':error?'The list could not be loaded.':plural(data?.total,k.singular,kind==='people'?'people':k.plural.toLowerCase())+(state.q?' matching “'+state.q+'”':'')}</p></div>
-    {error?<div className="callout"><p role="alert">{error}</p><Button type="button" icon="scan" label="Try again" onClick={reload}/></div>:
-      data&&data.items.length===0?<div className="file-empty"><Glyph icon={k.icon}/><h3>{state.q?'No match':'No '+k.plural.toLowerCase()+' yet'}</h3>
+    <Message message={message}/>
+    <div className="file-results-heading"><p role="status">{loading&&!data?'Loading …':error?'The list could not be loaded.':plural(data?.total,k.singular,many)+(state.q?' matching “'+state.q+'”':'')}</p></div>
+    {error?<ListError error={error} reload={reload}/>:
+      data&&data.items.length===0?<div className="file-empty"><Glyph icon={k.icon}/><h3>{state.q?'No match':'No '+many+' yet'}</h3>
         <p>{state.q?'Try a different search.':'Plugins add them with their metadata. You can also add one yourself.'}</p></div>:
-      <ul className="record-list" aria-busy={loading}>{data?.items.map(record=><li key={record.id}>
-        <a href={catalogHash(lib,kind,record.id)} onClick={saveScroll}>
-          {kind==='people'?<Thumb lib={lib} image={record.portraitId} icon="person"/>:<span className="thumb small"><Glyph icon={k.icon}/></span>}
-          <span className="entry-text"><strong>{record.name}</strong>{detail(record)&&<small>{detail(record)}</small>}</span>
-          <span className="record-count">{plural(record.videoCount,'video','videos')}</span>
-        </a></li>)}</ul>}
+      data&&<div className="table-wrap" aria-busy={loading}><table className="list-table record-table">
+        <thead><tr><th scope="col" className="check-cell"><PageCheckbox rows={rows} selection={selection} label={'Select all '+many+' on this page'}/></th>
+          <th scope="col">Name</th><th scope="col" className="number-cell">Videos</th></tr></thead>
+        <tbody>{data.items.map(record=>{const selected=selection.selected.has(record.id);return <tr key={record.id} className={selected?'selected':undefined}>
+          <td className="check-cell"><input type="checkbox" className="row-check" checked={selected} onChange={()=>selection.toggle(record.id,record)} aria-label={'Select '+record.name}/></td>
+          <th scope="row"><a className="row-link" href={catalogHash(lib,kind,record.id)} onClick={saveScroll}>
+            {kind==='people'?<Thumb lib={lib} image={record.portraitId} icon="person"/>:<span className="thumb small"><Glyph icon={k.icon}/></span>}
+            <span className="entry-text"><strong>{record.name}</strong>{detail(record)&&<small>{detail(record)}</small>}</span>
+          </a></th>
+          <td className="number-cell" data-label="Videos"><a href={catalogHash(lib)+'?record='+encodeURIComponent(record.id)} title={'Show the videos with '+record.name}>{count(record.videoCount)}</a></td>
+        </tr>;})}</tbody>
+      </table></div>}
     {data&&data.total>0&&<Pagination total={data.total} offset={state.offset} loading={loading} noun={k.plural} onPage={offset=>set({offset:String(offset)})}/>}
+    <BulkBar selection={selection} noun={[k.singular,many]}>
+      <Button type="button" icon="link" label="Merge" disabled={selection.selected.size<2} onClick={()=>{setMessage(null);setDialog('merge');}}/>
+      <Button type="button" danger icon="trash" label="Delete" onClick={()=>{setMessage(null);setDialog('delete');}}/>
+    </BulkBar>
+    {dialog==='merge'&&<RecordMerge kind={kind} records={chosen} onClose={()=>setDialog(null)}
+      onMerge={target=>bulk({action:'merge',targetId:target.id},plural(chosen.length-1,k.singular,many)+' merged into '+target.name+'.')}/>}
+    {dialog==='delete'&&<RecordDelete kind={kind} records={chosen} onClose={()=>setDialog(null)}
+      onDelete={()=>bulk({action:'delete'},plural(chosen.length,k.singular,many)+' deleted.')}/>}
   </>;
 }

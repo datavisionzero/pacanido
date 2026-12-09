@@ -16,7 +16,7 @@ export function flash(text){pendingFlash=text;}
 export function takeFlash(){const text=pendingFlash;pendingFlash='';return text;}
 
 export function catalogHash(lib,...parts){
-  return '#libraries/'+lib+'/catalog'+(parts.length?'/'+parts.map(part=>encodeURIComponent(part)).join('/'):'');
+  return '#catalog/'+lib+(parts.length?'/'+parts.map(part=>encodeURIComponent(part)).join('/'):'');
 }
 // The last list address per library and view, so that "back" returns to the same filters and page.
 const lists=new Map();

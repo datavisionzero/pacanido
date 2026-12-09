@@ -1,5 +1,6 @@
 """The library catalog in the admin console: browsing, reading, creating and editing metadata, from the companion shell runner."""
 import json
+import re
 import os
 import time
 import urllib.request
@@ -62,15 +63,18 @@ with sync_playwright() as playwright:
     page.get_by_label("Username").fill("operator")
     page.get_by_label("Password", exact=True).fill(password)
     page.get_by_role("button", name="Sign in", exact=True).click()
-    page.get_by_role("link", name="Home", exact=True).click()
-    page.get_by_role("link", name="Catalog", exact=True).click()
+    # The catalog is its own page in the main navigation; the old library tab address leads there.
+    page.goto(base + "/#libraries/" + library + "/catalog")
+    expect(page).to_have_url(re.compile("#catalog/" + library + "$"))
+    expect(page.get_by_role("link", name="Catalog", exact=True)).to_have_attribute("aria-current", "location")
 
-    # One list holds the video and the files without a video.
-    expect(page.locator(".entry")).to_have_count(4)
-    expect(page.locator(".file-results-heading")).to_contain_text("4 entries")
-    page.get_by_role("button", name="Without video").click()
+    # Videos and files without a video have separate lists.
+    expect(page.locator(".video-table tbody tr")).to_have_count(1)
+    expect(page.locator(".file-results-heading")).to_contain_text("1 video")
+    expect(page.locator(".video-table tbody tr").first).to_contain_text("Holiday")
+    page.get_by_role("link", name="Without video").click()
     expect(page.locator(".entry")).to_have_count(3)
-    assert "filter=unassigned" in page.url, page.url
+    assert page.url.endswith("/unassigned"), page.url
     page.screenshot(path=str(artifacts / "catalog-list-desktop.png"), full_page=True)
 
     # Reading a file, then creating a video from it on its own page.
@@ -104,7 +108,7 @@ with sync_playwright() as playwright:
     assert len(api(root + "/records/tags?q=holiday")["items"]) == 1, "The existing tag was duplicated"
 
     # Editing is a separate page; leaving with unsaved changes asks first.
-    page.goto(base + "/#libraries/" + library + "/catalog/video/" + trip)
+    page.goto(base + "/#catalog/" + library + "/video/" + trip)
     expect(page.get_by_role("heading", name="The Big Trip")).to_be_visible()
     expect(page.get_by_label("Title")).to_have_count(0)
     page.get_by_role("link", name="Edit metadata").click()
@@ -138,8 +142,39 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="Cancel").click()
     expect(page.get_by_role("link", name="Edit metadata")).to_be_visible()
 
+    # Several videos change at once: select them, add a new studio and lock them.
+    page.goto(base + "/#catalog/" + library)
+    expect(page.locator(".video-table tbody tr")).to_have_count(2)
+    page.get_by_label("Select all videos on this page").check()
+    expect(page.get_by_role("region", name="Selection")).to_contain_text("2 videos selected")
+    page.get_by_role("button", name="Edit metadata").click()
+    page.get_by_role("radiogroup", name="Studios").get_by_role("radio", name="Add", exact=True).check()
+    page.get_by_role("combobox", name="Studios to add").fill("Lakeside Films")
+    expect(page.get_by_role("option", name="Add new “Lakeside Films”")).to_be_visible()
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Apply to 2 videos").click()
+    expect(page.get_by_text("2 videos changed.")).to_be_visible()
+    expect(page.locator(".video-table tbody tr").first).to_contain_text("Lakeside Films")
+    for id in [trip, created]:
+        video = api(root + "/videos/" + id)
+        assert video["locked"] and "Lakeside Films" in [a["name"] for a in video["associations"]], video
+    page.get_by_label("Missing").select_option(label="No studio")
+    expect(page.locator(".file-empty")).to_contain_text("Nothing matches these filters")
+
+    # Duplicate records are merged from their list.
+    for name in ["Hiking", "Hikes"]:
+        api(root + "/records/tags", "POST", {"name": name})
+    page.goto(base + "/#catalog/" + library + "/tags?q=hik")
+    expect(page.locator(".record-table tbody tr")).to_have_count(2)
+    page.get_by_label("Select all tags on this page").check()
+    page.get_by_role("button", name="Merge").click()
+    page.get_by_role("dialog").get_by_text("Hiking", exact=True).click()
+    page.get_by_role("button", name="Keep Hiking").click()
+    expect(page.get_by_text("1 tag merged into Hiking.")).to_be_visible()
+    expect(page.locator(".record-table tbody tr")).to_have_count(1)
+
     # Shared records have their own read and edit pages.
-    page.goto(base + "/#libraries/" + library + "/catalog/people")
+    page.goto(base + "/#catalog/" + library + "/people")
     page.get_by_role("link", name="Kim").click()
     expect(page.locator(".detail")).to_contain_text("Weekend at the lake")
     page.get_by_role("link", name="Edit", exact=True).click()
@@ -149,11 +184,11 @@ with sync_playwright() as playwright:
     expect(page.locator(".detail")).to_contain_text("@kim")
 
     page.set_viewport_size({"width": 375, "height": 812})
-    page.goto(base + "/#libraries/" + library + "/catalog")
-    expect(page.locator(".entry").first).to_be_visible()
+    page.goto(base + "/#catalog/" + library)
+    expect(page.locator(".video-table tbody tr").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile catalog overflows"
     page.screenshot(path=str(artifacts / "catalog-list-mobile.png"), full_page=True)
-    page.goto(base + "/#libraries/" + library + "/catalog/video/" + trip + "/edit")
+    page.goto(base + "/#catalog/" + library + "/video/" + trip + "/edit")
     expect(page.get_by_label("Title")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile editor overflows"
     assert not errors, errors

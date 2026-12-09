@@ -176,4 +176,82 @@ public class AdminCatalogTests
         Assert.Equal(0L, db.Rows("SELECT count(*) AS n FROM associations WHERE record='t1'")[0]["n"]);
         Assert.Equal(2L, Revision(db, "v1"));
     }
+
+    static async Task<HttpResponseMessage> Post(EndpointServer server, string path, object body) =>
+        await server.Send(HttpMethod.Post, path, EndpointServer.AdminToken, body);
+
+    [Fact]
+    public async Task TheListShowsLinksAndFindsVideosMissingThem()
+    {
+        var (server, db) = await Start();
+        await using var _ = server;
+        using var __ = db;
+        var alpine = (await Get(server, "/admin/libraries/lib/catalog?filter=videos"))["items"]![0]!;
+        Assert.Equal("Outdoor", (string)alpine["links"]![0]!["name"]!);
+        var untagged = await Get(server, "/admin/libraries/lib/catalog?missing=tags");
+        Assert.Equal(new[] { "Zebra crossing" }, untagged["items"]!.AsArray().Select(i => (string)i!["title"]!));
+        Assert.Equal(2L, (long)(await Get(server, "/admin/libraries/lib/catalog?missing=studios"))["total"]!);
+        var ids = await Get(server, "/admin/libraries/lib/catalog?filter=videos&ids=true");
+        Assert.Equal(new[] { "v1", "v2" }, ids["ids"]!.AsArray().Select(i => (string)i!));
+        Assert.Equal(HttpStatusCode.BadRequest, (await server.Send(HttpMethod.Get, "/admin/libraries/lib/catalog?missing=owner", EndpointServer.AdminToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ABulkEditChangesEverySelectedVideo()
+    {
+        var (server, db) = await Start();
+        await using var _ = server;
+        using var __ = db;
+        db.Run("INSERT INTO records VALUES('s2','lib','studios','{\"name\":\"Old Studio\"}',1); INSERT INTO associations(video,record,role) VALUES('v2','s2','')");
+        var response = await Post(server, "/admin/libraries/lib/videos/bulk", new
+        {
+            videoIds = new[] { "v1", "v2" },
+            replace = new[] { "studios" },
+            add = new object[] { new { recordId = "s1" }, new { kind = "tags", name = "outdoor" }, new { kind = "people", name = "Ann", role = "Actor" } },
+            remove = new object[] { new { recordId = "t1" } },
+            newSource = "Camcorder",
+            locked = true
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // "outdoor" is the existing tag; it was added and removed in one request, and the removal comes first.
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM associations WHERE record='t1'")[0]["n"]);
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM associations WHERE record='s1'")[0]["n"]);
+        Assert.Equal(0L, db.Rows("SELECT count(*) AS n FROM associations WHERE record='s2'")[0]["n"]);
+        Assert.Equal(1L, db.Rows("SELECT count(*) AS n FROM records WHERE kind='people'")[0]["n"]);
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM videos WHERE locked AND json_extract(data,'$.sourceId') IS NOT NULL")[0]["n"]);
+        Assert.Equal("prov", (string)db.Rows("SELECT owner FROM videos WHERE id='v1'")[0]["owner"]!);
+        Assert.Equal(2L, Revision(db, "v1"));
+        Assert.Equal(0L, db.Rows("SELECT sortOrder FROM associations WHERE role='Actor' AND video='v1'")[0]["sortOrder"]);
+
+        Assert.Equal(HttpStatusCode.OK, (await Post(server, "/admin/libraries/lib/videos/bulk", new { videoIds = new[] { "v1" }, sourceId = (string?)null, locked = false })).StatusCode);
+        Assert.Equal(0L, db.Rows("SELECT locked FROM videos WHERE id='v1'")[0]["locked"]);
+        Assert.Null(db.Rows("SELECT json_extract(data,'$.sourceId') AS s FROM videos WHERE id='v1'")[0]["s"]);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(server, "/admin/libraries/lib/videos/bulk", new { videoIds = new[] { "v1", "gone" }, locked = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(server, "/admin/libraries/lib/videos/bulk", new { videoIds = new[] { "v1" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(server, "/admin/libraries/lib/videos/bulk", new { videoIds = new[] { "v1" }, add = new object[] { new { kind = "people", name = "Bo" } } })).StatusCode);
+    }
+
+    [Fact]
+    public async Task RecordsAreMergedOrDeletedTogether()
+    {
+        var (server, db) = await Start();
+        await using var _ = server;
+        using var __ = db;
+        db.Run("""
+            INSERT INTO records VALUES('t2','lib','tags','{"name":"outdoors"}',1);
+            INSERT INTO records VALUES('t3','lib','tags','{"name":"Outside"}',1);
+            INSERT INTO associations(video,record,role) VALUES('v1','t2',''),('v2','t3','');
+            INSERT INTO records VALUES('c1','lib','categories','{"name":"Travel"}',1);
+            INSERT INTO records VALUES('c2','lib','categories','{"name":"Hiking","parentId":"c1"}',1);
+            """);
+        var merged = await Post(server, "/admin/libraries/lib/records/tags/bulk", new { action = "merge", ids = new[] { "t1", "t2", "t3" }, targetId = "t1" });
+        Assert.Equal(HttpStatusCode.OK, merged.StatusCode);
+        Assert.Equal(1L, db.Rows("SELECT count(*) AS n FROM records WHERE kind='tags'")[0]["n"]);
+        Assert.Equal(2L, db.Rows("SELECT count(*) AS n FROM associations WHERE record='t1'")[0]["n"]);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(server, "/admin/libraries/lib/records/tags/bulk", new { action = "merge", ids = new[] { "t1" }, targetId = "t1" })).StatusCode);
+        // A main category goes together with its subcategory.
+        Assert.Equal(HttpStatusCode.OK, (await Post(server, "/admin/libraries/lib/records/categories/bulk", new { action = "delete", ids = new[] { "c1", "c2" } })).StatusCode);
+        Assert.Equal(0L, db.Rows("SELECT count(*) AS n FROM records WHERE kind='categories'")[0]["n"]);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(server, "/admin/libraries/lib/records/tags/bulk", new { action = "delete", ids = new[] { "t2" } })).StatusCode);
+    }
 }
