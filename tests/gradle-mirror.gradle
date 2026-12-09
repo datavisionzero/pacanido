@@ -1,0 +1,17 @@
+// Init script for the test builds only (tests/sdk-build.sh): download from Google's mirror of Maven
+// Central first, because Maven Central answers shared CI runners with HTTP 429. Maven Central and the
+// Gradle plugin portal stay as fallbacks; the published SDK build itself is unchanged.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = mirror }
+        gradlePluginPortal()
+    }
+}
+
+allprojects {
+    repositories {
+        maven { url = mirror }
+    }
+}
