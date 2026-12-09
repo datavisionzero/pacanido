@@ -12,9 +12,9 @@ import {Plugins} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
 
-const pages={libraries:'Libraries',users:'Users',providers:'API keys',plugins:'Plugins',system:'System'};
+const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Plugins',system:'System'};
 const sections={
-  libraries:{overview:'Overview',catalog:'Catalog',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
+  libraries:{overview:'Overview',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'Key'},
   plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions',profiles:'Profiles'},
@@ -29,6 +29,7 @@ async function api(path,method='GET',body,keepalive=false) {
 }
 const icons={
   libraries:'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
+  catalog:'M3 5h18v14H3z M7 5v14 M17 5v14 M3 9.5h4 M3 14.5h4 M17 9.5h4 M17 14.5h4',
   users:'M16 20v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a4 4 0 0 1 0 7m1 3c2 0 3 2 3 4v2',
   providers:'M8 3v5m8-5v5M5 8h14v2a7 7 0 0 1-14 0z M12 17v5',
   plugins:'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
@@ -55,14 +56,29 @@ function Drawer({title,busy,close,notice,tabs,children}){
     {tabs}<Notice notice={notice}/><div className="stack">{children}</div>
   </dialog>;
 }
+// The library the catalog showed last, so that the Catalog menu item returns to it.
+let catalogLibrary=null;
 /** Resolve the hash route into the list, detail page or drawer that it addresses. */
 function resolve(route,state){
   const [routePath,query='']=route.split('?');
   const [page='libraries',id,child,...extra]=routePath.split('/').filter(Boolean);
-  const none={page,valid:false};
-  // The catalog has its own pages below the tab: a video, a file or a record, and their edit pages.
-  const catalog=page==='libraries'&&(child==='catalog'||(child==='files'||child==='inventory')&&!extra.length);
-  if(!Object.hasOwn(pages,page)||extra.length&&!catalog)return none;
+  const none={page,valid:false},search=query?'?'+query:'';
+  // The catalog used to be a tab of each library: its addresses lead to the Catalog page.
+  if(page==='libraries'&&id&&(child==='catalog'||(child==='files'||child==='inventory')&&!extra.length)){
+    const rest=child==='catalog'?extra.length?extra:new URLSearchParams(query).get('filter')==='unassigned'?['unassigned']:[]:['files'];
+    return {page:'catalog',valid:true,redirect:'#catalog/'+id+(rest.length?'/'+rest.join('/'):'')+search};
+  }
+  if(page==='catalog'){
+    if(state.readOnly)return none;
+    if(!id){
+      const lib=state.libraries.find(l=>l.id===catalogLibrary)||state.libraries[0];
+      return lib?{page,valid:true,redirect:'#catalog/'+lib.id+search}:{page,valid:true,view:'page',empty:true};
+    }
+    const entity=state.libraries.find(l=>l.id===id);
+    if(!entity)return none;
+    try{return {page,id,entity,valid:true,view:'page',query,catalogPath:[child,...extra].filter(Boolean).map(decodeURIComponent)};}catch{return none;}
+  }
+  if(!Object.hasOwn(pages,page)||extra.length)return none;
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
   if(page==='plugins'){
     if(state.readOnly)return none;
@@ -79,16 +95,13 @@ function resolve(route,state){
   const entity=state[page].find(row=>row.id===id);
   if(!entity)return none;
   if(page==='libraries'&&child==='setup')return {page,id,entity,tab:'setup',valid:true,view:'list',drawer:'setup'};
-  const tab=catalog?'catalog':child||Object.keys(sections[page])[0];
+  const tab=child||Object.keys(sections[page])[0];
   if(!Object.hasOwn(sections[page],tab))return none;
-  if(catalog){
-    try{return {page,id,entity,tab,valid:true,view:'page',query,catalogPath:child==='catalog'?extra.map(decodeURIComponent):['files']};}catch{return none;}
-  }
   return detailPages.has(page)?{page,id,entity,tab,valid:true,view:'page'}:{page,id,entity,tab,valid:true,view:'list',drawer:'edit'};
 }
 function isPageRoute(hash){
   const [page,id,child]=hash.split('/');
-  return !!id&&(page==='system'||page==='plugins'||detailPages.has(page)&&id!=='new'&&child!=='setup');
+  return !!id&&(page==='system'||page==='plugins'||page==='catalog'||detailPages.has(page)&&id!=='new'&&child!=='setup');
 }
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
@@ -131,13 +144,16 @@ function Console(){
   },[]);
   const view=state?resolve(route,state):{page:'libraries'};
   const {page,id,entity,tab}=view;
+  useEffect(()=>{if(view.redirect)location.replace(view.redirect);},[view.redirect]);
+  // The Catalog menu item opens the library last shown, in the catalog or under Libraries.
+  if((page==='catalog'||page==='libraries')&&entity)catalogLibrary=id;
   useEffect(()=>{
     if(page!=='libraries'||!entity||tab!=='overview')return;
     const timer=setInterval(()=>{if(!document.hidden&&!lock.current)refresh().catch(e=>report(e.message,'error'));},4000);
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?'Sign in':!view.valid?'Page not found':[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Plugin':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Plugin':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -154,7 +170,7 @@ function Console(){
   function closeMenu(){setMenuOpen(false);menuButton.current?.focus();}
   const props={state,api,run,report,busy};
   const tabsFor=(base,current)=>sections[page]&&<Tabs label={entity?entity.name+' sections':pages[page]+' sections'} current={current}
-    items={Object.entries(sections[page]).filter(([slug])=>!(state.readOnly&&page==='libraries'&&slug==='catalog')).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
+    items={Object.entries(sections[page]).map(([slug,label])=>[base+'/'+slug,label,slug])}/>;
   const access=entity&&page==='libraries'&&<AccessList lib={entity} state={state}
     save={async(kind,account,value)=>{
       try{await api('libraries/'+id+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'});report('Access updated.');await refresh();}
@@ -185,6 +201,13 @@ function Console(){
   </main>;
 
   function pageContent(){
+    if(page==='catalog')return <>
+      <header className="page-heading"><div className="heading"><h1>Catalog</h1>
+        {view.empty?null:state.libraries.length>1?<label className="library-switch">Library<select value={id} onChange={e=>{location.hash='catalog/'+e.target.value;}}>
+          {state.libraries.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>:<span className="hint">{entity.name}</span>}</div></header>
+      <Notice notice={notice}/>
+      {view.empty?<p className="callout">The catalog lists the videos of a library. <a href="#libraries/new">Add a library</a> first.</p>:
+        <div className="stack catalog-stack"><Catalog key={id} lib={entity} api={api} path={view.catalogPath} query={view.query} onChanged={refresh} report={report}/></div>}</>;
     if(page==='system')return <>
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
@@ -195,8 +218,7 @@ function Console(){
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
-      <div className={'stack'+(tab==='catalog'?' catalog-stack':'')}>{{overview:<Overview state={state} lib={entity}/>,catalog:state.readOnly?<p className="callout">The catalog is available to administrators.</p>:
-          <Catalog key={id} lib={entity} api={api} path={view.catalogPath} query={view.query} onChanged={refresh} report={report}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
+      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
         plugins:<LibraryPlugins key={id} {...props} lib={entity}/>,
         access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
     return <>
@@ -224,11 +246,11 @@ function Console(){
     <header><Brand compact/><span className="mobile-path">{pages[page]||'Administration'}</span>
       <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}><Glyph icon={menuOpen?'close':'menu'}/>Menu</button></header>
     <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
-      <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&key==='plugins')).map(([key,label])=>
+      <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
         <a key={key} href={'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
-    <main ref={main} tabIndex="-1">{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
+    <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
       <fieldset disabled={busy}>{view.view==='page'?<fieldset disabled={state.readOnly}>{pageContent()}</fieldset>:<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}
         {view.drawer&&drawer()}</fieldset>}</main></div>;
 }

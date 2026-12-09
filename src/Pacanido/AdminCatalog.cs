@@ -54,6 +54,13 @@ static class AdminCatalog
 
     static ApiError Invalid(string field, string message) => new(400, "invalid_field", message, field);
 
+    /// <summary>A list of distinct texts, such as IDs; empty when left out.</summary>
+    static List<string> Texts(JsonNode? node, string field)
+    {
+        if (node is not (null or JsonArray)) throw Invalid(field, "Use a list.");
+        return (node as JsonArray ?? []).Select((n, i) => JsonFields.Text(n, field + "[" + i + "]") ?? throw Invalid(field + "[" + i + "]", "Give a value.")).Distinct().ToList();
+    }
+
     /// <summary>
     /// Writes a video from the console's edit document: <c>fields</c> (the complete set of video fields), an optional
     /// <c>newSource</c> name, <c>associations</c> (the complete set), <c>primaryPreviewImageId</c>, version labels and the
@@ -184,9 +191,14 @@ static class AdminCatalog
     {
         const string root = "/admin/libraries/{library}";
 
-        // Videos and files without a video in one list. filter: all, videos, unassigned, locked, unowned or unavailable.
-        app.MapGet(root + "/catalog", (HttpContext ctx, string library, string? q, string? filter, string? folder, string? owner, string? record, string? sort, int? offset, int? limit) =>
+        // Videos and files without a video in one list. filter: all, videos, unassigned, locked, unowned, unavailable (videos and files) or unplayable (videos).
+        // missing: studios, people, tags, genres, categories or source lists only videos without any of them.
+        // ids=true returns the IDs of every matching entry instead of a page, for selecting all of them.
+        app.MapGet(root + "/catalog", (HttpContext ctx, string library, string? q, string? filter, string? folder, string? owner, string? record, string? missing, string? sort, int? offset, int? limit, bool? ids) =>
         {
+            missing ??= "";
+            if (missing is not ("" or "source") && !LinkKinds.Contains(missing))
+                throw new ApiError(400, "invalid_filter", "Choose studios, people, tags, genres, categories or source.", "missing");
             using var db = store.Open();
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction(deferred: true);
@@ -206,6 +218,7 @@ static class AdminCatalog
                 "locked" => "kind='video' AND locked",
                 "unowned" => "kind='video' AND owner IS NULL",
                 "unavailable" => "availableVersions=0",
+                "unplayable" => "kind='video' AND availableVersions=0",
                 _ => throw new ApiError(400, "invalid_filter", "Choose a valid filter.", "filter")
             };
             var order = sort switch
@@ -214,7 +227,7 @@ static class AdminCatalog
                 "recent" => "added DESC,title COLLATE NOCASE,id",
                 _ => throw new ApiError(400, "invalid_sort", "Sort by title or recent.", "sort")
             };
-            (string, object?)[] args = [("lib", library), ("q", q?.Trim() ?? ""), ("folder", folder ?? ""), ("owner", owner ?? ""), ("record", record ?? "")];
+            (string, object?)[] args = [("lib", library), ("q", q?.Trim() ?? ""), ("folder", folder ?? ""), ("owner", owner ?? ""), ("record", record ?? ""), ("missing", missing)];
             string Entries(bool filtered) => """
                 WITH entries AS (
                   SELECT 'video' AS kind,v.id,v.title,v.owner,v.locked,CAST(strftime('%s',v.createdAt) AS INTEGER) AS added,
@@ -228,6 +241,8 @@ static class AdminCatalog
                    AND ($folder='' OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id AND f.folder=$folder))
                    AND ($owner='' OR ($owner='none' AND v.owner IS NULL) OR v.owner=$owner)
                    AND ($record='' OR EXISTS(SELECT 1 FROM associations a WHERE a.video=v.id AND a.record=$record) OR json_extract(v.data,'$.sourceId')=$record)
+                   AND ($missing='' OR ($missing='source' AND json_extract(v.data,'$.sourceId') IS NULL)
+                     OR ($missing<>'source' AND NOT EXISTS(SELECT 1 FROM associations a JOIN records r ON r.id=a.record WHERE a.video=v.id AND r.kind=$missing)))
                 """ : "") + """
                   UNION ALL
                   SELECT 'file',f.id,
@@ -235,12 +250,18 @@ static class AdminCatalog
                   FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.video IS NULL
                 """ + (filtered ? """
                    AND ($q='' OR instr(lower(f.rel||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0)
-                   AND ($folder='' OR f.folder=$folder) AND $owner='' AND $record=''
+                   AND ($folder='' OR f.folder=$folder) AND $owner='' AND $record='' AND $missing=''
                 """ : "") + ")";
+            if (ids == true)
+            {
+                var all = db.Rows(Entries(true) + " SELECT id FROM entries WHERE " + kindFilter + " ORDER BY " + order + " LIMIT 10001", args).Select(r => r["id"]).ToList();
+                if (all.Count > 10000) throw new ApiError(400, "too_many", "More than 10,000 entries match. Narrow the filters first.", "ids");
+                return Results.Json(new { ids = all, total = all.Count });
+            }
             var summary = db.Rows(Entries(false) + """
                 SELECT count(*) AS total,coalesce(sum(kind='video'),0) AS videos,coalesce(sum(kind='file'),0) AS unassigned,
                 coalesce(sum(kind='video' AND locked),0) AS locked,coalesce(sum(kind='video' AND owner IS NULL),0) AS unowned,
-                coalesce(sum(availableVersions=0),0) AS unavailable FROM entries
+                coalesce(sum(availableVersions=0),0) AS unavailable,coalesce(sum(kind='video' AND availableVersions=0),0) AS unplayable FROM entries
                 """, ("lib", library))[0];
             int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
             var total = (long)db.Rows(Entries(true) + " SELECT count(*) AS n FROM entries WHERE " + kindFilter, args)[0]["n"]!;
@@ -264,6 +285,16 @@ static class AdminCatalog
                 SELECT v.value AS video,coalesce((SELECT preview FROM covers WHERE video=v.value),
                   (SELECT id FROM previews WHERE video=v.value ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS cover FROM json_each($videos) v
                 """, ("videos", videoIds)).ToDictionary(r => (string)r["video"]!, r => r["cover"]);
+            // Studios, people, tags and the other links of the listed videos, so the list shows them in columns.
+            var links = db.Rows("""
+                SELECT a.video,r.id,r.kind,nullif(a.role,'') AS role,json_extract(r.data,'$.name') AS name FROM associations a JOIN records r ON r.id=a.record
+                WHERE a.video IN(SELECT value FROM json_each($videos))
+                ORDER BY r.kind,a.role,a.sortOrder IS NULL,a.sortOrder,json_extract(r.data,'$.name') COLLATE NOCASE
+                """, ("videos", videoIds)).ToLookup(r => (string)r["video"]!, r => new { id = r["id"], kind = r["kind"], role = r["role"], name = r["name"] });
+            var sources = db.Rows("""
+                SELECT v.id AS video,s.id,json_extract(s.data,'$.name') AS name FROM videos v JOIN records s ON s.id=json_extract(v.data,'$.sourceId')
+                WHERE v.id IN(SELECT value FROM json_each($videos))
+                """, ("videos", videoIds)).ToDictionary(r => (string)r["video"]!, r => new { id = r["id"], name = r["name"] });
             var result = items.Select(item =>
             {
                 var id = (string)item["id"]!;
@@ -283,6 +314,7 @@ static class AdminCatalog
                     kind = "video", id, title = item["title"], owner = Ownership.Owner(db, (string?)item["owner"]), locked = (long)item["locked"]! != 0,
                     coverId = covers.GetValueOrDefault(id), availableVersions = item["availableVersions"],
                     durationMs = own.Select(v => v["durationMs"] as long?).Max(),
+                    links = links[id].ToArray(), source = sources.GetValueOrDefault(id),
                     versions = own.Select(v => new
                     {
                         id = v["id"], relativePath = v["relativePath"], versionLabel = v["versionLabel"], available = v["available"],
@@ -419,6 +451,99 @@ static class AdminCatalog
             return Results.NoContent();
         });
 
+        // Changes many videos at once: replaces, adds and removes links, sets or clears the source, and locks or
+        // unlocks them. Like every admin edit it keeps the owners; "locked" states the lock afterwards (left out: unchanged).
+        app.MapPost(root + "/videos/bulk", (HttpContext ctx, string library, JsonObject body) =>
+        {
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            foreach (var (key, _) in body)
+                if (key is not ("videoIds" or "add" or "remove" or "replace" or "sourceId" or "newSource" or "locked")) throw Invalid(key, "Unknown field for this request.");
+            var ids = Texts(body["videoIds"], "videoIds");
+            if (ids.Count == 0) throw Invalid("videoIds", "Select at least one video.");
+            if (ids.Count > 10000) throw Invalid("videoIds", "Change at most 10,000 videos at once.");
+            var selection = JsonSerializer.Serialize(ids);
+            if ((long)db.Rows("SELECT count(*) AS n FROM videos WHERE library=$lib AND id IN(SELECT value FROM json_each($ids))", ("lib", library), ("ids", selection))[0]["n"]! != ids.Count)
+                throw new ApiError(409, "unknown_video", "Some of the selected videos no longer exist. Refresh and try again.", "videoIds");
+            var changes = 0;
+
+            foreach (var kind in Texts(body["replace"], "replace"))
+            {
+                if (!LinkKinds.Contains(kind)) throw Invalid("replace", "Choose people, studios, genres, tags or categories.");
+                db.Run("DELETE FROM associations WHERE video IN(SELECT value FROM json_each($ids)) AND record IN(SELECT id FROM records WHERE library=$lib AND kind=$kind)",
+                    ("ids", selection), ("lib", library), ("kind", kind));
+                changes++;
+            }
+            var index = 0;
+            if (body["remove"] is not (null or JsonArray)) throw Invalid("remove", "Use a list of links.");
+            foreach (var node in body["remove"] as JsonArray ?? [])
+            {
+                var field = "remove[" + index++ + "]";
+                if (node is not JsonObject link || JsonFields.Text(link["recordId"], field + ".recordId") is not { } record) throw Invalid(field, "Give the record ID.");
+                var role = JsonFields.Text(link["role"], field + ".role");
+                db.Run("DELETE FROM associations WHERE video IN(SELECT value FROM json_each($ids)) AND record=$record AND ($role IS NULL OR role=$role)",
+                    ("ids", selection), ("record", record), ("role", role));
+                changes++;
+            }
+            index = 0;
+            if (body["add"] is not (null or JsonArray)) throw Invalid("add", "Use a list of links.");
+            foreach (var node in body["add"] as JsonArray ?? [])
+            {
+                var field = "add[" + index++ + "]";
+                if (node is not JsonObject link) throw Invalid(field, "Each link is an object.");
+                var role = JsonFields.Text(link["role"], field + ".role");
+                string id, kind;
+                if (JsonFields.Text(link["recordId"], field + ".recordId") is { } recordId)
+                {
+                    id = recordId;
+                    kind = (string?)db.Rows("SELECT kind FROM records WHERE library=$lib AND id=$id", ("lib", library), ("id", id)).FirstOrDefault()?["kind"]
+                        ?? throw new ApiError(400, "invalid_target", "Select a record in this library.", field);
+                    if (!LinkKinds.Contains(kind)) throw new ApiError(400, "invalid_target", "A source is set with sourceId.", field);
+                }
+                else
+                {
+                    kind = JsonFields.Text(link["kind"], field + ".kind") ?? throw Invalid(field, "Give a record ID, or a kind and a name.");
+                    if (!LinkKinds.Contains(kind)) throw Invalid(field + ".kind", "Choose people, studios, genres, tags or categories.");
+                    var name = Access.Name(JsonFields.Text(link["name"], field + ".name"), field + ".name");
+                    id = Record(db, library, kind, name, kind == "people" ? null : name);
+                }
+                if (kind == "people" ? role is not ("Actor" or "Director") : role != null)
+                    throw new ApiError(400, "invalid_role", kind == "people" ? "A person credit requires Actor or Director." : "Only people have a role.", field + ".role");
+                // New credits go to the end of each video's list for the role.
+                db.Run("""
+                    INSERT OR IGNORE INTO associations(video,record,role,sortOrder)
+                    SELECT s.value,$record,$role,CASE WHEN $role='' THEN NULL ELSE (SELECT coalesce(max(a.sortOrder),-1)+1 FROM associations a WHERE a.video=s.value AND a.role=$role) END
+                    FROM json_each($ids) s
+                    """, ("ids", selection), ("record", id), ("role", role ?? ""));
+                changes++;
+            }
+            if (JsonFields.Text(body["newSource"], "newSource") is { } sourceName)
+            {
+                if (body["sourceId"] != null) throw Invalid("newSource", "Choose an existing source or name a new one, not both.");
+                var name = Access.Name(sourceName, "newSource");
+                body["sourceId"] = Record(db, library, "sources", name, name);
+            }
+            if (body.ContainsKey("sourceId"))
+            {
+                var source = JsonFields.Text(body["sourceId"], "sourceId");
+                if (source != null && db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='sources' AND id=$id", ("lib", library), ("id", source)).Count == 0)
+                    throw new ApiError(400, "invalid_target", "Select a source in this library.", "sourceId");
+                db.Run("UPDATE videos SET data=CASE WHEN $source IS NULL THEN json_remove(data,'$.sourceId') ELSE json_set(data,'$.sourceId',$source) END WHERE id IN(SELECT value FROM json_each($ids))",
+                    ("ids", selection), ("source", source));
+                changes++;
+            }
+            if (JsonFields.Boolean(body["locked"], "locked") is { } locked)
+            {
+                db.Run("UPDATE videos SET locked=$locked WHERE id IN(SELECT value FROM json_each($ids))", ("ids", selection), ("locked", locked));
+                changes++;
+            }
+            if (changes == 0) throw Invalid("videoIds", "Choose a change for the selected videos.");
+            db.Run("UPDATE videos SET revision=revision+1 WHERE id IN(SELECT value FROM json_each($ids))", ("ids", selection));
+            tx.Commit();
+            return Results.Json(new { changed = ids.Count });
+        });
+
         // Shared records: people, studios, sources, genres, tags and categories.
         const string records = root + "/records/{kind}";
         app.MapGet(records, (HttpContext ctx, string library, string kind, string? q, string? parent, int? offset, int? limit) =>
@@ -517,6 +642,68 @@ static class AdminCatalog
             tx.Commit();
             foreach (var portrait in portraits) Artwork.Delete(portrait);
             return Results.NoContent();
+        });
+
+        // Deletes several records, or merges them into one of them: {"action":"delete"|"merge","ids":[...],"targetId":...}.
+        // A merge moves every link, credit, source, studio owner and subcategory to the target, then deletes the others.
+        app.MapPost(records + "/bulk", (HttpContext ctx, string library, string kind, JsonObject body) =>
+        {
+            Metadata.Kind(kind);
+            using var db = store.Open();
+            Authorize(ctx, db, library);
+            using var tx = db.BeginTransaction();
+            foreach (var (key, _) in body)
+                if (key is not ("action" or "ids" or "targetId")) throw Invalid(key, "Unknown field for this request.");
+            var action = JsonFields.Text(body["action"], "action");
+            if (action is not ("delete" or "merge")) throw Invalid("action", "Choose delete or merge.");
+            var ids = Texts(body["ids"], "ids");
+            if (ids.Count == 0) throw Invalid("ids", "Select at least one record.");
+            if (ids.Count > 1000) throw Invalid("ids", "Select at most 1,000 records at once.");
+            var rows = ids.Select(id => db.Rows("SELECT * FROM records WHERE library=$lib AND kind=$kind AND id=$id", ("lib", library), ("kind", kind), ("id", id)).FirstOrDefault()
+                ?? throw new ApiError(409, "record_missing", "Some of the selected records no longer exist. Refresh and try again.", "ids")).ToList();
+            string? Parent(Dictionary<string, object?> row) => (string?)JsonNode.Parse((string)row["data"]!)?["parentId"];
+            var portraits = new List<string>();
+            if (action == "delete")
+            {
+                // Subcategories first, so that a main category selected together with its subcategories can go too.
+                foreach (var row in rows.OrderBy(r => Parent(r) == null))
+                    portraits.AddRange(Metadata.Remove(db, library, (string)row["id"]!));
+            }
+            else
+            {
+                var target = JsonFields.Text(body["targetId"], "targetId") ?? throw Invalid("targetId", "Choose the record to keep.");
+                if (!ids.Contains(target)) throw Invalid("targetId", "Keep one of the selected records.");
+                if (ids.Count < 2) throw Invalid("ids", "Select at least two records to merge.");
+                var others = rows.Where(r => (string)r["id"]! != target).ToList();
+                var otherIds = JsonSerializer.Serialize(others.Select(r => r["id"]));
+                if (kind == "categories")
+                {
+                    // Categories have one level of subcategories: the target keeps it that way.
+                    var parent = Parent(rows.First(r => (string)r["id"]! == target));
+                    var children = db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND id<>$target AND json_extract(data,'$.parentId') IN(SELECT value FROM json_each($others))",
+                        ("lib", library), ("target", target), ("others", otherIds)).Count > 0;
+                    if (parent != null && others.Any(r => (string)r["id"]! == parent))
+                        db.Run("UPDATE records SET data=json_remove(data,'$.parentId') WHERE id=$id", ("id", target));
+                    else if (parent != null && children)
+                        throw new ApiError(409, "category_has_children", "Merge main categories into a main category, or move their subcategories first.", "targetId");
+                }
+                foreach (var other in others)
+                {
+                    var id = (string)other["id"]!;
+                    db.Run("""
+                        INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$target,role,sortOrder FROM associations WHERE record=$id;
+                        UPDATE videos SET data=json_set(data,'$.sourceId',$target),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
+                        UPDATE records SET data=json_set(data,'$.ownerPersonId',$target),revision=revision+1 WHERE library=$lib AND kind='studios' AND json_extract(data,'$.ownerPersonId')=$id;
+                        UPDATE records SET data=json_set(data,'$.parentId',$target),revision=revision+1 WHERE library=$lib AND kind='categories' AND id<>$target AND json_extract(data,'$.parentId')=$id;
+                        UPDATE portraits SET person=$target WHERE person=$id AND NOT EXISTS(SELECT 1 FROM portraits WHERE person=$target);
+                        """, ("lib", library), ("id", id), ("target", target));
+                    portraits.AddRange(Metadata.Remove(db, library, id));
+                }
+                db.Run("UPDATE records SET revision=revision+1 WHERE id=$id", ("id", target));
+            }
+            tx.Commit();
+            foreach (var portrait in portraits) Artwork.Delete(portrait);
+            return Results.Json(new { changed = ids.Count });
         });
     }
 }
