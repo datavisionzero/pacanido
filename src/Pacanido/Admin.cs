@@ -39,7 +39,8 @@ static class Admin
         app.MapPost("/admin/logout", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            db.Run("DELETE FROM sessions WHERE token=$token", ("token", Access.Credential(ctx)));
+            // The phone code this session issued ends with it.
+            db.Run("DELETE FROM pairing WHERE code='phone:'||(SELECT id FROM sessions WHERE token=$token); DELETE FROM sessions WHERE token=$token", ("token", Access.Credential(ctx)));
             ctx.Response.Cookies.Delete("pacanido", new CookieOptions { Path = "/admin" });
             return Results.NoContent();
         });

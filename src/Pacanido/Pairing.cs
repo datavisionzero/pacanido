@@ -59,7 +59,7 @@ static class Pairing
     {
         app.MapPost("/api/device/phone-code", (HttpContext ctx) => IssuePhoneCode(ctx, store)).RequireRateLimiting(Server.PairingLimit);
         app.MapPost("/admin/device/phone-code", (HttpContext ctx) => IssuePhoneCode(ctx, store)).RequireRateLimiting(Server.PairingLimit);
-        app.MapDelete("/api/device/phone-code", (HttpContext ctx) => RevokePhoneCode(ctx, store));
+        app.MapDelete("/api/device/phone-code", (HttpContext ctx) => RevokePhoneCode(ctx, store)).Produces(StatusCodes.Status204NoContent);
         app.MapDelete("/admin/device/phone-code", (HttpContext ctx) => RevokePhoneCode(ctx, store));
         app.MapPost("/api/device/authorize", async (HttpContext ctx) =>
         {
@@ -95,7 +95,7 @@ static class Pairing
             if (db.Run("UPDATE pairing SET user=$user WHERE code=$code AND expires>$now AND user IS NULL", ("user", user), ("now", Scanner.Now), ("code", Access.Digest(Access.Name(input.UserCode, "userCode").ToUpperInvariant()))) != 1)
                 throw new ApiError(400, "invalid_code", "Device code is invalid or expired.");
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapPost("/api/device/token", async (HttpContext ctx) =>
         {
             Limit(ctx);
@@ -112,12 +112,14 @@ static class Pairing
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var key = Access.Digest(client + "|" + device);
-            var row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now", ("device", key), ("now", Scanner.Now)).FirstOrDefault();
+            // A phone code ends with the session that issued it, however that session ended.
+            const string issuerAlive = "(code NOT LIKE 'phone:%' OR EXISTS(SELECT 1 FROM sessions WHERE id=substr(code,7)))";
+            var row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now AND " + issuerAlive, ("device", key), ("now", Scanner.Now)).FirstOrDefault();
             // A phone code is not bound to a client, so a standard OAuth client may redeem it with any client_id.
             if (row == null && client != "")
             {
                 key = Access.Digest("|" + device);
-                row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now AND code LIKE 'phone:%'", ("device", key), ("now", Scanner.Now)).FirstOrDefault();
+                row = db.Rows("SELECT * FROM pairing WHERE device=$device AND expires>$now AND code LIKE 'phone:%' AND " + issuerAlive, ("device", key), ("now", Scanner.Now)).FirstOrDefault();
             }
             if (row == null) throw new ApiError(400, "expired_token", "Device request expired.");
             if ((long)row["lastPoll"]! > Scanner.Now - 5) throw new ApiError(400, "slow_down", "Wait before polling again.");

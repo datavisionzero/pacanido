@@ -13,6 +13,25 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     const int DiscoveryBatch = 500;
     const long HousekeepingInterval = 6 * 3600, ReconcileInterval = 60;
     static readonly ConcurrentDictionary<string, string> ProcessingFiles = new();
+    // Files that are not picked for processing until the given time: a file that vanished or changed waits for its
+    // folder rescan, and a file with a read error is retried later. Otherwise the same rows would be picked on every
+    // pass and hold up all other processing.
+    static readonly ConcurrentDictionary<string, long> Deferred = new();
+    static readonly ConcurrentDictionary<string, int> ReadFailures = new();
+    const long DeferSeconds = 300;
+    const int ReadAttempts = 3;
+    // A read error, for example during a brief network share outage, is not recorded until it repeats.
+    static bool Transient(string file, Exception ex)
+    {
+        if (ex is not IOException) return false;
+        if (ReadFailures.AddOrUpdate(file, 1, (_, count) => count + 1) >= ReadAttempts)
+        {
+            ReadFailures.TryRemove(file, out _);
+            return false;
+        }
+        Deferred[file] = Now + DeferSeconds;
+        return true;
+    }
     // A file row that nothing refers to yet: no video, no hash and no playback history. When such a file
     // changes, for example while it is still being copied, the row is updated in place. Replacing it would
     // leave a missing row behind for every change.
@@ -48,6 +67,9 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     }
     const long FailedScanDelay = 60;
     readonly ConcurrentDictionary<string, long> retryAfter = new();
+    // A folder whose root could not be listed is scanned again after a short, growing delay instead of
+    // only after the full scan interval, so a brief share outage does not leave it offline for long.
+    readonly ConcurrentDictionary<string, (long At, long Delay)> unreachableRetry = new();
     async Task DiscoverLoop(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
@@ -55,7 +77,11 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             try
             {
                 using var db = store.Open();
-                foreach (var folder in db.Rows("SELECT d.* FROM folders d JOIN libraries l ON d.library=l.id WHERE NOT d.removed AND (lastScan IS NULL OR lastScan <= $now-l.scanInterval)", ("now", Now)))
+                var due = unreachableRetry.Where(entry => entry.Value.At <= Now).Select(entry => entry.Key).ToArray();
+                foreach (var folder in db.Rows("""
+                    SELECT d.*,l.scanInterval AS libraryScanInterval FROM folders d JOIN libraries l ON d.library=l.id
+                    WHERE NOT d.removed AND (lastScan IS NULL OR lastScan <= $now-l.scanInterval OR d.id IN(SELECT value FROM json_each($due)))
+                    """, ("now", Now), ("due", JsonSerializer.Serialize(due))))
                 {
                     var id = (string)folder["id"]!;
                     if (retryAfter.TryGetValue(id, out var retry) && retry > Now) continue;
@@ -63,7 +89,14 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                     // and does not hold up the folders after it.
                     try
                     {
-                        Discover(db, id, (string)folder["path"]!, JsonSerializer.Deserialize<string[]>((string)folder["exclusions"]!)!, (long)folder["generation"]!, stop);
+                        if (Discover(db, id, (string)folder["path"]!, JsonSerializer.Deserialize<string[]>((string)folder["exclusions"]!)!, (long)folder["generation"]!, stop))
+                            unreachableRetry.TryRemove(id, out _);
+                        else
+                        {
+                            var delay = unreachableRetry.TryGetValue(id, out var previous)
+                                ? Math.Min(previous.Delay * 2, Math.Max(FailedScanDelay, (long)folder["libraryScanInterval"]!)) : FailedScanDelay;
+                            unreachableRetry[id] = (Now + delay, delay);
+                        }
                         retryAfter.TryRemove(id, out _);
                     }
                     catch (Exception ex) when (!stop.IsCancellationRequested)
@@ -104,19 +137,26 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 if ((long)worker["paused"]! != 0) { await Task.Delay(1000, stop); continue; }
                 // A batch fills every configured worker; at least 8 files so that one worker still gets a useful batch.
                 var workers = (int)(long)worker["concurrency"]!;
+                foreach (var (deferred, until) in Deferred) if (until <= Now) Deferred.TryRemove(deferred, out _);
                 var jobs = db.Rows("""
                     SELECT f.*, d.path, d.library AS libraryId, l.sha256 AS wantSha FROM files f JOIN folders d ON d.id=f.folder
                     JOIN libraries l ON l.id=d.library WHERE d.reachable AND NOT f.missing AND f.observed <= $before
+                    AND f.id NOT IN(SELECT value FROM json_each($deferred))
                     AND ((analysis IS NULL AND analysisError IS NULL) OR (oshash IS NULL AND hashError IS NULL)
                     OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT $limit
-                    """, ("before", Now - 60), ("limit", Math.Max(8, workers)));
+                    """, ("before", Now - 60), ("deferred", JsonSerializer.Serialize(Deferred.Keys)), ("limit", Math.Max(8, workers)));
                 if (jobs.Count > 0) idle = false;
                 await Parallel.ForEachAsync(jobs, new ParallelOptions { CancellationToken = stop, MaxDegreeOfParallelism = workers }, async (file, token) =>
                 {
                     using var activity = TrackProcessing((string)file["id"]!, (string)file["libraryId"]!);
                     using var connection = store.Open();
                     try { await ProcessFile(connection, file, token); }
-                    // Any failure is recorded against the file. Otherwise one unreadable or unusual
+                    // A read error is retried a few times after a delay before it is recorded.
+                    catch (Exception ex) when (!token.IsCancellationRequested && Transient((string)file["id"]!, ex))
+                    {
+                        log.LogWarning(ex, "Processing deferred for file {File}", file["id"]);
+                    }
+                    // Any other failure is recorded against the file. Otherwise one unreadable or unusual
                     // file would be retried forever and hold up everything queued behind it.
                     catch (Exception ex) when (!token.IsCancellationRequested)
                     {
@@ -133,7 +173,8 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             await Task.Delay(idle ? 5000 : 1000, stop);
         }
     }
-    internal static void Discover(SqliteConnection db, string folder, string root, string[] exclusions, long generation, CancellationToken stop)
+    // Returns false when the folder root could not be listed and the folder was marked unreachable.
+    internal static bool Discover(SqliteConnection db, string folder, string root, string[] exclusions, long generation, CancellationToken stop)
     {
         var scan = Guid.NewGuid().ToString();
         db.Run("UPDATE folders SET activeScan=$scan WHERE id=$id AND generation=$generation", ("id", folder), ("scan", scan), ("generation", generation));
@@ -202,14 +243,14 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 // A file removed while the folder is being listed is simply not part of this scan.
                 if (!info.Exists) continue;
                 batch.Add((Path.GetRelativePath(root, path), info.Length, info.LastWriteTimeUtc.Ticks));
-                if (batch.Count >= DiscoveryBatch && !Flush()) return;
+                if (batch.Count >= DiscoveryBatch && !Flush()) return true;
             }
-            if (!Flush()) return;
+            if (!Flush()) return true;
             // Reading subtitle files can be slow on a network share, so it happens before the write lock.
             var subtitleValidity = Subtitles.Check(subtitles);
             var skippedJson = System.Text.Json.JsonSerializer.Serialize(skipped);
             using var completion = db.BeginTransaction();
-            if (!Current()) return;
+            if (!Current()) return true;
             db.Run("""
                 UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=CASE WHEN $partial THEN lastSuccessfulScan ELSE $now END,activeScan=NULL WHERE id=$folder;
                 UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen<>$scan AND NOT missing
@@ -218,10 +259,12 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 ("separator", Path.DirectorySeparatorChar.ToString()));
             Subtitles.Discover(db, folder, root, subtitles, subtitleValidity, skipped);
             completion.Commit();
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             db.Run("UPDATE folders SET reachable=0,lastScan=$now,activeScan=NULL WHERE id=$folder AND generation=$generation", ("now", Now), ("folder", folder), ("generation", generation));
+            return false;
         }
         finally
         {
@@ -277,49 +320,98 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             })
         });
     }
+    static async Task<(string? Analysis, string? Error)> Probe(string path, CancellationToken stop)
+    {
+        var start = new ProcessStartInfo("ffprobe") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-of", "json", path }) start.ArgumentList.Add(arg);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using var process = Process.Start(start)!;
+        using var cancel = deadline.Token.Register(() => { if (!process.HasExited) process.Kill(true); });
+        var stderr = process.StandardError.ReadToEndAsync(stop);
+        var output = await process.StandardOutput.ReadToEndAsync(stop);
+        await process.WaitForExitAsync(stop);
+        await stderr;
+        if (process.ExitCode != 0) return (null, "analysis_failed");
+        try { var analysis = Analyze(output, out var reason); return (analysis, reason); }
+        catch (JsonException) { return (null, "analysis_failed"); }
+    }
     static async Task ProcessFile(SqliteConnection db, Dictionary<string, object?> row, CancellationToken stop)
     {
+        var id = (string)row["id"]!;
         var path = Path.Combine((string)row["path"]!, (string)row["rel"]!);
         var info = new FileInfo(path);
         if (!info.Exists || !SafePath(path) || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!)
         {
             // A file that is still growing is rechecked on its own; anything else needs the folder rescanned.
             if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files SET {Changed} WHERE id=$id AND NOT missing AND {Unreferenced}",
-                ("id", row["id"]), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
+                ("id", id), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
+            {
                 db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
+                // The row keeps its pending steps until the rescan; meanwhile it must not be picked on every pass.
+                Deferred[id] = Now + DeferSeconds;
+            }
             return;
         }
+        // Each step records only its own failure, and a completed step is kept when a later one fails.
         object? analysis = row["analysis"], error = row["analysisError"], hash = row["oshash"], hashError = row["hashError"], sha = row["sha256"];
+        string? shaError = null;
+        // A read error is only recorded once it repeats; until then the step is retried after a delay.
+        IOException? readError = null;
+        bool hashRead = false, shaRead = false;
         if (analysis == null && error == null)
+            try { (analysis, error) = await Probe(path, stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { error = ex.GetType().Name; }
+        var wantHash = hash == null && hashError == null;
+        var wantSha = sha == null && row["shaError"] == null && (long)row["wantSha"]! != 0;
+        if (wantHash || wantSha)
         {
-            var start = new ProcessStartInfo("ffprobe") { RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file", "-show_format", "-show_streams", "-of", "json", path }) start.ArgumentList.Add(arg);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
-            deadline.CancelAfter(TimeSpan.FromMinutes(2));
-            using var process = Process.Start(start)!;
-            using var cancel = deadline.Token.Register(() => { if (!process.HasExited) process.Kill(true); });
-            var stderr = process.StandardError.ReadToEndAsync(stop);
-            var output = await process.StandardOutput.ReadToEndAsync(stop);
-            await process.WaitForExitAsync(stop);
-            await stderr;
-            if (process.ExitCode != 0) error = "analysis_failed";
-            else
+            FileStream? stream = null;
+            try { stream = File.OpenRead(path); }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
             {
-                try { analysis = Analyze(output, out var reason); error = reason; }
-                catch (JsonException) { error = "analysis_failed"; }
+                if (wantHash) hashError = ex.GetType().Name;
+                if (wantSha) shaError = ex.GetType().Name;
+                if (ex is IOException io) { readError = io; hashRead = wantHash; shaRead = wantSha; }
             }
+            if (stream != null)
+                using (stream)
+                {
+                    if (wantHash)
+                        try { hash = OsHash(stream); }
+                        catch (InvalidDataException) { hashError = "file_too_small"; }
+                        catch (Exception ex) when (!stop.IsCancellationRequested)
+                        {
+                            hashError = ex.GetType().Name;
+                            if (ex is IOException io) { readError ??= io; hashRead = true; }
+                        }
+                    if (wantSha)
+                        try
+                        {
+                            stream.Position = 0;
+                            sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, stop));
+                        }
+                        catch (Exception ex) when (!stop.IsCancellationRequested)
+                        {
+                            shaError = ex.GetType().Name;
+                            if (ex is IOException io) { readError ??= io; shaRead = true; }
+                        }
+                }
         }
-        using var stream = File.OpenRead(path);
-        if (hash == null && hashError == null)
-            try { hash = OsHash(stream); } catch (InvalidDataException) { hashError = "file_too_small"; }
-        if (sha == null && row["shaError"] == null && (long)row["wantSha"]! != 0)
+        if (readError == null) ReadFailures.TryRemove(id, out _);
+        else if (Transient(id, readError))
         {
-            stream.Position = 0;
-            sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, stop));
+            if (hashRead) hashError = null;
+            if (shaRead) shaError = null;
         }
         info.Refresh();
         if (!info.Exists || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!) return;
-        db.Run("UPDATE files SET analysis=$analysis,analysisError=$error,oshash=$hash,hashError=$hashError,sha256=$sha,revision=revision+1 WHERE id=$id",
-            ("id", row["id"]), ("analysis", analysis), ("error", error), ("hash", hash), ("hashError", hashError), ("sha", sha));
+        // The moved-file match is decided in the same commit that publishes the digest. Otherwise plugin matching
+        // could give the file a new video before the next Reconcile pass, and the move would never be recognized.
+        using var tx = db.BeginTransaction();
+        db.Run("UPDATE files SET analysis=$analysis,analysisError=$error,oshash=$hash,hashError=$hashError,sha256=$sha,shaError=coalesce($shaError,shaError),revision=revision+1 WHERE id=$id",
+            ("id", id), ("analysis", analysis), ("error", error), ("hash", hash), ("hashError", hashError), ("sha", sha), ("shaError", shaError));
+        if (sha != null && row["sha256"] == null) Processing.ReconcileFile(db, id);
+        tx.Commit();
     }
 }

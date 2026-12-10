@@ -2,6 +2,8 @@ const el = id => document.getElementById(id);
 const status = document.querySelector('[role=status]');
 const video = document.querySelector('video');
 let token, playback, intervalStart, lastPosition=0, username, serverId, selectionKey, activeFile, preferences, recoveredAt=0;
+// The server's duration of the active file, which bounds the positions it accepts.
+let activeDurationMs=Infinity;
 // The audio and subtitle choice in effect as JSON, so that only changes by the viewer are saved;
 // null while a source loads and the browser applies its own default tracks.
 let trackState=null, audioChoice=null;
@@ -103,7 +105,10 @@ async function versions(id,resumeFile) {
     });
     if(available.length)el('versions').value=(supported||available[0]).id;
   }
-  Array.from(el('versions').options).forEach((option,i)=>{option.disabled=files[i]?.availability!=='available';});
+  Array.from(el('versions').options).forEach((option,i)=>{
+    option.disabled=files[i]?.availability!=='available';
+    if(files[i]?.durationMs>0)option.dataset.durationMs=files[i].durationMs;
+  });
   el('play').disabled = !files.some(file=>file.availability==='available');
 }
 async function signIn(credentials, discovery) {
@@ -146,7 +151,8 @@ el('demo-login').onclick=action(()=>enterPlayer());
 async function save() {
   if(!playback || !Number.isFinite(video.currentTime)) return;
   // The server rejects positions past the end, which `ended` can report by a few milliseconds.
-  const limit=Number.isFinite(video.duration)?Math.floor(video.duration*1000):Infinity;
+  // The browser's duration can also exceed the one the server measured for the file.
+  const limit=Math.min(Number.isFinite(video.duration)?Math.floor(video.duration*1000):Infinity,activeDurationMs);
   const position=Math.min(Math.round(video.currentTime*1000),limit);
   const end=Math.min(video.seeking?lastPosition:position,limit);
   const intervals=intervalStart!=null && end>intervalStart?[{startMs:intervalStart,endMs:end}]:[];
@@ -183,6 +189,7 @@ video.textTracks.onchange=saveChoice;
 if(video.audioTracks) video.audioTracks.onchange=saveChoice;
 async function startPlayback() {
   const selectedFile=prefix()+'/files/'+el('versions').value;
+  const selectedDurationMs=Number(el('versions').selectedOptions[0]?.dataset.durationMs)||Infinity;
   if(selectedFile===activeFile && video.hasAttribute('src') && !video.error){
     // A pending metadata handler will seek to the saved position and start playback.
     if(playback && video.paused)await play();
@@ -211,6 +218,7 @@ async function startPlayback() {
   }
   playback=null;
   activeFile=selectedFile;
+  activeDurationMs=selectedDurationMs;
   video.src = current.url;
   video.hidden = false;
   video.onloadedmetadata = action(async () => {
@@ -218,7 +226,10 @@ async function startPlayback() {
     const chosen=audio.find(t=>t.id===choice.audio)||audio.find(t=>t.language===preferences.audioLanguage && t.enabled)||
       audio.find(t=>t.language===preferences.audioLanguage)||audio.find(t=>t.enabled)||audio[0];
     selectAudio(chosen?.id);
-    video.currentTime = current.positionMs/1000 >= video.duration ? 0 : current.positionMs/1000;
+    // A position saved at or within a second of the end, in the units save() reports, means the
+    // video was watched to the end; start it again from the beginning.
+    const endMs=Math.min(Number.isFinite(video.duration)?Math.floor(video.duration*1000):Infinity,activeDurationMs);
+    video.currentTime = current.positionMs >= endMs-1000 ? 0 : current.positionMs/1000;
     playback = current;
     trackState=JSON.stringify({audio:chosen?.id??choice.audio??null,subtitle:selected?.url?selected.id:'off'});
     await play();

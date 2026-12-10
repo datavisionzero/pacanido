@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Action,Badge,Button,Glyph} from './actions.jsx';
 import {LibraryFiles} from './files.jsx';
-import {request,catalogHash,rememberList,saveScroll,takeScroll,kinds,count,plural,duration,resolution,size,directory} from './catalog-model.jsx';
+import {request,takeFlash,catalogHash,rememberList,saveScroll,takeScroll,kinds,count,plural,duration,resolution,size,directory} from './catalog-model.jsx';
 import {Thumb} from './catalog-controls.jsx';
 import {VideoView,FileView} from './catalog-video.jsx';
 import {VideoEditor} from './catalog-editor.jsx';
@@ -49,19 +49,34 @@ function CatalogNav({lib,current}){
 
 /** Search, filters and page of a list, kept in the address so that returning to the list restores them. */
 function useListState(lib,view,query,defaults,allowed={}){
-  const [state,setState]=useState(()=>{
-    const params=new URLSearchParams(query);
-    // Values a list does not offer, such as filters of older addresses, fall back to the default.
+  // Values a list does not offer, such as filters of older addresses, fall back to the default.
+  const parse=text=>{
+    const params=new URLSearchParams(text);
     return Object.fromEntries(Object.entries(defaults).map(([key,value])=>{const given=params.get(key)??value;return [key,allowed[key]&&!allowed[key].includes(given)?value:given];}));
-  });
+  };
+  const [state,setState]=useState(()=>parse(query));
   const [search,setSearch]=useState(state.q);
   useEffect(()=>{if(search.trim()===state.q)return;const timer=setTimeout(()=>setState(s=>({...s,q:search.trim(),offset:'0'})),250);return ()=>clearTimeout(timer);},[search,state.q]);
+  const base=catalogHash(lib,...(view?[view]:[]));
   const params=new URLSearchParams(Object.entries(state).filter(([key,value])=>value!==defaults[key]));
-  const text=params.toString(),hash=catalogHash(lib,...(view?[view]:[]))+(text?'?'+text:'');
+  const text=params.toString(),hash=base+(text?'?'+text:'');
   useEffect(()=>{
     if(location.hash!==hash)history.replaceState(history.state,'',hash);
     rememberList(lib,view,hash);
   },[hash]);
+  // Filter changes replace the address without a hashchange, so the console's route keeps the address the list was
+  // opened with. Following a link to this list, such as its entry in the catalog nav, then changes nothing there:
+  // take the search, filters and page from the new address here.
+  useEffect(()=>{
+    const sync=()=>{
+      const [path,text='']=location.hash.split('?');
+      if(path!==base)return;
+      const next=parse(text);
+      setState(s=>JSON.stringify(s)===JSON.stringify(next)?s:next);setSearch(next.q);
+    };
+    window.addEventListener('hashchange',sync);
+    return ()=>window.removeEventListener('hashchange',sync);
+  },[base]);
   const set=changes=>setState(s=>({...s,offset:'0',...changes}));
   return {state,set,search,setSearch,hash};
 }
@@ -79,6 +94,19 @@ function useList(load,deps,hash){
   },[...deps,revision]);
   return {data,loading,error,reload:()=>setRevision(r=>r+1)};
 }
+
+/**
+ * Moves to the last page that still has rows when a page comes back empty, such as after a bulk change or delete
+ * removed every row of the last page.
+ */
+function useOffsetClamp(data,state,set){
+  useEffect(()=>{
+    if(data&&!data.items.length&&data.total>0&&Number(state.offset)>0)set({offset:String(Math.floor((data.total-1)/pageSize)*pageSize)});
+  },[data]);
+}
+
+/** A message the previous page left for this list, such as after deleting a record. */
+const flashed=()=>{const text=takeFlash();return text?{text}:null;};
 
 /** Selected rows of a list, kept across pages and filters until cleared. Values are the rows, or true when only the ID is known. */
 function useSelection(){
@@ -129,7 +157,8 @@ function VideoList({lib,query}){
   const {state,set,search,setSearch,hash}=useListState(lib,'',query,{q:'',filter:'videos',missing:'',folder:'',owner:'',record:'',sort:'title',offset:'0'},
     {filter:videoFilters.map(([value])=>value),missing:missingOptions.map(([value])=>value)});
   const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/catalog?'+new URLSearchParams({...state,limit:String(pageSize)})),[lib,JSON.stringify(state)],hash);
-  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(null),[selectingAll,setSelectingAll]=useState(false),[working,setWorking]=useState(false);
+  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(flashed),[selectingAll,setSelectingAll]=useState(false),[working,setWorking]=useState(false);
+  useOffsetClamp(data,state,set);
   const summary=data?.summary,items=data?.items||[];
   const rows=items.map(entry=>[entry.id,true]);
   const filtered=state.q||state.folder||state.owner||state.record||state.missing||state.filter!=='videos';
@@ -197,7 +226,7 @@ function VideoRow({lib,entry,selected,toggle}){
     <th scope="row"><a className="row-link" href={catalogHash(lib,'video',entry.id)} onClick={saveScroll}>
       <Thumb lib={lib} image={entry.coverId}/>
       <span className="entry-text"><strong>{entry.title}</strong><small>{facts.join(' · ')}</small>
-        {(entry.locked||entry.availableVersions===0)&&<span className="entry-badges">{entry.locked&&<Badge tone="accent">Locked</Badge>}{entry.availableVersions===0&&<Badge tone="warn">Not playable</Badge>}</span>}</span>
+        {(entry.locked||entry.playableVersions===0)&&<span className="entry-badges">{entry.locked&&<Badge tone="accent">Locked</Badge>}{entry.playableVersions===0&&<Badge tone="warn">Not playable</Badge>}</span>}</span>
     </a></th>
     <td data-label="Studio"><Names items={linkNames(entry,'studios')} max={2}/></td>
     <td data-label="People"><Names items={linkNames(entry,'people')}/></td>
@@ -210,6 +239,7 @@ function VideoRow({lib,entry,selected,toggle}){
 function FileInbox({lib,query}){
   const {state,set,search,setSearch,hash}=useListState(lib,'unassigned',query,{q:'',folder:'',sort:'title',offset:'0'});
   const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/catalog?'+new URLSearchParams({...state,filter:'unassigned',limit:String(pageSize)})),[lib,JSON.stringify(state)],hash);
+  useOffsetClamp(data,state,set);
   return <>
     <div className="heading record-heading"><div><h2>Without video</h2><p className="hint">Files no plugin recognized yet. Open one to create a video for it or add it to an existing video as a version.</p></div></div>
     <div className="file-toolbar catalog-toolbar inbox-toolbar">
@@ -248,7 +278,8 @@ const recordHints={people:'People credited in videos, shared across the library.
 function RecordList({lib,kind,query}){
   const {state,set,search,setSearch,hash}=useListState(lib,kind,query,{q:'',offset:'0'});
   const {data,loading,error,reload}=useList(()=>request('libraries/'+lib+'/records/'+kind+'?'+new URLSearchParams({...state,limit:String(pageSize)})),[lib,kind,JSON.stringify(state)],hash);
-  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(null);
+  const selection=useSelection(),[dialog,setDialog]=useState(null),[message,setMessage]=useState(flashed);
+  useOffsetClamp(data,state,set);
   const k=kinds[kind],many=kind==='people'?'people':k.plural.toLowerCase();
   const detail=record=>kind==='categories'?record.relatedName&&'in '+record.relatedName:kind==='studios'?record.relatedName&&'Owner: '+record.relatedName:record.handle&&'@'+record.handle;
   const rows=(data?.items||[]).map(record=>[record.id,record]);

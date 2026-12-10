@@ -240,7 +240,7 @@ static class Metadata
             tx.Commit();
             foreach (var portrait in portraits) Artwork.Delete(portrait);
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 
     /// <summary>

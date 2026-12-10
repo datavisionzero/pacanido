@@ -4,9 +4,13 @@ using Microsoft.Data.Sqlite;
 
 static class VideoMetadata
 {
-    public static JsonObject Validate(SqliteConnection db, string library, JsonObject body, JsonObject fields)
+    /// <summary>
+    /// Applies <paramref name="body"/> to <paramref name="fields"/>. Codes that equal the stored value stay allowed
+    /// even when deprecated; <paramref name="stored"/> is the stored data when <paramref name="fields"/> starts empty.
+    /// </summary>
+    public static JsonObject Validate(SqliteConnection db, string library, JsonObject body, JsonObject fields, JsonObject? stored = null)
     {
-        Profiles.CheckCodes(db, library, "videos", body, fields);
+        Profiles.CheckCodes(db, library, "videos", body, stored ?? fields);
         foreach (var (key, node) in body)
         {
             if (key is "files" or "locked" or "takeover") continue;
@@ -76,12 +80,13 @@ static class VideoMetadata
             Validate(db, library, body, fields);
             // Like record edits: a dry run reports validity, and a real edit returns the new ETag for the next If-Match.
             if (validateOnly == true) return Results.Ok(new { valid = true });
+            Ownership.EndHandover(db, id, provider);
             db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data,owner=$owner,locked=coalesce($locked,locked) WHERE id=$id",
                 ("id", id), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()), ("owner", provider), ("locked", locked));
             tx.Commit();
             ctx.Response.Headers.ETag = "\"" + ((long)row["revision"]! + 1) + "\"";
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status200OK).Produces(StatusCodes.Status204NoContent);
         app.MapMethods(root + "/associations/{record}", ["PUT", "DELETE"], (HttpContext ctx, string library, string id, string record, string? role, int? sortOrder) =>
         {
             using var db = store.Open();
@@ -101,6 +106,6 @@ static class VideoMetadata
             tx.Commit();
             ctx.Response.Headers.ETag = "\"" + revision + "\"";
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 }

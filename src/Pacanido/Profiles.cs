@@ -57,8 +57,11 @@ static class Profiles
                 {
                     if (definition is not JsonObject table) throw new ApiError(400, "invalid_profile", "Expected a code table.", field);
                     foreach (var (code, details) in table)
-                        if (!int.TryParse(code, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out _) || details is not JsonObject obj || obj["meaning"] is not JsonValue v || !v.TryGetValue<string>(out _))
-                            throw new ApiError(400, "invalid_profile", "Each numeric code needs a meaning.", field + "." + code);
+                        // Values are looked up by their JSON form, so a code key must be written the same way ("1", not "01" or "+1").
+                        if (!int.TryParse(code, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                            || parsed.ToString(System.Globalization.CultureInfo.InvariantCulture) != code
+                            || details is not JsonObject obj || obj["meaning"] is not JsonValue v || !v.TryGetValue<string>(out _))
+                            throw new ApiError(400, "invalid_profile", "Each code is a plain integer such as 1 or -2 and needs a meaning.", field + "." + code);
                 }
                 else if (definition is not JsonValue label || !label.TryGetValue<string>(out _))
                     throw new ApiError(400, "invalid_profile", "Provide a text label or source system.", field);
@@ -68,8 +71,13 @@ static class Profiles
             if (!JsonNode.DeepEquals(next["externalIds"]?[field], old)) throw new ApiError(409, "incompatible_profile", "External ID sources are permanent.", field);
         foreach (var (field, table) in previous?["codes"]?.AsObject() ?? [])
             foreach (var (key, old) in table!.AsObject())
-                if (!JsonNode.DeepEquals(next["codes"]?[field]?[key]?["meaning"], old?["meaning"]))
+            {
+                // Revisions from before canonical keys were required may hold "01" or "+1"; the next revision carries such a code as "1".
+                var current = int.TryParse(key, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                    ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : key;
+                if (!JsonNode.DeepEquals(next["codes"]?[field]?[current]?["meaning"], old?["meaning"]))
                     throw new ApiError(409, "incompatible_profile", "Existing codes retain their meaning.", field + "." + key);
+            }
     }
 
     /// <summary>Reads a profile file: <c>{"id","name","description","definition"}</c>.</summary>
@@ -124,8 +132,9 @@ static class Profiles
     }
 
     // Values whose meaning depends on the profile: custom fields, coded fields and external IDs.
+    // The social links (customSocialUrl1-3) are standard fields and mean the same under every profile.
     const string ProfileData = """
-        EXISTS(SELECT 1 FROM json_each(data) j WHERE j.key GLOB 'custom*' OR j.key GLOB 'externalId*' OR j.key IN('genderId','countryId','orientationId'))
+        EXISTS(SELECT 1 FROM json_each(data) j WHERE (j.key GLOB 'custom*' AND j.key NOT GLOB 'customSocialUrl*') OR j.key GLOB 'externalId*' OR j.key IN('genderId','countryId','orientationId'))
         """;
     /// <summary>The number of records in a library that use custom fields, coded fields or external IDs.</summary>
     public static long ProfileDependentRecords(SqliteConnection db, string library) =>
@@ -135,7 +144,8 @@ static class Profiles
     public static bool UsesProfileData(JsonObject document)
     {
         static bool Dependent(JsonNode? item) => item is JsonObject o && o.Any(p => p.Value != null &&
-            (p.Key.StartsWith("custom", StringComparison.Ordinal) || p.Key.StartsWith("externalId", StringComparison.Ordinal) || p.Key is "genderId" or "countryId" or "orientationId"));
+            ((p.Key.StartsWith("custom", StringComparison.Ordinal) && !p.Key.StartsWith("customSocialUrl", StringComparison.Ordinal))
+                || p.Key.StartsWith("externalId", StringComparison.Ordinal) || p.Key is "genderId" or "countryId" or "orientationId"));
         if (Dependent(document["video"])) return true;
         foreach (var kind in new[] { "people", "studios", "sources", "genres", "tags", "categories" })
             if ((document[kind] as JsonArray ?? []).Any(Dependent)) return true;
@@ -205,14 +215,18 @@ static class Profiles
                 throw new ApiError(400, "invalid_field", "Use an http or https URL.", "url");
             using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient();
             client.Timeout = TimeSpan.FromSeconds(20);
+            // The client timeout ends when the headers arrive; this limit also covers reading the body.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
-                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel);
+                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, limit.Token);
                 if (!response.IsSuccessStatusCode) throw new ApiError(502, "profile_unavailable", "The address answered " + (int)response.StatusCode + ".", "url");
-                var bytes = await PluginAdmin.ReadLimited(response, MaxFileSize, cancel) ?? throw new ApiError(413, "profile_too_large", "A profile file has at most 1 MiB.", "url");
-                return Parse(JsonNode.Parse(bytes));
+                var bytes = await PluginAdmin.ReadLimited(response, MaxFileSize, limit.Token) ?? throw new ApiError(413, "profile_too_large", "A profile file has at most 1 MiB.", "url");
+                // The stream overload skips a UTF-8 byte order mark, as uploaded request bodies do.
+                return Parse(JsonNode.Parse(new MemoryStream(bytes)));
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
             {
                 throw new ApiError(502, "profile_unavailable", "The profile could not be downloaded.", "url");
             }

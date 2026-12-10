@@ -20,12 +20,19 @@ args=parser.parse_args()
 token=os.environ["PACANIDO_PROVIDER_KEY"]
 doc=json.loads(args.sidecar.read_text())
 root="/api/provider/libraries/"+args.library
-cached=args.plan_cache is not None and args.plan_cache.exists()
+bindings_input=json.loads(args.bindings.read_text()) if args.bindings else {}
+# Reuse a cached plan only when it was built from the same options; otherwise rebuild and validate again.
+inputs={"acceptMissing":args.accept_missing,"bindings":bindings_input}
+stored=json.loads(args.plan_cache.read_text()) if args.plan_cache is not None and args.plan_cache.exists() else None
+# Caches from earlier versions hold the bare plan. Reuse one built without --bindings so a retry resubmits the exact plan.
+if isinstance(stored,dict) and "inputs" not in stored and "document" in stored and not args.bindings:
+    stored={"inputs":{"acceptMissing":bool(stored.get("acceptMissing")),"bindings":{}},"plan":stored}
+cached=isinstance(stored,dict) and stored.get("inputs")==inputs
 if cached:
-    plan=json.loads(args.plan_cache.read_text())
+    plan=stored["plan"]
 else:
     plan={"document":doc,"versions":{},"assets":{},"acceptMissing":args.accept_missing,
-          "bindings":json.loads(args.bindings.read_text()) if args.bindings else {}}
+          "bindings":json.loads(json.dumps(bindings_input))}
     decisions=[]
     for kind in ("people","studios","genres","sources","tags","categories"):
         rows=sorted(doc.get(kind,[]),key=lambda record:bool(record.get("parentId")))
@@ -78,7 +85,7 @@ else:
                 plan["assets"][relative]=json.load(response)["id"]
     if args.plan_cache:
         temp=args.plan_cache.with_suffix(".tmp")
-        temp.write_text(json.dumps(plan))
+        temp.write_text(json.dumps({"inputs":inputs,"plan":plan}))
         os.replace(temp,args.plan_cache)
 if not (cached and args.commit):
     preview=api(args.base,root+"/imports?validateOnly=true","POST",plan,token)

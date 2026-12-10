@@ -262,6 +262,8 @@ static class PluginAdmin
         {
             Admin(ctx);
             if (ctx.Request.ContentLength is null or <= 0 or > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "Upload a plugin package of up to 64 MiB.");
+            // Kestrel's default body limit is lower than the package limit.
+            if (ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = PluginPackages.MaxPackageSize;
             using var buffer = new MemoryStream();
             await ctx.Request.Body.CopyToAsync(buffer, cancel);
             buffer.Position = 0;

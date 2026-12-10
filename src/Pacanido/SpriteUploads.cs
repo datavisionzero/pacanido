@@ -10,6 +10,8 @@ static class SpriteUploads
         if (pages.Count == 0 || tiles.Count == 0) throw new ApiError(400, "empty_sheet", "A sheet needs images and tiles.");
         var group = Guid.NewGuid().ToString();
         var byPage = new Dictionary<string, (string Asset, long Width, long Height, JsonArray Tiles)>();
+        // Each page consumes its staged asset, so two pages cannot share one.
+        var assets = new HashSet<string>();
         foreach (var page in pages)
         {
             var image = JsonFields.Entry(page, "images");
@@ -19,6 +21,8 @@ static class SpriteUploads
                 ("id", asset), ("owner", provider), ("lib", library), ("now", Scanner.Now)).SingleOrDefault() ?? throw new ApiError(409, "invalid_staged_asset", "Stage the image in this library.", "images.stagedId");
             if (!byPage.TryAdd(key, (asset!, (long)row["width"]!, (long)row["height"]!, new JsonArray())))
                 throw new ApiError(400, "duplicate_id", "Sheet image IDs must be unique.", "images.id");
+            if (!assets.Add(asset!))
+                throw new ApiError(400, "duplicate_staged_asset", "Each sheet image needs its own staged asset.", "images.stagedId");
         }
         long end = 0;
         foreach (var tile in tiles)
@@ -35,10 +39,10 @@ static class SpriteUploads
         }
         foreach (var page in byPage.Values)
         {
-            db.Run("""
-                INSERT INTO sprites(id,file,map,sheet,origin,format) SELECT id,$file,$map,$sheet,'uploaded',format FROM staged WHERE id=$asset;
-                DELETE FROM staged WHERE id=$asset
-                """, ("file", file), ("map", page.Tiles.ToJsonString()), ("sheet", group), ("asset", page.Asset));
+            var args = new (string, object?)[] { ("file", file), ("map", page.Tiles.ToJsonString()), ("sheet", group), ("asset", page.Asset) };
+            if (db.Run("INSERT INTO sprites(id,file,map,sheet,origin,format) SELECT id,$file,$map,$sheet,'uploaded',format FROM staged WHERE id=$asset", args) != 1)
+                throw new ApiError(409, "invalid_staged_asset", "Stage the image in this library.", "images.stagedId");
+            db.Run("DELETE FROM staged WHERE id=$asset", args);
         }
         return group;
     }
@@ -51,8 +55,10 @@ static class SpriteUploads
             var provider = Access.Library(ctx, db, library, true, true);
             if (db.Rows("SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$file AND d.library=$lib", ("file", id), ("lib", library)).Count == 0)
                 throw new ApiError(404, "unknown_file", "Media file was not found.");
-            Ownership.RequireFile(db, library, id, provider);
+            var locked = Ownership.LockParameter(ctx);
+            var video = Ownership.RequireFile(db, library, id, provider, locked);
             var result = Attach(db, library, provider, id, sheet);
+            if (video != null && locked != null) db.Run("UPDATE videos SET locked=$locked,revision=revision+1 WHERE id=$id AND locked<>$locked", ("locked", locked), ("id", video));
             db.Run("UPDATE files SET revision=revision+1 WHERE id=$file", ("file", id));
             tx.Commit();
             return new { id = result };

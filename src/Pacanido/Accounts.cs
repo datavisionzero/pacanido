@@ -28,10 +28,14 @@ static class Accounts
         app.MapDelete("/api/media/sessions/{id}", (HttpContext ctx, string id) =>
         {
             using var db = store.Open();
-            db.Run("DELETE FROM sessions WHERE user=$user AND id=$id AND (token=$current OR NOT EXISTS(SELECT 1 FROM demo WHERE user=$user))",
-                ("user", Access.User(ctx, db)), ("id", id), ("current", Access.Credential(ctx)));
+            using var tx = db.BeginTransaction();
+            // The phone code a session issued ends with it; only a session this caller could end clears its code.
+            if (db.Run("DELETE FROM sessions WHERE user=$user AND id=$id AND (token=$current OR NOT EXISTS(SELECT 1 FROM demo WHERE user=$user))",
+                ("user", Access.User(ctx, db)), ("id", id), ("current", Access.Credential(ctx))) == 1)
+                db.Run("DELETE FROM pairing WHERE code='phone:'||$id", ("id", id));
+            tx.Commit();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapPost("/admin/users/{id}/recovery", (HttpContext ctx, string id, Confirm input) =>
         {
             using var db = store.Open();
@@ -55,7 +59,7 @@ static class Accounts
             tx.Commit();
             return new { code, expiresAt = Scanner.Now + 600 };
         });
-        app.MapPost("/api/recover", (RecoveryInput input) => Recover(store, input)).RequireRateLimiting(Server.LoginLimit);
+        app.MapPost("/api/recover", (RecoveryInput input) => Recover(store, input)).RequireRateLimiting(Server.LoginLimit).Produces(StatusCodes.Status204NoContent);
         app.MapPatch("/admin/users/{id}", (HttpContext ctx, string id, AccountEdit edit) =>
         {
             using var db = store.Open();

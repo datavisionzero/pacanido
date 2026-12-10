@@ -160,6 +160,11 @@ static partial class FileNames
         "aac", "aac2.0", "ac3", "eac3", "dd5.1", "ddp5.1", "dd+", "dts", "dts-hd", "truehd", "atmos", "flac", "mp3", "opus",
         "proper", "repack", "internal", "limited", "multi", "dual", "subbed", "dubbed"
     };
+    // Markers that are also ordinary words of a title; see Clean.
+    static readonly HashSet<string> Ambiguous = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "web", "hd", "sd", "ts", "cam", "dual", "multi", "limited", "internal", "proper", "dv", "dvd"
+    };
     // Edition markers end the title as well and, with the resolution, label the version.
     static readonly string[] Editions = ["extended", "unrated", "uncut", "theatrical", "remastered", "imax", "3d", "directors cut", "director's cut", "final cut", "special edition"];
     static readonly HashSet<string> Resolutions = new(StringComparer.OrdinalIgnoreCase) { "2160p", "1440p", "1080p", "1080i", "720p", "576p", "576i", "480p", "480i", "360p", "4k", "8k", "uhd" };
@@ -172,19 +177,51 @@ static partial class FileNames
         if (LeadingDate(name) is { } leading) { date = leading.Date; name = leading.Remainder; }
         if (!options.Cleanup) return new Cleaned(Spaces(name), date, null);
         // Names without spaces use dots or underscores as separators.
-        if (!name.Contains(' ')) name = name.Replace('.', ' ');
+        bool dotted = !name.Contains(' ');
+        if (dotted) name = name.Replace('.', ' ');
         name = name.Replace('_', ' ');
         var words = Words().Matches(name).Select(m => m.Value).ToList();
         var labels = new List<string>();
         int end = words.Count;
+        string Bare(int j) => words[j].Trim('[', ']', '(', ')', '{', '}');
+        // The marker a word stands for: the word itself, the part before a release group hyphen, or, in a
+        // dot-separated name, the word joined with the next one ("DD5" "1" was DD5.1, "H" "264" was H.264).
+        string? Marker(int j)
+        {
+            var bare = Bare(j);
+            if (Markers.Contains(bare)) return bare;
+            if (dotted && j + 1 < words.Count)
+            {
+                var pair = bare + "." + Bare(j + 1);
+                if (Markers.Contains(pair)) return pair;
+                if (pair.Contains('-') && Markers.Contains(pair.Split('-')[0])) return pair.Split('-')[0];
+            }
+            return bare.Contains('-') && Markers.Contains(bare.Split('-')[0]) ? bare.Split('-')[0] : null;
+        }
+        string? Edition(int j) => Editions.FirstOrDefault(e => string.Join(' ', words.Skip(j).Take(e.Count(c => c == ' ') + 1).Select(w => w.Trim('[', ']', '(', ')'))).Equals(e, StringComparison.OrdinalIgnoreCase));
+        bool Strong(int j) => (Marker(j) is { } m && !Ambiguous.Contains(m)) || Edition(j) != null;
+        // A marker that is also an ordinary word ("The Web Series", "Charlotte's Web") only ends the title after a
+        // year, or when nothing but such words separates it from an unambiguous marker ("Movie LIMITED 1080p").
+        bool ReleaseTag(int i)
+        {
+            if (i == 0) return false;
+            if (YearWord().IsMatch(words[i - 1])) return true;
+            for (int k = i + 1; k < words.Count; k++)
+            {
+                if (Strong(k)) return true;
+                if (Marker(k) is not { } m || !Ambiguous.Contains(m)) return false;
+            }
+            return false;
+        }
         for (int i = 0; i < words.Count; i++)
         {
-            var bare = words[i].Trim('[', ']', '(', ')', '{', '}');
-            var edition = Editions.FirstOrDefault(e => string.Join(' ', words.Skip(i).Take(e.Count(c => c == ' ') + 1).Select(w => w.Trim('[', ']', '(', ')'))).Equals(e, StringComparison.OrdinalIgnoreCase));
-            if (Markers.Contains(bare) || edition != null || (bare.Contains('-') && Markers.Contains(bare.Split('-')[0])))
+            var marker = Marker(i);
+            var edition = Edition(i);
+            if (marker != null && Ambiguous.Contains(marker) && edition == null && !ReleaseTag(i)) marker = null;
+            if (marker != null || edition != null)
             {
                 end = Math.Min(end, i);
-                if (Resolutions.Contains(bare.Split('-')[0])) labels.Add(bare.Split('-')[0].ToLowerInvariant() is "4k" or "uhd" ? "2160p" : bare.Split('-')[0].ToLowerInvariant());
+                if (marker != null && Resolutions.Contains(marker)) labels.Add(marker.ToLowerInvariant() is "4k" or "uhd" ? "2160p" : marker.ToLowerInvariant());
                 if (edition != null) labels.Add(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(edition));
             }
         }

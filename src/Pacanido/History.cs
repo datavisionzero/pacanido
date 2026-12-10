@@ -98,7 +98,7 @@ static class History
             var user = Access.Library(ctx, db, library);
             db.Run("UPDATE progress SET hidden=1 WHERE user=$user AND file=$id AND file IN(SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE d.library=$lib)", ("user", user), ("id", id), ("lib", library));
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapDelete(root + "/videos/{id}/history", (HttpContext ctx, string library, string id) =>
         {
             using var db = store.Open();
@@ -109,7 +109,7 @@ static class History
                 "; DELETE FROM progress WHERE user=$user AND file IN " + files + "; DELETE FROM intervals WHERE user=$user AND file IN " + files, ("user", user), ("id", id), ("lib", library));
             tx.Commit();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         // GET and PATCH are mapped separately so the contract shows a request body only on PATCH.
         app.MapGet(root + "/{kind}/{id}/feedback", (HttpContext ctx, string library, string kind, string id) => Feedback(ctx, library, kind, id, null));
         app.MapPatch(root + "/{kind}/{id}/feedback", (HttpContext ctx, string library, string kind, string id, JsonObject patch) => Feedback(ctx, library, kind, id, patch));

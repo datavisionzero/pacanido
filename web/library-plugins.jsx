@@ -46,8 +46,15 @@ function FileNameSettings({lib,state,plugin,api,run,reload}){
   }
   return <form onSubmit={onSubmit((form,element)=>run(async()=>{
     const values=readSettings(form,folders);
-    if(!plugin.enabled)await api('plugins/'+FILENAMES+'/libraries/'+lib.id,'PUT',{enabled:true});
-    await api('libraries/'+lib.id+'/plugins/'+FILENAMES+'/settings','PUT',values);
+    const save=()=>api('libraries/'+lib.id+'/plugins/'+FILENAMES+'/settings','PUT',values);
+    if(plugin.enabled)await save();
+    else{
+      // Settings can only be saved for an enabled plugin, so check them first and disable the plugin again if saving fails.
+      await api('libraries/'+lib.id+'/plugins/'+FILENAMES+'/preview','POST',values);
+      await api('plugins/'+FILENAMES+'/libraries/'+lib.id,'PUT',{enabled:true});
+      try{await save();}
+      catch(e){await api('plugins/'+FILENAMES+'/libraries/'+lib.id,'PUT',{enabled:false}).catch(()=>{});throw e;}
+    }
     await reload();
   },plugin.enabled?'Settings saved.':'File name plugin enabled.'))}>
     <TemplateFields value={settings}/>

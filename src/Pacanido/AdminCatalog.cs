@@ -83,7 +83,9 @@ static class AdminCatalog
         if (JsonFields.Text(body["newSource"], "newSource") is { } sourceName)
         {
             if (patch["sourceId"] != null) throw Invalid("newSource", "Choose an existing source or name a new one, not both.");
-            patch["sourceId"] = Record(db, library, "sources", Access.Name(sourceName, "newSource"), null);
+            // Source names are unique, so a source with this name is reused instead of created twice.
+            var name = Access.Name(sourceName, "newSource");
+            patch["sourceId"] = Record(db, library, "sources", name, name);
         }
         var fields = VideoMetadata.Validate(db, library, patch, (JsonObject)original.DeepClone());
         var locked = JsonFields.Boolean(body["locked"], "locked") ?? throw Invalid("locked", "State whether the video is locked.");
@@ -140,6 +142,9 @@ static class AdminCatalog
             db.Run("DELETE FROM covers WHERE video=$video", ("video", video));
             if (cover != null) db.Run("INSERT INTO covers VALUES($video,$id)", ("video", video), ("id", cover));
         }
+        // The sync journal entry is written when the video row changes, before its links and cover are replaced.
+        // Touch the row once more so the journal holds the final links and cover.
+        db.Run("UPDATE videos SET revision=revision WHERE id=$id", ("id", video));
 
         index = 0;
         foreach (var node in body[creating ? "files" : "versions"] as JsonArray ?? [])
@@ -218,7 +223,7 @@ static class AdminCatalog
                 "locked" => "kind='video' AND locked",
                 "unowned" => "kind='video' AND owner IS NULL",
                 "unavailable" => "availableVersions=0",
-                "unplayable" => "kind='video' AND availableVersions=0",
+                "unplayable" => "kind='video' AND playableVersions=0",
                 _ => throw new ApiError(400, "invalid_filter", "Choose a valid filter.", "filter")
             };
             var order = sort switch
@@ -233,7 +238,10 @@ static class AdminCatalog
                   SELECT 'video' AS kind,v.id,v.title,v.owner,v.locked,CAST(strftime('%s',v.createdAt) AS INTEGER) AS added,
                     (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE f.video=v.id AND
                 """ + Available + """
-                ) AS availableVersions
+                ) AS availableVersions,
+                    (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE f.video=v.id AND f.analysis IS NOT NULL AND
+                """ + Available + """
+                ) AS playableVersions
                   FROM videos v WHERE v.library=$lib
                 """ + (filtered ? """
                    AND ($q='' OR instr(lower(v.title),lower($q))>0 OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id
@@ -247,6 +255,7 @@ static class AdminCatalog
                   UNION ALL
                   SELECT 'file',f.id,
                 """ + FileName + ",NULL,0,f.observed," + Available + """
+                ,0
                   FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.video IS NULL
                 """ + (filtered ? """
                    AND ($q='' OR instr(lower(f.rel||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0)
@@ -261,7 +270,7 @@ static class AdminCatalog
             var summary = db.Rows(Entries(false) + """
                 SELECT count(*) AS total,coalesce(sum(kind='video'),0) AS videos,coalesce(sum(kind='file'),0) AS unassigned,
                 coalesce(sum(kind='video' AND locked),0) AS locked,coalesce(sum(kind='video' AND owner IS NULL),0) AS unowned,
-                coalesce(sum(availableVersions=0),0) AS unavailable,coalesce(sum(kind='video' AND availableVersions=0),0) AS unplayable FROM entries
+                coalesce(sum(availableVersions=0),0) AS unavailable,coalesce(sum(kind='video' AND playableVersions=0),0) AS unplayable FROM entries
                 """, ("lib", library))[0];
             int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
             var total = (long)db.Rows(Entries(true) + " SELECT count(*) AS n FROM entries WHERE " + kindFilter, args)[0]["n"]!;
@@ -312,7 +321,7 @@ static class AdminCatalog
                 return new
                 {
                     kind = "video", id, title = item["title"], owner = Ownership.Owner(db, (string?)item["owner"]), locked = (long)item["locked"]! != 0,
-                    coverId = covers.GetValueOrDefault(id), availableVersions = item["availableVersions"],
+                    coverId = covers.GetValueOrDefault(id), availableVersions = item["availableVersions"], playableVersions = item["playableVersions"],
                     durationMs = own.Select(v => v["durationMs"] as long?).Max(),
                     links = links[id].ToArray(), source = sources.GetValueOrDefault(id),
                     versions = own.Select(v => new
@@ -488,6 +497,8 @@ static class AdminCatalog
             }
             index = 0;
             if (body["add"] is not (null or JsonArray)) throw Invalid("add", "Use a list of links.");
+            // A new person named twice in one request (as Actor and Director) is one person, as in the video editor.
+            var newPeople = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var node in body["add"] as JsonArray ?? [])
             {
                 var field = "add[" + index++ + "]";
@@ -506,7 +517,8 @@ static class AdminCatalog
                     kind = JsonFields.Text(link["kind"], field + ".kind") ?? throw Invalid(field, "Give a record ID, or a kind and a name.");
                     if (!LinkKinds.Contains(kind)) throw Invalid(field + ".kind", "Choose people, studios, genres, tags or categories.");
                     var name = Access.Name(JsonFields.Text(link["name"], field + ".name"), field + ".name");
-                    id = Record(db, library, kind, name, kind == "people" ? null : name);
+                    if (kind != "people") id = Record(db, library, kind, name, name);
+                    else if (!newPeople.TryGetValue(name, out id!)) newPeople[name] = id = Record(db, library, kind, name, null);
                 }
                 if (kind == "people" ? role is not ("Actor" or "Director") : role != null)
                     throw new ApiError(400, "invalid_role", kind == "people" ? "A person credit requires Actor or Director." : "Only people have a role.", field + ".role");
@@ -690,6 +702,34 @@ static class AdminCatalog
                 foreach (var other in others)
                 {
                     var id = (string)other["id"]!;
+                    // Subcategory names are unique per main category: a subcategory whose name the target already has
+                    // is merged into the target's subcategory instead of becoming a second one with that name.
+                    if (kind == "categories")
+                        foreach (var child in db.Rows("""
+                            SELECT id,json_extract(data,'$.name') AS name FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id
+                            AND id<>$target AND id NOT IN(SELECT value FROM json_each($others))
+                            """, ("lib", library), ("id", id), ("target", target), ("others", otherIds)))
+                        {
+                            if (db.Rows("""
+                                SELECT id FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$target
+                                AND json_extract(data,'$.name')=$name COLLATE NOCASE AND id NOT IN(SELECT value FROM json_each($others))
+                                """, ("lib", library), ("target", target), ("name", child["name"]), ("others", otherIds)).FirstOrDefault()?["id"] is not string sibling) continue;
+                            db.Run("""
+                                INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$sibling,role,sortOrder FROM associations WHERE record=$child;
+                                UPDATE records SET revision=revision+1 WHERE id=$sibling
+                                """, ("sibling", sibling), ("child", child["id"]));
+                            portraits.AddRange(Metadata.Remove(db, library, (string)child["id"]!));
+                        }
+                    // Viewers' favorites, ratings and reactions move to the target; the most recent one wins.
+                    db.Run("""
+                        INSERT INTO feedback(user,subject,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt)
+                        SELECT user,$target,favorite,favoriteAt,rating,ratingAt,reaction,reactionAt,watched,watchedAt FROM feedback WHERE subject=$id
+                        ON CONFLICT(user,subject) DO UPDATE SET
+                        favorite=max(coalesce(favorite,0),coalesce(excluded.favorite,0)),favoriteAt=max(coalesce(favoriteAt,0),coalesce(excluded.favoriteAt,0)),
+                        rating=CASE WHEN excluded.ratingAt>coalesce(ratingAt,0) THEN excluded.rating ELSE rating END,ratingAt=max(coalesce(ratingAt,0),coalesce(excluded.ratingAt,0)),
+                        reaction=CASE WHEN excluded.reactionAt>coalesce(reactionAt,0) THEN excluded.reaction ELSE reaction END,reactionAt=max(coalesce(reactionAt,0),coalesce(excluded.reactionAt,0)),
+                        watched=CASE WHEN excluded.watchedAt>coalesce(watchedAt,0) THEN excluded.watched ELSE watched END,watchedAt=max(coalesce(watchedAt,0),coalesce(excluded.watchedAt,0))
+                        """, ("id", id), ("target", target));
                     db.Run("""
                         INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$target,role,sortOrder FROM associations WHERE record=$id;
                         UPDATE videos SET data=json_set(data,'$.sourceId',$target),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;

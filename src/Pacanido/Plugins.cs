@@ -50,7 +50,7 @@ sealed record PluginManifest(string Id, string Name, string Version, string Asse
             var keys = new HashSet<string>();
             foreach (var setting in list ?? [])
             {
-                if (setting.Key is null || !KeyPattern.IsMatch(setting.Key) || !keys.Add(setting.Key)) throw Invalid("Each setting needs a unique key of letters, digits and underscores.");
+                if (setting?.Key is null || !KeyPattern.IsMatch(setting.Key) || !keys.Add(setting.Key)) throw Invalid("Each setting needs a unique key of letters, digits and underscores.");
                 if (setting.Label is not { Length: >= 1 and <= 100 }) throw Invalid("Each setting needs a label.");
                 if (!SettingTypes.Contains(setting.Type)) throw Invalid("Setting types are text, secret, url, number, boolean and choice.");
                 if (setting.Type == "choice" && setting.Options is not { Length: > 0 }) throw Invalid("A choice setting lists its options.");
@@ -121,6 +121,7 @@ static class PluginPackages
             var entry = zip.GetEntry(PluginManifest.FileName) ?? throw new ApiError(400, "invalid_plugin", "The package has no plugin.json at its root.");
             PluginManifest manifest;
             using (var reader = new StreamReader(entry.Open())) manifest = PluginManifest.Parse(reader.ReadToEnd());
+            if (manifest.Id == FileNames.Id) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server and cannot be installed as a package.");
             if (expectedId != null && manifest.Id != expectedId) throw new ApiError(409, "plugin_mismatch", "The package contains a different plugin than listed.");
             if (manifest.Incompatibility() is { } reason) throw new ApiError(409, "plugin_incompatible", reason);
             if (zip.GetEntry(manifest.Assembly) == null) throw new ApiError(400, "invalid_plugin", "The package does not contain " + manifest.Assembly + ".");
@@ -249,7 +250,7 @@ sealed class PluginContext(PluginHost host, LoadedPlugin plugin, ILogger logger,
     public string ServerVersion => Server.Version;
     // Created on first use, so plugins without own files, such as the built-in one, leave no directory behind.
     public string DataDirectory => System.IO.Directory.CreateDirectory(Path.Combine(PluginPackages.DataRoot, plugin.Id)).FullName;
-    public PluginSettings Settings => new(host.Settings(plugin.Id));
+    public PluginSettings Settings => new(host.Settings(plugin.Id, plugin.Manifest));
     public ILogger Logger => logger;
     public HttpClient ProviderApi => providerApi;
     public IServiceProvider Services { get; set; } = EmptyServices.Instance;
@@ -262,7 +263,7 @@ sealed class PluginContext(PluginHost host, LoadedPlugin plugin, ILogger logger,
             return db.Rows("SELECT library FROM libraryPlugins WHERE plugin=$p", ("p", plugin.Id)).Select(r => (string)r["library"]!).ToArray();
         }
     }
-    public PluginSettings GetLibrarySettings(string libraryId) => new(host.LibrarySettings(plugin.Id, libraryId));
+    public PluginSettings GetLibrarySettings(string libraryId) => new(host.LibrarySettings(plugin.Id, libraryId, plugin.Manifest));
     public bool IsAdministrator(HttpContext context)
     {
         using var db = host.Store.Open();
@@ -298,7 +299,8 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
     readonly Dictionary<string, IReadOnlyDictionary<string, JsonNode?>> settings = new();
     public LoadedPlugin? Find(string id) => Plugins.FirstOrDefault(p => p.Id == id);
     public IHttpClientFactory Http => http;
-    public IReadOnlyDictionary<string, JsonNode?> Settings(string id)
+    /// <summary>The plugin's settings with the defaults of the manifest. Pass the manifest while the plugin starts, before <see cref="Find"/> knows it.</summary>
+    public IReadOnlyDictionary<string, JsonNode?> Settings(string id, PluginManifest? manifest = null)
     {
         lock (settings)
         {
@@ -306,20 +308,23 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             using var db = store.Open();
             var json = (string?)db.Rows("SELECT settings FROM plugins WHERE id=$id", ("id", id)).FirstOrDefault()?["settings"] ?? "{}";
             var values = (JsonNode.Parse(json) as JsonObject ?? []).ToDictionary(p => p.Key, p => p.Value?.DeepClone());
-            var manifest = Find(id)?.Manifest;
-            foreach (var setting in manifest?.Settings ?? [])
+            manifest ??= Find(id)?.Manifest;
+            // Without the manifest the defaults are unknown, so the result is not kept.
+            if (manifest == null) return values;
+            foreach (var setting in manifest.Settings ?? [])
                 if (!values.ContainsKey(setting.Key) && setting.Default != null) values[setting.Key] = setting.Default.DeepClone();
             return settings[id] = values;
         }
     }
     public void SettingsChanged(string id) { lock (settings) settings.Remove(id); }
     /// <summary>The plugin's settings for a library, with the defaults of the manifest.</summary>
-    public IReadOnlyDictionary<string, JsonNode?> LibrarySettings(string plugin, string library)
+    public IReadOnlyDictionary<string, JsonNode?> LibrarySettings(string plugin, string library, PluginManifest? manifest = null)
     {
+        manifest ??= Find(plugin)?.Manifest;
         using var db = store.Open();
         var json = (string?)db.Rows("SELECT settings FROM libraryPlugins WHERE plugin=$p AND library=$l", ("p", plugin), ("l", library)).FirstOrDefault()?["settings"] ?? "{}";
         var values = (JsonNode.Parse(json) as JsonObject ?? []).ToDictionary(p => p.Key, p => p.Value?.DeepClone());
-        foreach (var setting in Find(plugin)?.Manifest.LibrarySettings ?? [])
+        foreach (var setting in manifest?.LibrarySettings ?? [])
             if (!values.ContainsKey(setting.Key) && setting.Default != null) values[setting.Key] = setting.Default.DeepClone();
         return values;
     }
@@ -348,16 +353,26 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         try { PluginPackages.ApplyPending(log); }
         catch (Exception e) { log.LogError(e, "Pending plugin changes could not be applied"); }
         var directories = System.IO.Directory.GetDirectories(PluginPackages.Root).Where(d => !Path.GetFileName(d).StartsWith('.')).ToList();
+        // Entries after this come from PACANIDO_PLUGIN_PATHS, whose directory names are not plugin IDs.
+        var packageCount = directories.Count;
         // Development: plugin build output directories, separated like PATH.
         directories.AddRange((Environment.GetEnvironmentVariable("PACANIDO_PLUGIN_PATHS") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         var plugins = new List<LoadedPlugin> { builtin };
-        foreach (var directory in directories)
+        // Plugins whose directory is still there but whose manifest cannot be read keep their videos and libraries.
+        var unreadable = new List<string>();
+        bool keepData = false;
+        for (var index = 0; index < directories.Count; index++)
         {
+            var directory = directories[index];
             PluginManifest manifest;
             try { manifest = PluginManifest.Parse(File.ReadAllText(Path.Combine(directory, PluginManifest.FileName))); }
-            catch (Exception e) when (e is ApiError or IOException)
+            catch (Exception e)
             {
                 log.LogError("Plugin in {Directory} skipped: {Reason}", directory, e.Message);
+                // Installed packages are in a directory named by their ID; the ID of a development directory is unknown.
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(directory));
+                if (index < packageCount && PluginManifest.ValidId(name)) unreadable.Add(name);
+                else keepData = true;
                 continue;
             }
             if (plugins.Any(p => p.Id == manifest.Id)) { log.LogError("Plugin {Plugin} is installed twice; {Directory} skipped", manifest.Id, directory); continue; }
@@ -372,13 +387,14 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             }
         }
         Plugins = plugins;
+        if (keepData) { log.LogWarning("A plugin could not be read; data of removed plugins is kept until the next start"); return; }
         // A removed plugin leaves its videos without an owner and its libraries; its profiles stay in the catalog.
         using var db = store.Open();
         db.Run("""
             UPDATE videos SET owner=NULL WHERE owner IN(SELECT provider FROM plugins WHERE id NOT IN(SELECT value FROM json_each($installed)));
             DELETE FROM providerAccess WHERE provider IN(SELECT provider FROM plugins WHERE id NOT IN(SELECT value FROM json_each($installed)));
             DELETE FROM libraryPlugins WHERE plugin NOT IN(SELECT value FROM json_each($installed));
-            """, ("installed", JsonSerializer.Serialize(plugins.Select(p => p.Id))));
+            """, ("installed", JsonSerializer.Serialize(plugins.Select(p => p.Id).Concat(unreadable))));
     }
     // The built-in plugin is an ordinary plugin with its own provider identity, without an assembly to load.
     void StartBuiltin(LoadedPlugin plugin)

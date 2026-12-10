@@ -18,7 +18,7 @@ static class Covers
             db.Run("UPDATE videos SET revision=revision+1,locked=coalesce($locked,locked) WHERE id=$v", ("v", video), ("locked", input.Locked));
             tx.Commit();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapDelete(root + "/previews/{id}", (HttpContext ctx, string library, string video, string id) =>
         {
             using var db = store.Open();
@@ -31,7 +31,7 @@ static class Covers
             db.Run("DELETE FROM previews WHERE id=$id; UPDATE videos SET revision=revision+1,locked=coalesce($locked,locked) WHERE id=$v", ("id", id), ("v", video), ("locked", locked));
             tx.Commit(); Artwork.Delete(id);
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 }
 record CoverInput(string? PreviewImageId, bool? Locked = null);

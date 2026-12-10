@@ -43,6 +43,16 @@ static class Sidecars
     static readonly string[] Collections = ["people", "studios", "genres", "tags", "sources", "categories"];
     static string Required(JsonObject obj, string field) => obj[field] is JsonValue value && value.TryGetValue<string>(out var s) && s.Length > 0 ? s :
         throw new ApiError(400, "required_field", "A string value is required.", field);
+    /// <summary>Image files copied during an import. They are removed again unless the import commits.</summary>
+    sealed class Copies : IDisposable
+    {
+        public readonly List<string> Ids = [];
+        public bool Kept;
+        public void Dispose()
+        {
+            if (!Kept) foreach (var id in Ids) Artwork.Delete(id);
+        }
+    }
     public static void Map(WebApplication app, Database store)
     {
         const string root = "/api/provider/libraries/{library}";
@@ -68,7 +78,7 @@ static class Sidecars
                 doc[group.Key] = new JsonArray(group.Select(row =>
                 {
                     var record = JsonNode.Parse((string)row["data"]!)!.AsObject(); record["id"] = (string)row["id"]!;
-                    if (db.Rows("SELECT id,format FROM portraits WHERE person=$person", ("person", row["id"])).FirstOrDefault() is { } image)
+                    if (group.Key == "people" && db.Rows("SELECT id,format FROM portraits WHERE person=$person", ("person", row["id"])).FirstOrDefault() is { } image)
                         record["portrait"] = "artwork/" + image["id"] + "." + image["format"];
                     return record;
                 }).ToArray<JsonNode>());
@@ -175,16 +185,36 @@ static class Sidecars
             }
             var issues = new List<string>();
             var replaced = new List<string>();
+            // The first use of an image path takes the staged asset; every further use gets a copy of that image.
+            var used = new Dictionary<string, (string Id, bool Portrait)>();
+            var spritePaths = new HashSet<string>();
+            using var copies = new Copies();
             string? Attach(string path, string target, bool portrait)
             {
                 var asset = JsonFields.Text(assets[path], "assets." + path);
                 if (asset == null) { issues.Add(path); return null; }
-                var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target) };
+                if (spritePaths.Contains(path)) throw new ApiError(400, "duplicate_asset_path", "A sprite sheet image cannot also be a portrait or preview image.", path);
+                string? source = null;
+                if (used.TryGetValue(path, out var first))
+                {
+                    source = first.Portrait ? "portraits" : "previews";
+                    asset = Guid.NewGuid().ToString();
+                    var directory = Path.Combine(Server.DataDirectory, "assets");
+                    copies.Ids.Add(asset);
+                    File.Copy(Path.Combine(directory, first.Id), Path.Combine(directory, asset));
+                }
+                var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target), ("first", first.Id) };
                 if (portrait && db.Rows("SELECT id FROM portraits WHERE person=$target AND id<>$id", args).FirstOrDefault() is { } old) replaced.Add((string)old["id"]!);
                 var sql = portrait ? "INSERT OR REPLACE INTO portraits(id,person,format,width,height,size)" : "INSERT INTO previews(id,video,format,width,height,size)";
-                if (db.Run(sql + " SELECT id,$target,format,width,height,size FROM staged WHERE id=$id AND library=$lib AND owner=$owner AND expires>$now", args) != 1)
+                var select = source == null ? " SELECT id,$target,format,width,height,size FROM staged WHERE id=$id AND library=$lib AND owner=$owner AND expires>$now"
+                    : " SELECT $id,$target,format,width,height,size FROM " + source + " WHERE id=$first";
+                if (db.Run(sql + select, args) != 1)
                     throw new ApiError(409, "invalid_staged_asset", "Asset is unavailable for this import.", path);
-                db.Run("DELETE FROM staged WHERE id=$id", args);
+                if (source == null)
+                {
+                    db.Run("DELETE FROM staged WHERE id=$id", args);
+                    used[path] = (asset, portrait);
+                }
                 return asset;
             }
             var portraitTargets = new List<string>();
@@ -193,22 +223,30 @@ static class Sidecars
                 var id = mapping[local];
                 var table = kind == "videos" ? "videos" : "records";
                 var original = new JsonObject();
+                // The stored data, also when a replacement starts the video from scratch: unchanged deprecated codes stay allowed.
+                JsonObject? stored = null;
                 if (bindings[local] is JsonObject binding)
                 {
                     var existing = db.Rows("SELECT * FROM " + table + " WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
                     if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
                         throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
                     if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
-                    original = kind == "videos" && replace ? new JsonObject() : JsonNode.Parse((string)existing["data"]!)!.AsObject();
+                    stored = JsonNode.Parse((string)existing["data"]!)!.AsObject();
+                    original = kind == "videos" && replace ? new JsonObject() : (JsonObject)stored.DeepClone();
                 }
                 foreach (var (field, expected) in new[] { ("ownerPersonId", "people"), ("parentId", "categories"), ("sourceId", "sources") })
                     if (fields[field] is JsonValue r) fields[field] = Resolve(JsonFields.Text(r, field)!, expected);
-                string? portrait = JsonFields.Text(fields["portrait"], "portrait");
-                fields.Remove("portrait");
+                // Only a person has a portrait; on other kinds the field stays and is rejected as unknown.
+                string? portrait = null;
+                if (kind == "people")
+                {
+                    portrait = JsonFields.Text(fields["portrait"], "portrait");
+                    fields.Remove("portrait");
+                }
                 fields.Remove("primaryPreviewImageId");
                 if (kind == "videos")
                 {
-                    var data = VideoMetadata.Validate(db, library, fields, original);
+                    var data = VideoMetadata.Validate(db, library, fields, original, stored);
                     db.Run("""
                         INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,$owner,coalesce($locked,0))
                         ON CONFLICT(id) DO UPDATE SET title=$title,data=$data,revision=revision+1,owner=$owner,locked=coalesce($locked,locked)
@@ -248,12 +286,19 @@ static class Sidecars
                 var assignment = JsonFields.Object(JsonFields.Object(plan["versions"], "versions")?[i.ToString(System.Globalization.CultureInfo.InvariantCulture)], field);
                 if (assignment == null) { issues.Add(field); continue; }
                 var file = JsonFields.Text(assignment["id"], field + ".id");
+                var before = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).FirstOrDefault()?["video"];
                 if (db.Run("""
                     UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND revision=$revision AND (video IS NULL OR video=$video)
                     AND folder IN(SELECT id FROM folders WHERE library=$lib)
                     """, ("id", file), ("revision", JsonFields.Integer(assignment["revision"], field + ".revision")), ("video", videoId),
                     ("label", JsonFields.Text(version["versionLabel"], field + ".versionLabel")), ("lib", library)) == 0)
                     throw new ApiError(409, "stale_file", "Refresh the file binding.", field);
+                // A replacing description of a file the video already had brings its sprite sheets anew; generated sheets stay.
+                if (replace && before == videoId && (version["spriteSheets"] as JsonArray)?.Count > 0)
+                {
+                    previousImages.AddRange(db.Rows("SELECT id FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file)).Select(r => (string)r["id"]!));
+                    db.Run("DELETE FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file));
+                }
                 foreach (var entry in version["spriteSheets"] as JsonArray ?? [])
                 {
                     var sheet = JsonFields.Entry(entry, field + ".spriteSheets").DeepClone().AsObject(); bool complete = true;
@@ -261,18 +306,33 @@ static class Sidecars
                     {
                         var path = Required(JsonFields.Entry(image, field + ".spriteSheets.images"), "path");
                         if (JsonFields.Text(assets[path], "assets." + path) is not { } staged) { issues.Add(path); complete = false; }
-                        else image!["stagedId"] = staged;
+                        else
+                        {
+                            // A sheet page takes its staged image; the same path cannot serve a second page or a portrait.
+                            if (used.ContainsKey(path) || !spritePaths.Add(path))
+                                throw new ApiError(400, "duplicate_asset_path", "Each sprite sheet image path can be used once.", path);
+                            image!["stagedId"] = staged;
+                        }
                     }
-                    if (complete) mapping.Add(Required(sheet, "id"), SpriteUploads.Attach(db, library, owner, file!, sheet));
+                    if (complete)
+                    {
+                        var sheetId = Required(sheet, "id");
+                        if (mapping.ContainsKey(sheetId)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", sheetId);
+                        mapping[sheetId] = SpriteUploads.Attach(db, library, owner, file!, sheet);
+                    }
                 }
             }
+            var previewIds = new Dictionary<string, string>();
             foreach (var img in doc["previewImages"] as JsonArray ?? [])
             {
                 var image = JsonFields.Entry(img, "previewImages");
+                var previewLocal = Required(image, "id");
+                if (mapping.ContainsKey(previewLocal)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", previewLocal);
                 var asset = Attach(Required(image, "path"), videoId, false);
-                if (asset != null) mapping.Add(Required(image, "id"), asset);
+                if (asset != null) { mapping[previewLocal] = asset; previewIds[previewLocal] = asset; }
             }
-            if (JsonFields.Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } coverId && mapping.TryGetValue(coverId, out var imageId))
+            // The cover is one of the document's preview images, never a record, the video or a sprite sheet.
+            if (JsonFields.Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } coverId && previewIds.TryGetValue(coverId, out var imageId))
                 db.Run("INSERT OR REPLACE INTO covers VALUES($v,$id)", ("v", videoId), ("id", imageId));
             // The sync journal entry is written when the row changes, before credits, previews, cover and
             // portraits exist. Touch the rows once more so the journal holds the complete import.
@@ -286,6 +346,7 @@ static class Sidecars
             if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
             tx.Commit();
+            copies.Kept = true;
             foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);
             return result;
         });

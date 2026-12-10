@@ -19,6 +19,8 @@ static class VideoLifecycle
             DELETE FROM intervals WHERE file IN(SELECT id FROM files WHERE video=$id);
             DELETE FROM playback WHERE file IN(SELECT id FROM files WHERE video=$id);
             DELETE FROM progress WHERE file IN(SELECT id FROM files WHERE video=$id);
+            -- The released files lose their plugin answers, so the plugins match them anew.
+            DELETE FROM pluginMatches WHERE file IN(SELECT id FROM files WHERE video=$id);
             UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE video=$id;
             DELETE FROM previews WHERE video=$id;
             DELETE FROM videos WHERE id=$id
@@ -39,8 +41,9 @@ static class VideoLifecycle
             var previews = Remove(db, id);
             tx.Commit();
             foreach (var preview in previews) Artwork.Delete(preview);
+            PluginRunner.Wake();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapPost(root + "/merge", (HttpContext ctx, string library, string id, MergeInput input) =>
         {
             using var db = store.Open();
@@ -76,7 +79,7 @@ static class VideoLifecycle
                 """, args);
             tx.Commit();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         app.MapPut("/api/provider/libraries/{library}/files/{id}/assignment", (HttpContext ctx, string library, string id, Assignment input) =>
         {
             using var db = store.Open();
@@ -84,15 +87,21 @@ static class VideoLifecycle
             var provider = Access.Library(ctx, db, library, true, true);
             // Adding a version changes the target video; moving or releasing one changes its current video.
             if (input.VideoId != null) Ownership.Require(db, library, input.VideoId, provider, locked: input.Locked);
-            Ownership.RequireFile(db, library, id, provider);
-            var row = db.Rows("SELECT f.revision FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+            var source = Ownership.RequireFile(db, library, id, provider, input.Locked);
+            var row = db.Rows("SELECT f.revision,f.video FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
                 ?? throw new ApiError(404, "unknown_file", "Media file was not found.");
             Metadata.Match(ctx, (long)row["revision"]!);
             db.Run("UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$file", ("video", input.VideoId), ("label", input.VersionLabel), ("file", id));
+            // A released file loses its plugin answers, so the plugins match it anew.
+            var released = input.VideoId == null && row["video"] != null;
+            if (released) db.Run("DELETE FROM pluginMatches WHERE file=$file", ("file", id));
             if (input.VideoId != null && input.Locked != null) db.Run("UPDATE videos SET locked=$locked,revision=revision+1 WHERE id=$id AND locked<>$locked", ("locked", input.Locked), ("id", input.VideoId));
+            // A locked source needed the lock statement; locked:false also removes its lock. An unlocked source keeps its state.
+            if (source != null && source != input.VideoId && input.Locked == false) db.Run("UPDATE videos SET locked=0,revision=revision+1 WHERE id=$id AND locked", ("id", source));
             tx.Commit();
+            if (released) PluginRunner.Wake();
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 }
 record MergeInput(string TargetId, long TargetRevision, bool? Locked = null);

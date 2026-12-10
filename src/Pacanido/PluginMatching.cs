@@ -165,14 +165,14 @@ static class PluginMatching
                 versions.Insert(0, new JsonObject { ["fileName"] = self.FileName, ["relativeDirectory"] = self.RelativeDirectory ?? "", ["hashes"] = hashes });
             }
             doc["versions"] = versions;
-            var found = new List<(int Index, string Id, long Revision, string? Video)>();
+            var found = new List<(int Index, string Id, long Revision, string? Video, string? Label)>();
             for (int i = 0; i < versions.Count; i++)
             {
                 var version = versions[i];
                 var hashes = version?["hashes"] as JsonObject;
                 var rel = Text(version?["relativeDirectory"], "versions.relativeDirectory") is { Length: > 0 } dir ? dir.TrimEnd('/') + "/" : "";
                 var file = db.Rows("""
-                    SELECT f.id,f.revision,f.video FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND NOT f.missing AND NOT d.removed
+                    SELECT f.id,f.revision,f.video,f.label FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND NOT f.missing AND NOT d.removed
                     AND (($oshash IS NOT NULL AND f.oshash=$oshash) OR ($sha IS NOT NULL AND f.sha256=$sha)
                          OR EXISTS(SELECT 1 FROM fileHashes h, json_each($other) o WHERE h.file=f.id AND h.algorithm=o.key AND h.value=o.value)
                          OR ($name IS NOT NULL AND f.rel=$rel||$name))
@@ -180,7 +180,7 @@ static class PluginMatching
                     """, ("lib", library), ("oshash", Text(hashes?["oshash"], "versions.hashes.oshash")), ("sha", Text(hashes?["sha256"], "versions.hashes.sha256")), ("self", fileId),
                     ("other", new JsonObject((hashes ?? []).Where(p => p.Key is not ("oshash" or "sha256")).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString()),
                     ("name", Text(version?["fileName"], "versions.fileName")), ("rel", rel)).FirstOrDefault();
-                if (file != null && found.All(f => f.Id != (string)file["id"]!)) found.Add((i, (string)file["id"]!, (long)file["revision"]!, (string?)file["video"]));
+                if (file != null && found.All(f => f.Id != (string)file["id"]!)) found.Add((i, (string)file["id"]!, (long)file["revision"]!, (string?)file["video"], (string?)file["label"]));
             }
             // The video of the matched file is replaced. An unassigned file joins the video of its other versions, if they have exactly one.
             var others = found.Where(f => f.Video != null).Select(f => f.Video!).Distinct().ToList();
@@ -195,11 +195,13 @@ static class PluginMatching
                 plan["takeover"] = true;
             }
             if (locked != null) plan["locked"] = locked;
-            // Files of other videos stay where they are.
-            foreach (var (index, id, revision, owner) in found.Where(f => f.Video == null))
+            // Files of other videos stay where they are; the target's own files take the result's labels and sprite sheets.
+            foreach (var (index, id, revision, fileVideo, label) in found.Where(f => f.Video == null || (target != null && f.Video == target)))
             {
                 planVersions[index.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = id, ["revision"] = revision };
-                assigned.Add(id);
+                if (fileVideo == null) assigned.Add(id);
+                // A result that names no label keeps the label the file already has.
+                else if (label != null && versions[index] is JsonObject entry && entry["versionLabel"] == null) entry["versionLabel"] = label;
             }
             if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
             // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.

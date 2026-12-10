@@ -62,9 +62,11 @@ class Client(val base: URI, @Volatile private var token: String? = null) {
         if (!response.isSuccessful) {
             // Proxies and unmatched routes answer with empty or HTML bodies.
             val error = text?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
-            throw ApiError(response.code, error?.get("code")?.jsonPrimitive?.contentOrNull ?: "http_error",
-                error?.get("message")?.jsonPrimitive?.contentOrNull ?: "Request failed (${response.code}).",
-                error?.get("field")?.jsonPrimitive?.contentOrNull)
+            // Only string members count; objects, arrays, numbers and null fall back to the defaults.
+            fun member(key: String) = (error?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+            throw ApiError(response.code, member("code") ?: "http_error",
+                member("message") ?: "Request failed (${response.code}).",
+                member("field"))
         }
         text?.let(Json::parseToJsonElement) ?: JsonNull
     }
