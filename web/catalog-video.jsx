@@ -88,7 +88,9 @@ export function VideoView({lib,id}){
       </div>
     </header>
     <Status message={message}/>
-    {video.handover&&<p className="callout">Handed over to {video.handover.pluginName}: the plugin takes the video with its next result.</p>}
+    {video.handover&&<p className="callout">{video.handover.state==='none'?
+      <>Handed over to {video.handover.pluginName}, but the plugin did not recognize any of its files, so the video stays as it is. Hand it over to another plugin or edit it yourself.</>:
+      <>Handed over to {video.handover.pluginName}: the plugin takes the video with its next result.</>}</p>}
     {video.suggestions.length>0&&<Suggestions items={video.suggestions} working={working} decide={decide} video/>}
 
     <section className="detail-section"><h3>Description</h3>

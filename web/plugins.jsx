@@ -117,7 +117,7 @@ function Suggestions({api,run,report}){
 }
 
 export function SettingField({setting}){
-  const common={name:setting.key,required:setting.required&&!setting.isSet&&setting.type!=='boolean'};
+  const common={name:setting.key,required:setting.required&&setting.type!=='boolean'&&(setting.type!=='secret'||!setting.isSet)};
   if(setting.type==='choice')return <label>{setting.label}<select {...common} defaultValue={setting.value??''}>{!setting.required&&<option value="">–</option>}
     {(setting.options||[]).map(o=><option key={o} value={o}>{o}</option>)}</select>{setting.description&&<small>{setting.description}</small>}</label>;
   if(setting.type==='boolean')return <label><input type="checkbox" name={setting.key} defaultChecked={Boolean(setting.value)}/><span>{setting.label}{setting.description&&<small>{setting.description}</small>}</span></label>;

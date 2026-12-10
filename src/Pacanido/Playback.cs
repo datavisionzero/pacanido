@@ -88,7 +88,7 @@ static class Playback
             using var db = store.Open();
             History.Report(ctx, db, id, body);
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 }
 record ProgressInput(long PositionMs, string? ReportId = null, DateTimeOffset? ActionAt = null, PlayedInterval[]? Intervals = null);

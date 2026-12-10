@@ -83,13 +83,6 @@ static class PublicContract
                             }
                         };
                     }
-                    // Results.NoContent() is not visible to the generator, which assumes 200.
-                    if (path == "/api/media/playback/{id}/progress")
-                    {
-                        var responses = item.Operations![HttpMethod.Put].Responses!;
-                        responses.Remove("200");
-                        responses["204"] = new OpenApiResponse { Description = "No Content" };
-                    }
                     // Browse.Videos reads its filters from the query string by hand.
                     if (path == "/api/media/libraries/{library}/videos" && item.Operations!.TryGetValue(HttpMethod.Get, out var videos))
                     {

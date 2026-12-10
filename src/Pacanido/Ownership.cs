@@ -34,10 +34,13 @@ static class Ownership
         return (long)row["revision"]!;
     }
 
-    /// <summary>Records the writer as owner and applies a stated lock. Does not change the revision.</summary>
-    public static void Claim(SqliteConnection db, string video, string provider, bool? locked) =>
+    /// <summary>Records the writer as owner and applies a stated lock. A change of owner ends a handover. Does not change the revision.</summary>
+    public static void Claim(SqliteConnection db, string video, string provider, bool? locked)
+    {
+        EndHandover(db, video, provider);
         db.Run("UPDATE videos SET owner=$owner,locked=coalesce($locked,locked) WHERE id=$id AND (owner IS NOT $owner OR locked IS NOT coalesce($locked,locked))",
             ("owner", provider), ("locked", locked), ("id", video));
+    }
 
     /// <summary>The lock statement of a request without a body: the query parameter <c>locked</c>.</summary>
     public static bool? LockParameter(HttpContext ctx) => ctx.Request.Query["locked"].ToString() switch
@@ -58,12 +61,25 @@ static class Ownership
         return (takeover, locked);
     }
 
-    /// <summary>Requires ownership of the file's video, when it belongs to one.</summary>
-    public static void RequireFile(SqliteConnection db, string library, string file, string provider)
+    /// <summary>
+    /// Requires ownership of the file's video, when it belongs to one, and returns that video. A locked video is
+    /// changed only when the request states the lock in <paramref name="locked"/>; the caller then applies it.
+    /// </summary>
+    public static string? RequireFile(SqliteConnection db, string library, string file, string provider, bool? locked = null)
     {
-        if (db.Rows("SELECT v.owner FROM files f JOIN videos v ON v.id=f.video WHERE f.id=$file AND v.library=$lib", ("file", file), ("lib", library)).FirstOrDefault() is { } row
-            && (string?)row["owner"] != provider) throw NotOwner();
+        if (db.Rows("SELECT v.id,v.owner,v.locked FROM files f JOIN videos v ON v.id=f.video WHERE f.id=$file AND v.library=$lib", ("file", file), ("lib", library)).FirstOrDefault() is not { } row)
+            return null;
+        if ((string?)row["owner"] != provider) throw NotOwner();
+        if ((long)row["locked"]! != 0 && locked == null) throw Locked();
+        return (string)row["id"]!;
     }
+
+    /// <summary>
+    /// Ends the video's handover when <paramref name="provider"/> becomes its new owner, so a plugin it was handed
+    /// to earlier does not later overwrite the new owner's metadata automatically. Call before the owner changes.
+    /// </summary>
+    public static void EndHandover(SqliteConnection db, string video, string provider) =>
+        db.Run("DELETE FROM handovers WHERE video=$id AND EXISTS(SELECT 1 FROM videos WHERE id=$id AND owner IS NOT $owner)", ("id", video), ("owner", provider));
 
     public static void Map(WebApplication app, Database store)
     {

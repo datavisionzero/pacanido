@@ -77,7 +77,7 @@ function formFrom(kind,record,owner){
 export function RecordEditor({lib,kind,id}){
   const libId=lib.id,k=kinds[kind],creating=!id,path='libraries/'+libId+'/records/'+kind+(id?'/'+id:'');
   const returnTo=creating?listHash(libId,kind):catalogHash(libId,kind,id);
-  const [loaded,setLoaded]=useState(null),[loadError,setLoadError]=useState(null),[form,setForm]=useState(null),[parents,setParents]=useState([]);
+  const [loaded,setLoaded]=useState(null),[loadError,setLoadError]=useState(null),[form,setForm]=useState(null),[parents,setParents]=useState([]),[parentsError,setParentsError]=useState('');
   const [errors,setErrors]=useState({}),[problem,setProblem]=useState(''),[saving,setSaving]=useState(false),[conflict,setConflict]=useState(false),[generation,setGeneration]=useState(0);
   const initial=useRef(''),formElement=useRef(null);
   useEffect(()=>{
@@ -87,7 +87,16 @@ export function RecordEditor({lib,kind,id}){
       const next=formFrom(kind,doc.record,doc.owner);
       setLoaded(doc);setForm(next);initial.current=JSON.stringify(next);setErrors({});setProblem('');setConflict(false);
     }).catch(e=>{if(live)setLoadError(e);});
-    if(kind==='categories')request('libraries/'+libId+'/records/categories?parent=none&limit=200').then(r=>{if(live)setParents(r.items.filter(c=>c.id!==id));}).catch(()=>{});
+    // Every main category can be a parent; the server returns at most 200 per request, so page through them.
+    if(kind==='categories')(async()=>{
+      const all=[];
+      for(let offset=0;;offset+=200){
+        const r=await request('libraries/'+libId+'/records/categories?parent=none&limit=200&offset='+offset);
+        all.push(...r.items);
+        if(!r.items.length||all.length>=r.total)break;
+      }
+      return all;
+    })().then(all=>{if(live){setParents(all.filter(c=>c.id!==id));setParentsError('');}}).catch(e=>{if(live)setParentsError('The main categories could not be loaded: '+e.message);});
     return ()=>{live=false;};
   },[path,generation]);
   const dirty=!!form&&JSON.stringify(form)!==initial.current;
@@ -104,7 +113,7 @@ export function RecordEditor({lib,kind,id}){
   function exit(target=returnTo){leaving.current=true;leaveEditor(target);}
   async function save(event,force=false){
     event?.preventDefault();
-    if(saving)return;
+    if(saving||(!creating&&!dirty&&!conflict))return;
     const element=formElement.current;
     if(!element.checkValidity()){element.querySelector(':invalid')?.focus();element.reportValidity();return;}
     const body={};
@@ -146,8 +155,10 @@ export function RecordEditor({lib,kind,id}){
       {basics.filter(d=>d!==nameDef&&!short(d)&&d.type!=='long'&&d.type!=='person'&&d.type!=='parent').map(field)}
       {kind==='categories'&&<label className={'field'+(errors.parentId?' invalid':'')}>{label(profile,kind,'parentId')}
         <select id="field-parentId" value={form.fields.parentId} disabled={loaded.children.length>0} onChange={e=>setField('parentId')(e.target.value)}>
-          <option value="">None – a main category</option>{parents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <option value="">None – a main category</option>{parents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          {loaded.parent&&!parents.some(p=>p.id===loaded.parent.id)&&<option value={loaded.parent.id}>{loaded.parent.name}</option>}</select>
         <small>{loaded.children.length?'This category has subcategories, so it stays a main category.':'Choose a main category to make this a subcategory.'}</small>
+        {parentsError&&<small className="field-error" role="alert">{parentsError}</small>}
         {errors.parentId&&<small className="field-error">{errors.parentId}</small>}</label>}
       {kind==='studios'&&<RecordPicker lib={libId} kind="people" id="field-ownerPersonId" label={label(profile,kind,'ownerPersonId')} multiple={false} allowCreate={false}
         value={form.owner} onChange={value=>{setForm(f=>({...f,owner:value}));setErrors(e=>({...e,ownerPersonId:undefined}));}} error={errors.ownerPersonId}

@@ -40,7 +40,7 @@ function FileDetails({file,library,close,api,changed}){
     try{await navigator.clipboard.writeText(value);setMessage(label+' copied.');}
     catch{setMessage('Copy is unavailable in this browser. You can select and copy the value below.');}
   }
-  return <FileDrawer title="File details" close={close}>
+  return <FileDrawer title="File details" close={close} busy={working}>
     <div className="file-detail-title"><span className="file-symbol"><Glyph icon="file"/></span><h3>{filename}</h3></div>
     <div className="file-badges"><Availability file={file}/><Badge tone={file.videoId?'accent':'neutral'}>{file.videoId?'Assigned to video':'Unassigned'}</Badge></div>
     <p className="notice" role="status">{message}</p>
@@ -163,7 +163,8 @@ export function LibraryFiles({lib,api,onChanged,report}){
     </div></nav>
     {selected&&<FileDetails file={selected} library={lib.id} api={api} close={()=>setSelected(null)} changed={async()=>{
       const result=await api('libraries/'+lib.id+'/files?'+new URLSearchParams({q:query,status,folder,offset:String(offset),limit:String(limit)}));
-      setData(result);setSelected(result.items.find(f=>f.id===selected.id)||null);await onChanged();}}/>}
+      const id=selected.id;
+      setData(result);setSelected(current=>current&&current.id===id?result.items.find(f=>f.id===id)||null:current);await onChanged();}}/>}
     {cleanup&&<Cleanup library={lib.id} api={api} close={()=>setCleanup(false)} complete={cleaned}/>}
   </section>;
 }

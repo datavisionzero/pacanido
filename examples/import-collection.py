@@ -17,9 +17,11 @@ args=parser.parse_args()
 args.state.mkdir(parents=True,exist_ok=True)
 index=args.state/"results.json"
 results=json.loads(index.read_text()) if index.exists() else {}
+seen=set()
 for path in sorted(args.directory.rglob("*.pacanido.json")):
     rel=str(path.relative_to(args.directory))
     identity=hashlib.sha256((args.base+"\0"+args.library+"\0"+rel).encode()+path.read_bytes()).hexdigest()
+    seen.add(identity)
     if results.get(identity,{}).get("status")=="complete":continue
     plan=args.state/(identity+".json")
     command=[sys.executable,str(Path(__file__).with_name("import-sidecar.py")),args.base,args.library,str(path),
@@ -32,4 +34,5 @@ for path in sorted(args.directory.rglob("*.pacanido.json")):
     temporary.write_text(json.dumps(results,indent=2)+"\n")
     os.replace(temporary,index)
     print(rel,results[identity]["status"])
-sys.exit(1 if any(r["status"]=="pending" for r in results.values()) else 0)
+# Only sidecars present in this scan count; superseded or deleted ones stay in the history.
+sys.exit(1 if any(results[i]["status"]=="pending" for i in seen) else 0)

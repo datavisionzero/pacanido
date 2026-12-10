@@ -146,7 +146,7 @@ app.MapPost("/api/logout", (HttpContext ctx) =>
     using var db = store.Open();
     db.Run("DELETE FROM sessions WHERE token=$token", ("token", Access.Credential(ctx)));
     return Results.NoContent();
-});
+}).Produces(StatusCodes.Status204NoContent);
 app.MapPost("/admin/users", (HttpContext ctx, Login body) =>
 {
     using var db = store.Open();

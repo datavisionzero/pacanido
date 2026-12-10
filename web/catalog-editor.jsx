@@ -94,7 +94,8 @@ export function VideoEditor({lib,id,fileId}){
   function cancel(){if(!dirty||confirm('Discard your changes to this video?'))exit();}
   async function save(event,force=false){
     event?.preventDefault();
-    if(saving)return;
+    // Like the disabled Save button: an unchanged form is not saved, which would lock the video and bump its revision.
+    if(saving||(!creating&&!dirty&&!conflict))return;
     const element=formElement.current;
     if(!element.checkValidity()){element.querySelector(':invalid')?.focus();element.reportValidity();return;}
     const {body,targets}=compose(form,creating);

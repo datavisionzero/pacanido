@@ -24,7 +24,7 @@ static class Preferences
             if (input.SubtitleMode is not ("off" or "forced" or "preferred")) throw new ApiError(400, "invalid_mode", "Select off, forced or preferred.", "subtitleMode");
             db.Run("INSERT OR REPLACE INTO preferences VALUES($user,$audio,$subtitle,$mode)", ("user", user), ("audio", input.AudioLanguage), ("subtitle", input.SubtitleLanguage), ("mode", input.SubtitleMode));
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
         const string path = "/api/media/libraries/{library}/files/{id}/tracks";
         app.MapGet(path, (HttpContext ctx, string library, string id) =>
         {
@@ -44,7 +44,7 @@ static class Preferences
                 """, ("user", user), ("audio", input.Audio), ("sub", input.Subtitle), ("lib", library), ("id", id)) != 1)
                 throw new ApiError(404, "unknown_file", "Media file was not found.");
             return Results.NoContent();
-        });
+        }).Produces(StatusCodes.Status204NoContent);
     }
 }
 record PreferenceInput(string? AudioLanguage, string? SubtitleLanguage, string SubtitleMode);

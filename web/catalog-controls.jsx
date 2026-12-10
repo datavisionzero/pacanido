@@ -53,18 +53,28 @@ const describe=(kind,record)=>kind==='categories'&&record.relatedName?record.rel
 export function RecordPicker({lib,kind,label:text,value,onChange,multiple=true,allowCreate=true,chips=true,placeholder,exclude=[],hint,error,id:given}){
   const generated=useId(),id=given||'picker-'+generated.replace(/:/g,''),listId=id+'-list';
   const [query,setQuery]=useState(''),[open,setOpen]=useState(false),[options,setOptions]=useState([]),[active,setActive]=useState(-1),[loading,setLoading]=useState(false);
-  const input=useRef(null);
+  // The search text the options were found for. Enter before the options of the current text arrive waits for them,
+  // so it never picks from an older search.
+  const [fetchedFor,setFetchedFor]=useState(null);
+  const input=useRef(null),pendingEnter=useRef(false);
   useEffect(()=>{
     if(!open)return;
     let live=true;setLoading(true);
-    const timer=setTimeout(()=>request('libraries/'+lib+'/records/'+kind+'?'+new URLSearchParams({q:query.trim(),limit:'12'}))
-      .then(result=>{if(live){setOptions(result.items);setActive(-1);}}).catch(()=>{if(live)setOptions([]);}).finally(()=>{if(live)setLoading(false);}),120);
+    const q=query.trim();
+    const timer=setTimeout(()=>request('libraries/'+lib+'/records/'+kind+'?'+new URLSearchParams({q,limit:'12'}))
+      .then(result=>{if(live){setOptions(result.items);setFetchedFor(q);setActive(-1);}}).catch(()=>{if(live){setOptions([]);setFetchedFor(q);}}).finally(()=>{if(live)setLoading(false);}),120);
     return ()=>{live=false;clearTimeout(timer);};
   },[query,open,lib,kind]);
   const chosen=new Set(value.filter(v=>v.id).map(v=>v.id)),trimmed=query.trim(),lower=trimmed.toLowerCase();
+  const fresh=fetchedFor===trimmed&&!loading;
   const shown=options.filter(o=>!chosen.has(o.id)&&!exclude.includes(o.id));
   const known=kind!=='people'&&(options.some(o=>o.name.toLowerCase()===lower&&(kind!=='categories'||!o.parentId))||value.some(v=>v.name.toLowerCase()===lower));
   const items=[...shown.map(record=>({record})),...(allowCreate&&trimmed&&trimmed.length<=255&&!known?[{create:trimmed}]:[])];
+  useEffect(()=>{
+    if(!pendingEnter.current||!fresh)return;
+    pendingEnter.current=false;
+    if(open&&items.length&&trimmed)pick(items[0]);
+  },[fresh]);
   function pick(item){
     const entry=item.create?{name:item.create,isNew:true,ref:reference()}:{id:item.record.id,name:item.record.name,detail:describe(kind,item.record)};
     onChange(multiple?[...value,entry]:[entry]);setQuery('');setActive(-1);
@@ -74,8 +84,9 @@ export function RecordPicker({lib,kind,label:text,value,onChange,multiple=true,a
     if(event.key==='ArrowDown'){event.preventDefault();setOpen(true);setActive(a=>Math.min(items.length-1,a+1));}
     else if(event.key==='ArrowUp'){event.preventDefault();setActive(a=>Math.max(-1,a-1));}
     else if(event.key==='Enter'){
-      if(open&&items.length&&(active>=0||trimmed)){event.preventDefault();pick(items[Math.max(0,active)]);}
-      else if(trimmed)event.preventDefault();
+      // A highlighted option is what the viewer sees and chose; otherwise the first option of the current text.
+      if(open&&items.length&&active>=0){event.preventDefault();pick(items[active]);}
+      else if(trimmed){event.preventDefault();if(!fresh)pendingEnter.current=true;else if(open&&items.length)pick(items[0]);}
     }
     else if(event.key==='Escape'&&open){event.preventDefault();event.stopPropagation();setOpen(false);}
     else if(event.key==='Backspace'&&!query&&multiple&&chips&&value.length)onChange(value.slice(0,-1));
@@ -92,7 +103,7 @@ export function RecordPicker({lib,kind,label:text,value,onChange,multiple=true,a
       <input ref={input} id={id} role="combobox" aria-expanded={open&&items.length>0} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={open&&active>=0?listId+'-'+active:undefined} aria-invalid={error?true:undefined} aria-describedby={error?id+'-error':undefined}
         autoComplete="off" value={query} placeholder={placeholder||'Search or add …'} maxLength={255}
-        onChange={e=>{setQuery(e.target.value);setOpen(true);}} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)} onKeyDown={key}/>
+        onChange={e=>{pendingEnter.current=false;setQuery(e.target.value);setOpen(true);}} onFocus={()=>setOpen(true)} onBlur={()=>{if(pendingEnter.current){pendingEnter.current=false;const exact=items.find(i=>i.create||i.record.name.toLowerCase()===lower);if(exact)pick(exact);}setOpen(false);}} onKeyDown={key}/>
       {open&&(items.length>0||loading)&&<ul className="picker-options" id={listId} role="listbox" aria-label={text}>
         {items.map((item,index)=><li key={item.record?.id||'create'} id={listId+'-'+index} role="option" aria-selected={index===active}
           className={(index===active?'active ':'')+(item.create?'create':'')} onMouseDown={e=>e.preventDefault()} onClick={()=>pick(item)}>
@@ -173,6 +184,8 @@ export function useLeaveGuard(dirty,message){
     if(!dirty)return;
     const unload=event=>{event.preventDefault();event.returnValue='';};
     const click=event=>{
+      // Modified or non-primary clicks open a new tab or window and leave this page as it is.
+      if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
       const link=event.target.closest?.('a[href]');
       if(!link||leaving.current||link.target==='_blank'||event.defaultPrevented)return;
       if(confirm(message))leaving.current=true;

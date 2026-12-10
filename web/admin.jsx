@@ -158,7 +158,7 @@ function Console(){
   async function run(work,success='Saved.'){
     if(lock.current)return;
     lock.current=true;setBusy(true);report('');
-    try{await work();await refresh();report(success);}
+    try{await work();await refresh();if(success)report(success);}
     catch(e){report(e.message,'error');}
     finally{lock.current=false;setBusy(false);}
   }

@@ -211,8 +211,9 @@ static class Sync
         var horizon = (long)db.Rows("SELECT coalesce((SELECT horizon FROM journal WHERE library=$lib),0) AS horizon", ("lib", library))[0]["horizon"]!;
         // The newest entry may itself have been compacted, so the head never falls below the horizon.
         var head = Math.Max(horizon, (long)db.Rows("SELECT coalesce(max(seq),0) AS head FROM changes WHERE library=$lib", ("lib", library))[0]["head"]!);
-        if (cursor < 0 || cursor > head || cursor > 0 && (cursor < horizon || cursor != horizon
-            && db.Rows("SELECT 1 FROM changes WHERE library=$lib AND seq=$cursor", ("lib", library), ("cursor", cursor)).Count == 0))
+        // Cursor 0 is older than a compacted range too: replaying from it would never reach the horizon.
+        if (cursor < 0 || cursor > head || cursor < horizon || cursor > 0 && cursor != horizon
+            && db.Rows("SELECT 1 FROM changes WHERE library=$lib AND seq=$cursor", ("lib", library), ("cursor", cursor)).Count == 0)
             throw new ApiError(409, "snapshot_required", "Fetch a fresh snapshot for this library.");
         return head;
     }

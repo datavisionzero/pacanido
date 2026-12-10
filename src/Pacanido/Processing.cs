@@ -2,41 +2,59 @@ using Microsoft.Data.Sqlite;
 
 static class Processing
 {
+    // A pending digest could turn an apparently unique match into an ambiguous one.
+    const string Pairs = """
+        SELECT a.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
+        JOIN files a ON a.sha256=b.sha256 AND a.size=b.size JOIN folders ad ON ad.id=a.folder AND ad.library=bd.library
+        WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT a.missing AND ad.reachable AND a.video IS NULL
+        AND ($file IS NULL OR a.id=$file)
+        -- A file with its own playback history is not merged away; that would lose the history.
+        AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
+        AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
+        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
+            AND o.size=a.size AND o.sha256=a.sha256)
+        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
+            AND o.size=a.size AND o.sha256 IS NULL AND NOT o.missing)
+        """;
     public static void Reconcile(SqliteConnection db)
     {
         // Runs after every discovery and processing batch. Only a missing file with a digest can be matched,
         // so the usual case is a single lookup through the files_sha256 index.
         if (db.Rows("SELECT 1 FROM files WHERE sha256 IS NOT NULL AND missing LIMIT 1").Count == 0) return;
-        // A pending digest could turn an apparently unique match into an ambiguous one.
-        foreach (var pair in db.Rows("""
-            SELECT a.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
-            JOIN files a ON a.sha256=b.sha256 AND a.size=b.size JOIN folders ad ON ad.id=a.folder AND ad.library=bd.library
-            WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT a.missing AND ad.reachable AND a.video IS NULL
-            -- A file with its own playback history is not merged away; that would lose the history.
-            AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
-            AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
-            AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
-                AND o.size=a.size AND o.sha256=a.sha256)
-            AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
-                AND o.size=a.size AND o.sha256 IS NULL AND NOT o.missing)
-            """))
+        foreach (var pair in db.Rows(Pairs, ("file", null)))
         try
         {
             using var tx = db.BeginTransaction();
-            var args = new (string, object?)[] { ("current", pair["currentId"]), ("old", pair["missingId"]) };
-            var found = db.Rows("SELECT * FROM files WHERE id=$current AND NOT missing AND video IS NULL", args).FirstOrDefault();
-            if (found == null) continue;
-            db.Run("DELETE FROM files WHERE id=$current", args);
-            db.Run("""
-                UPDATE files SET folder=$folder,rel=$rel,modified=$modified,observed=$observed,seen=$seen,missing=0,
-                missingSince=NULL,revision=revision+1 WHERE id=$id
-                """, ("id", pair["missingId"]), ("folder", found["folder"]), ("rel", found["rel"]), ("modified", found["modified"]),
-                ("observed", found["observed"]), ("seen", found["seen"]));
-            db.Run("UPDATE folders SET lastScan=NULL WHERE id=$folder", ("folder", found["folder"]));
+            Merge(db, pair);
             tx.Commit();
         }
         // One pair that cannot be merged must not stop the others or the processing pass.
         catch (SqliteException) { }
+    }
+    // Reconciles one file inside the caller's transaction, in the same commit that stores its digest. Otherwise
+    // plugin matching could give the moved file a new video before the next Reconcile pass.
+    public static void ReconcileFile(SqliteConnection db, string file)
+    {
+        foreach (var pair in db.Rows(Pairs, ("file", file)))
+        {
+            // A merge that fails halfway must not leave the current row deleted in the caller's transaction.
+            db.Run("SAVEPOINT reconcile");
+            try { Merge(db, pair); db.Run("RELEASE reconcile"); }
+            catch (SqliteException) { db.Run("ROLLBACK TO reconcile; RELEASE reconcile"); }
+        }
+    }
+    static void Merge(SqliteConnection db, Dictionary<string, object?> pair)
+    {
+        var args = new (string, object?)[] { ("current", pair["currentId"]), ("old", pair["missingId"]) };
+        var found = db.Rows("SELECT * FROM files WHERE id=$current AND NOT missing AND video IS NULL", args).FirstOrDefault();
+        if (found == null) return;
+        db.Run("DELETE FROM files WHERE id=$current", args);
+        db.Run("""
+            UPDATE files SET folder=$folder,rel=$rel,modified=$modified,observed=$observed,seen=$seen,missing=0,
+            missingSince=NULL,revision=revision+1 WHERE id=$id
+            """, ("id", pair["missingId"]), ("folder", found["folder"]), ("rel", found["rel"]), ("modified", found["modified"]),
+            ("observed", found["observed"]), ("seen", found["seen"]));
+        db.Run("UPDATE folders SET lastScan=NULL WHERE id=$folder", ("folder", found["folder"]));
     }
     public static void Map(WebApplication app, Database store)
     {
@@ -48,7 +66,12 @@ static class Processing
             path = Path.GetFullPath(path ?? root);
             if (!Server.Inside(path, root) || !Directory.Exists(path) || !Scanner.SafePath(path))
                 throw new ApiError(400, "invalid_folder", "Select a mounted media folder.", "path");
-            return Directory.EnumerateDirectories(path).Where(Scanner.SafePath).Order().Select(p => new { path = p, name = Path.GetFileName(p) }).ToArray();
+            // The enumeration is lazy, so it is materialized inside the try.
+            try { return Directory.EnumerateDirectories(path).Where(Scanner.SafePath).Order().Select(p => new { path = p, name = Path.GetFileName(p) }).ToArray(); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                throw new ApiError(400, "invalid_folder", "The folder cannot be read.", "path");
+            }
         });
         app.MapPatch("/admin/libraries/{id}/processing", (HttpContext ctx, string id, ProcessingInput input) =>
         {

@@ -22,7 +22,10 @@ function signOut(keepalive=false){
 window.addEventListener('pagehide',()=>signOut(true));
 document.querySelector('form').onsubmit=async event=>{
   event.preventDefault();
-  const form=event.currentTarget;
+  const form=event.currentTarget, submit=form.querySelector('button');
+  // A second submit would sign in again and leave the first session behind.
+  if(submit.disabled)return;
+  submit.disabled=true;
   const {username,password,code:entered}=Object.fromEntries(new FormData(form));
   try {
     token=(await post('login',{username,password,deviceName:'Device confirmation'})).token;
@@ -33,8 +36,13 @@ document.querySelector('form').onsubmit=async event=>{
     document.querySelector('section').hidden=false;
     status.textContent='';
   }catch(e){await signOut();status.textContent=e.message;}
+  finally{submit.disabled=false;}
 };
-document.querySelector('#confirm').onclick=async()=>{
+document.querySelector('#confirm').onclick=async event=>{
+  // A second confirmation of the same code fails and would hide that the first one succeeded.
+  const button=event.currentTarget;
+  if(button.disabled)return;
+  button.disabled=true;
   try{
     await post('device/confirm',{userCode:code});
     status.textContent='Device connected. You can close this page.';
@@ -44,5 +52,6 @@ document.querySelector('#confirm').onclick=async()=>{
   }finally{
     await signOut();
     document.querySelector('section').hidden=true;
+    button.disabled=false;
   }
 };

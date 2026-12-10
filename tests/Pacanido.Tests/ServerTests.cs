@@ -10,9 +10,15 @@ sealed class TestStore : IDisposable
     public readonly Database Store;
     public TestStore() => Store = new Database(Directory);
     public SqliteConnection Open() => Store.Open();
+    // Clears only this store's pool: ClearAllPools would close the pooled connections of tests running in parallel.
+    public void ClearPool()
+    {
+        using var db = Store.Open();
+        SqliteConnection.ClearPool(db);
+    }
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        ClearPool();
         try { System.IO.Directory.Delete(Directory, true); } catch (IOException) { }
     }
 }
@@ -131,7 +137,7 @@ public class DatabaseTests
             // Return to the previous layout: no session activity, no journal timestamps.
             db.Run("DROP INDEX sessions_user; ALTER TABLE sessions DROP COLUMN lastUsed; DROP INDEX changes_at; ALTER TABLE changes DROP COLUMN at; PRAGMA user_version=10");
         }
-        SqliteConnection.ClearAllPools();
+        test.ClearPool();
         var upgraded = new Database(test.Directory);
         using var after = upgraded.Open();
         Assert.Equal((long)Database.SchemaVersion, after.Rows("PRAGMA user_version")[0]["user_version"]);
@@ -150,7 +156,7 @@ public class DatabaseTests
     {
         using var test = new TestStore();
         using (var db = test.Open()) db.Run("PRAGMA user_version=" + (Database.SchemaVersion + 1));
-        SqliteConnection.ClearAllPools();
+        test.ClearPool();
         Assert.Throws<InvalidOperationException>(() => new Database(test.Directory));
     }
 }
@@ -183,7 +189,8 @@ public class JournalTests
         var left = db.Rows("SELECT id,json_extract(data,'$.title') AS title FROM changes ORDER BY seq");
         Assert.Equal(new[] { "a:A2", "a:A3" }, left.Select(r => r["id"] + ":" + r["title"]));
         Assert.Equal(recent, Sync.Head(db, "lib", null, null));
-        Assert.Equal(recent, Sync.Head(db, "lib", 0, null));
+        // Replaying the compacted range from the start would page into cursors below the horizon.
+        Assert.Equal(409, Assert.Throws<ApiError>(() => Sync.Head(db, "lib", 0, null)).Status);
         // The end of the compacted range stays usable even though its own entry was removed.
         Assert.Equal(recent, Sync.Head(db, "lib", old, null));
         Assert.Equal(409, Assert.Throws<ApiError>(() => Sync.Head(db, "lib", created, null)).Status);
