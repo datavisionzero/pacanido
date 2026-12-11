@@ -8,6 +8,7 @@ function Status({plugin}){
   const [tone,label]=statusLabels[plugin.status]||['neutral',plugin.status];
   return <Badge tone={tone}>{label}</Badge>;
 }
+const developerGuide='https://github.com/datavisionzero/pacanido/blob/main/PLUGINS.md#writing-a-plugin';
 function plural(n,one,many){return n+' '+(n===1?one:many);}
 
 /** Loads the plugin overview and reloads it after each change. */
@@ -59,6 +60,7 @@ function Installed({api,run,report}){
         <label>Plugin package<input type="file" name="package" accept=".zip,application/zip" required/><small>A ZIP file with plugin.json at its root. Install only plugins you trust: they run inside the server with full access.</small></label>
         <Button primary icon="add" label="Install package"/>
       </form>
+      <p>Writing your own plugin? The <a href={developerGuide} target="_blank" rel="noreferrer">plugin developer guide</a> explains the plugin API, the manifest, packaging and publishing in the catalog.</p>
     </section>
   </>;
 }
