@@ -2,7 +2,7 @@
 # Export the release target locally and smoke-test it. Keep the host's default builder and image tag intact.
 set -eu
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.15}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.16}
 mkdir -p "$output"
 builder=$(docker buildx create --driver docker-container)
 smoke=pacanido-arm64-smoke:$$

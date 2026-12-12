@@ -239,9 +239,11 @@ with sync_playwright() as playwright:
     page.reload()
     link("Open demo player").click()
     expect(page.get_by_role("region", name="Video catalog")).to_be_visible()
+    button("Profile").click()
     button("Sign out").click()
     button("Open demo player").click()
     expect(page.get_by_role("region", name="Video catalog")).to_be_visible()
+    button("Profile").click()
     with page.expect_navigation(wait_until="load"):
         button("Sign out").click()
     page.goto(base)

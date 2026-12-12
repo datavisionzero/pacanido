@@ -1,7 +1,7 @@
 # Use this standalone file, not as an override of compose.yaml (which publishes HTTP).
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.15
+    image: pacanido:0.1.0-rc.16
     build: .
     restart: unless-stopped
     environment:

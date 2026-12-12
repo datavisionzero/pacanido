@@ -1,7 +1,7 @@
 #!/bin/sh
 # Browse from a second container on an isolated multicast network.
 set -eu
-image=${1:-pacanido:0.1.0-rc.15}
+image=${1:-pacanido:0.1.0-rc.16}
 network=$(docker network create "pacanido-discovery-$$")
 server=
 publisher=

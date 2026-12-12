@@ -4,7 +4,7 @@
 # run starts with an empty output directory so that the checksums only cover this run.
 # PACANIDO_ALLOW_DIRTY=1 exports the tracked modifications as well, for development only.
 set -eu
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.15}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.16}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
