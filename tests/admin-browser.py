@@ -5,7 +5,7 @@ from current_chrome import like_current_chrome
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
-    page = like_current_chrome(browser.new_page())
+    page = like_current_chrome(browser.new_context().new_page())
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     base = os.environ["PACANIDO_BASE_URL"]
@@ -205,6 +205,18 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("heading", name="System", exact=True)).to_be_visible()
     current("Server")
     expect(page.get_by_text("Not configured")).to_be_visible()
+    expect(link("Connect a TV or app")).to_have_attribute("href", "/pair.html")
+    pair = page.request.post(base + "/api/device/authorize", data={"name": "Living Room TV"}).json()
+    phone = page.context.new_page()
+    phone.set_viewport_size({"width": 375, "height": 812})
+    phone.goto(pair["verification_uri_complete"])
+    expect(phone.locator("#description")).to_contain_text("Living Room TV to operator")
+    expect(phone.locator("#credentials")).to_be_hidden()
+    assert phone.url == pair["verification_uri"]
+    phone.get_by_role("button", name="Confirm device").click()
+    expect(phone.get_by_role("status")).to_contain_text("Device connected")
+    phone.close()
+    assert page.request.post(base + "/api/device/token", data={"deviceCode": pair["device_code"]}).json()["username"] == "operator"
     for name in ["Processing", "Error log", "Demo mode"]:
         link(name).click()
         current(name)

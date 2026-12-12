@@ -269,7 +269,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show user_code and verification_uri, then poll /api/device/token.",
+        "description": "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show the six digits of user_code and verification_uri alongside a QR code of verification_uri_complete, then poll /api/device/token.",
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -317,6 +317,7 @@
                     "device_code",
                     "user_code",
                     "verification_uri",
+                    "verification_uri_complete",
                     "expires_in",
                     "interval"
                   ],
@@ -335,6 +336,12 @@
                       ]
                     },
                     "verification_uri": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "verification_uri_complete": {
                       "type": [
                         "null",
                         "string"
@@ -378,11 +385,25 @@
               "application/json": {
                 "schema": {
                   "required": [
-                    "deviceName"
+                    "username",
+                    "deviceName",
+                    "reviewId"
                   ],
                   "type": "object",
                   "properties": {
+                    "username": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
                     "deviceName": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "reviewId": {
                       "type": [
                         "null",
                         "string"
@@ -4477,6 +4498,12 @@
         "type": "object",
         "properties": {
           "userCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reviewId": {
             "type": [
               "null",
               "string"

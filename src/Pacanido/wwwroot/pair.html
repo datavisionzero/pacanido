@@ -14,14 +14,20 @@
     </header>
     <h2 id="drawer-title">Connect a device</h2>
     <form id="identify">
-      <label>Username<input name="username" autocomplete="username" required></label>
-      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
-      <label>Code on device<input name="code" maxlength="10" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required></label>
+      <p id="account" hidden></p>
+      <div id="credentials">
+        <label>Username<input name="username" autocomplete="username" required></label>
+        <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      </div>
+      <label>Code on device<input name="code" inputmode="numeric" placeholder="123 456" maxlength="10" pattern="[0-9]{3}[ \-]?[0-9]{3}|[A-Fa-f0-9]{10}" autocomplete="one-time-code" spellcheck="false" required></label>
       <button>Review device</button>
+      <button type="button" class="quiet" id="switch" hidden>Use another account</button>
     </form>
     <section hidden>
       <p id="description"></p>
+      <p>Only confirm if the code matches the one on your own device.</p>
       <button id="confirm">Confirm device</button>
+      <button type="button" class="quiet" id="back">Go back</button>
     </section>
     <p role="status"></p>
   </dialog>

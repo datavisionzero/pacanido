@@ -123,6 +123,10 @@ export function Server({state,api}){
       <div><dt>Media root</dt><dd><code>{state.mediaRoot}</code></dd></div>
       <div><dt>Version</dt><dd>{state.version}</dd></div>
     </dl>
+    <section>
+      <a className="button quiet" href="/pair.html">Connect a TV or app</a>
+      <p>Enter the six digits here, or scan the QR code on the TV with your phone’s camera.</p>
+    </section>
     <PhonePairing issue={()=>api('device/phone-code','POST')} revoke={keepalive=>api('device/phone-code','DELETE',undefined,keepalive)}/>
     {state.baseUrl?<figure className="qr"><QRCodeSVG value={state.baseUrl} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
       <p className="callout">Set <code>PACANIDO_BASE_URL</code> to the address other devices use to reach this server and restart it. Playback links and device pairing use this address.</p>}

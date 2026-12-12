@@ -52,13 +52,16 @@ builder.Services.AddRateLimiter(options =>
         if (rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait))
             rejected.HttpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString();
         var (code, message) = rejected.HttpContext.Request.Path.Value?.EndsWith("/login") == true || rejected.HttpContext.Request.Path == "/api/recover"
-            ? ("sign_in_throttled", "Wait before trying again.") : ("slow_down", "Wait before requesting another device code.");
+            ? ("sign_in_throttled", "Wait before trying again.") : ("slow_down", "Wait before trying another device request.");
         await rejected.HttpContext.Response.WriteAsJsonAsync(new { code, message, error = code, error_description = message }, cancel);
     };
     static string Address(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
     // Device codes are requested without credentials, so bound them per client address.
     options.AddPolicy(Server.PairingLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(Address(ctx),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    // Share the guess budget across inspection, confirmation and both authentication methods.
+    options.AddPolicy(Server.VerificationLimit, ctx => RateLimitPartition.GetTokenBucketLimiter(Address(ctx),
+        _ => new TokenBucketRateLimiterOptions { TokenLimit = 12, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(30) }));
     // Devices poll every 5 seconds while they wait (RFC 8628); this leaves room for several at one address.
     options.AddPolicy(Server.PollLimit, ctx => RateLimitPartition.GetTokenBucketLimiter(Address(ctx),
         _ => new TokenBucketRateLimiterOptions { TokenLimit = 60, TokensPerPeriod = 12, ReplenishmentPeriod = TimeSpan.FromSeconds(12) }));
@@ -227,7 +230,7 @@ app.Run();
 
 static class Server
 {
-    public const string PairingLimit = "pairing", PollLimit = "device-poll", LoginLimit = "login";
+    public const string PairingLimit = "pairing", VerificationLimit = "device-verification", PollLimit = "device-poll", LoginLimit = "login";
     // Read on use, so tests and the command line see the current environment.
     public static string? BaseUrl => Environment.GetEnvironmentVariable("PACANIDO_BASE_URL");
     public static string DataDirectory => Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data";

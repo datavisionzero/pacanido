@@ -39,7 +39,8 @@ body {
 .account input[name="code"] { font-family: ui-monospace, monospace }
 .account #identify input[name="code"] { letter-spacing: .12em; text-transform: uppercase }
 .account form small { display: block; margin: .375rem 0 1.1rem }
-.account form button, .account #confirm { width: 100%; margin-top: .375rem }
+.account button[hidden] { display: none }
+.account form button, .account #back, .account #confirm { width: 100%; margin-top: .375rem }
 .account .sign-in { display: flex; align-items: center; justify-content: center; min-height: 44px; margin-top: .5rem }
 .account [role="status"]:not(:empty) {
   padding: .75rem 1rem;
