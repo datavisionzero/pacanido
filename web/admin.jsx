@@ -7,7 +7,7 @@ import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
-import {Catalog} from './catalog.jsx';
+import {Catalog,CatalogNav} from './catalog.jsx';
 import {Plugins} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
@@ -106,6 +106,12 @@ function isPageRoute(hash){
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
   const [notice,setNotice]=useState({text:'',tone:'ok'}),[busy,setBusy]=useState(false),[menuOpen,setMenuOpen]=useState(false);
+  const [showMain,setShowMain]=useState(false);
+  const lastCatalog=useRef(null),menu=useRef(null);
+  function switchNavigation(show){
+    setShowMain(show);
+    requestAnimationFrame(()=>menu.current?.querySelector('nav [aria-current]')?.focus());
+  }
   const [demo,setDemo]=useState(null);
   useEffect(()=>{
     fetch('/api/discovery').then(r=>r.json()).then(info=>{if(info.demo)setDemo({adminPreview:info.demoAdminPreview,...info.demo});}).catch(()=>{});
@@ -124,7 +130,12 @@ function Console(){
       const next=location.hash.slice(1)||'libraries',previous=new URL(event.oldURL).hash.slice(1)||'libraries';
       const trigger=document.activeElement;
       setRoute(location.hash.slice(1));report('');setMenuOpen(false);
-      const [nextPage,nextId]=next.split('/'),[previousPage,previousId]=previous.split('/');
+      const [nextPage,nextId]=next.split('?')[0].split('/'),[previousPage,previousId]=previous.split('?')[0].split('/');
+      setShowMain(false);
+      if(location.hash&&previousPage==='catalog'&&nextPage!=='catalog'&&previousId){
+        // Lists update their filters with replaceState, so use the actual departing URL.
+        lastCatalog.current={id:previousId,href:new URL(event.oldURL).hash};
+      }
       if(nextPage!==previousPage){
         returnTo.current=null;main.current?.focus();window.scrollTo(0,0);
       }else if(nextId&&!previousId){
@@ -166,7 +177,7 @@ function Console(){
     return e=>{e.preventDefault();const form=e.currentTarget,data=new FormData(form);
       run(async()=>{await work(Object.fromEntries(data),data);form.reset();},success);};
   }
-  async function logout(){try{await revokeShown();await api('logout','POST');generation.current++;setState(null);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message,'error');}}
+  async function logout(){try{await revokeShown();await api('logout','POST');generation.current++;lastCatalog.current=null;setState(null);setMenuOpen(false);report('');location.hash='';}catch(e){report(e.message,'error');}}
   function closeMenu(){setMenuOpen(false);menuButton.current?.focus();}
   const props={state,api,run,report,busy};
   const tabsFor=(base,current)=>sections[page]&&<Tabs label={entity?entity.name+' sections':pages[page]+' sections'} current={current}
@@ -242,12 +253,17 @@ function Console(){
     return <Drawer title={entity.name} busy={busy} close={close} notice={notice} tabs={tabsFor('#users/'+id,tab)}>
       <fieldset disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
   }
+  const inCatalog=page==='catalog'&&!!view.catalogPath;
+  const catalogHref=lastCatalog.current?.id===catalogLibrary&&state.libraries.some(l=>l.id===catalogLibrary)
+    ?lastCatalog.current.href:'#catalog';
   return <div className="shell"><aside data-open={menuOpen} onKeyDown={e=>{if(e.key==='Escape'&&menuOpen)closeMenu();}}>
     <header><Brand compact/><span className="mobile-path">{pages[page]||'Administration'}</span>
       <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}><Glyph icon={menuOpen?'close':'menu'}/>Menu</button></header>
-    <div id="menu" onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
+    <div id="menu" ref={menu} onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
+      {inCatalog&&!showMain?<CatalogNav lib={id} path={view.catalogPath} onMain={()=>switchNavigation(true)}/>:
       <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
-        <a key={key} href={'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>
+        key==='catalog'&&inCatalog?<button key={key} className="quiet" type="button" aria-current="location" onClick={()=>switchNavigation(false)}><Icon name={key}/>{label}</button>:
+        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>}
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
     <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:

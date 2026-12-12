@@ -25,13 +25,10 @@ export function Catalog({lib,api,path,query,report,onChanged}){
     third==='edit'?<RecordEditor key={second} lib={lib} kind={first} id={second}/>:<RecordView key={second} lib={lib} kind={first} id={second}/>;
   const view=first||'';
   return <section className="catalog" aria-label="Catalog">
-    <CatalogNav lib={lib.id} current={view}/>
-    <div className="catalog-body">
-      {view==='files'?<LibraryFiles key={lib.id} lib={lib} api={api} onChanged={onChanged} report={report}/>:
-        view==='unassigned'?<FileInbox key={lib.id+query} lib={lib.id} query={query}/>:
-        kinds[view]?<RecordList key={lib.id+view+query} lib={lib.id} kind={view} query={query}/>:
-        <VideoList key={lib.id+query} lib={lib.id} query={query}/>}
-    </div>
+    {view==='files'?<LibraryFiles key={lib.id} lib={lib} api={api} onChanged={onChanged} report={report}/>:
+      view==='unassigned'?<FileInbox key={lib.id+query} lib={lib.id} query={query}/>:
+      kinds[view]?<RecordList key={lib.id+view+query} lib={lib.id} kind={view} query={query}/>:
+      <VideoList key={lib.id+query} lib={lib.id} query={query}/>}
   </section>;
 }
 
@@ -39,12 +36,17 @@ const navGroups=[
   ['Media',[['','Videos','video'],['unassigned','Without video','file'],['files','All files','folder']]],
   ['Metadata',Object.entries(kinds).map(([kind,k])=>[kind,k.plural,k.icon])]
 ];
-function CatalogNav({lib,current}){
-  return <nav className="catalog-nav" aria-label="Catalog lists">{navGroups.map(([group,items])=><div key={group}>
-    <h2>{group}</h2>
-    <ul>{items.map(([view,name,icon])=><li key={view}><a href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?'page':undefined}>
-      <Glyph icon={icon}/>{name}</a></li>)}</ul>
-  </div>)}</nav>;
+export function CatalogNav({lib,path,onMain}){
+  const [view='',id]=path;
+  const current=view==='video'?'':view==='file'?'unassigned':view;
+  return <nav className="catalog-nav" aria-label="Catalog lists">
+    <button type="button" className="quiet" onClick={onMain}><Glyph icon="back"/>Main menu</button>
+    {navGroups.map(([group,items])=><div key={group}>
+      <h2>{group}</h2>
+      <ul>{items.map(([view,name,icon])=><li key={view}><a href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?(id?'location':'page'):undefined}>
+        <Glyph icon={icon}/>{name}</a></li>)}</ul>
+    </div>)}
+  </nav>;
 }
 
 /** Search, filters and page of a list, kept in the address so that returning to the list restores them. */

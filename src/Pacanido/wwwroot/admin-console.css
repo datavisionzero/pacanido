@@ -7,7 +7,7 @@ aside nav, aside footer { display: grid; gap: .25rem }
 aside footer { margin-top: auto; padding-top: 1rem; border-top: 1px solid var(--line) }
 aside :is(a, button) { display: flex; align-items: center; justify-content: flex-start; gap: .75rem; min-height: 44px; background: transparent; color: var(--muted); text-decoration: none; font-weight: 500; padding: .6rem .9rem; border: 0; border-radius: 6px }
 aside :is(a, button):hover { background: var(--surface); color: var(--text) }
-aside nav a[aria-current] { background: var(--selected); color: var(--accent); font-weight: 650 }
+aside nav [aria-current] { background: var(--selected); color: var(--accent); font-weight: 650 }
 aside svg { width: 20px; height: 20px; flex: none }
 .mobile-path, aside .menu-toggle { display: none }
 main { width: 100%; max-width: 72rem; padding: clamp(2rem, 4vw, 4rem); outline: none; overflow-wrap: anywhere }
@@ -309,15 +309,12 @@ main.wide { max-width: 96rem }
 main.wide .catalog-stack { max-width: none }
 .library-switch { display: flex; align-items: center; gap: .6rem; margin: 0; color: var(--muted); font-size: .9rem }
 .library-switch select { min-width: 14rem; margin: 0 }
-.catalog { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr); gap: 2rem; align-items: start }
-.catalog-body { min-width: 0 }
-.catalog-nav { position: sticky; top: 1rem; display: grid; gap: 1.25rem }
+.catalog-nav { gap: 1.25rem }
+.catalog-nav > button { border-bottom: 1px solid var(--line); border-radius: 0 }
 .catalog-nav h2 { margin: 0 0 .35rem; padding: 0 .75rem; color: var(--muted); font-size: .72rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase }
 .catalog-nav ul { display: grid; gap: .15rem; list-style: none; margin: 0; padding: 0 }
 .catalog-nav a { display: flex; align-items: center; gap: .65rem; min-height: 38px; padding: .35rem .75rem; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: .92rem; font-weight: 550 }
 .catalog-nav a svg { width: 18px; height: 18px; flex: none }
-.catalog-nav a:hover { background: var(--surface); color: var(--text) }
-.catalog-nav a[aria-current] { background: var(--selected); color: var(--accent) }
 .catalog-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin-bottom: 1.25rem }
 button.filter-pill { display: grid; justify-items: start; gap: .3rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left }
 button.filter-pill:hover, button.filter-pill[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent) }
@@ -575,12 +572,6 @@ label.bulk-lock { margin: 1rem 0 .5rem }
 .merge-choice small, .delete-list small { color: var(--muted) }
 .delete-list { margin: 0 0 1rem; padding-left: 1.2rem }
 @media (max-width: 1100px) {
-  .catalog { grid-template-columns: 1fr; gap: 1rem }
-  .catalog-nav { position: static; display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .25rem }
-  .catalog-nav > div { display: contents }
-  .catalog-nav h2 { display: none }
-  .catalog-nav ul { display: flex; gap: .4rem }
-  .catalog-nav a { white-space: nowrap; border: 1px solid var(--line); border-radius: 999px }
   .video-toolbar, .inbox-toolbar { grid-template-columns: 1fr 1fr 1fr auto }
   .video-toolbar .file-search, .inbox-toolbar .file-search { grid-column: 1 / -1 }
 }

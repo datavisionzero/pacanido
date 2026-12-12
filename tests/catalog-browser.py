@@ -66,7 +66,11 @@ with sync_playwright() as playwright:
     # The catalog is its own page in the main navigation; the old library tab address leads there.
     page.goto(base + "/#libraries/" + library + "/catalog")
     expect(page).to_have_url(re.compile("#catalog/" + library + "$"))
-    expect(page.get_by_role("link", name="Catalog", exact=True)).to_have_attribute("aria-current", "location")
+    catalog = page.get_by_role("navigation", name="Catalog lists")
+    main_menu = page.get_by_role("button", name="Main menu", exact=True)
+    main = page.get_by_role("navigation", name="Main navigation")
+    expect(main).to_have_count(0)
+    expect(catalog.get_by_role("link", name="Videos")).to_have_attribute("aria-current", "page")
 
     # Videos and files without a video have separate lists.
     expect(page.locator(".video-table tbody tr")).to_have_count(1)
@@ -114,6 +118,10 @@ with sync_playwright() as playwright:
     page.get_by_role("link", name="Edit metadata").click()
     page.get_by_label("Description").fill("Three weeks in the Alps.")
     expect(page.get_by_text("Unsaved changes")).to_be_visible()
+    main_menu.click()
+    main.get_by_role("button", name="Catalog").click()
+    expect(catalog.get_by_role("link", name="Videos")).to_have_attribute("aria-current", "location")
+    expect(page.get_by_label("Description")).to_have_value("Three weeks in the Alps.")
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.locator(".meta-editor > a.back").click()
     expect(page.get_by_label("Description")).to_have_value("Three weeks in the Alps.")
@@ -161,6 +169,15 @@ with sync_playwright() as playwright:
     page.get_by_label("Missing").select_option(label="No studio")
     expect(page.locator(".file-empty")).to_contain_text("Nothing matches these filters")
 
+    filtered = page.url
+    main_menu.click()
+    expect(catalog).to_have_count(0)
+    expect(page).to_have_url(filtered)
+    main.get_by_role("link", name="Libraries").click()
+    main.get_by_role("link", name="Catalog").click()
+    expect(page).to_have_url(filtered)
+    expect(page.get_by_label("Missing")).to_have_value("studios")
+
     # Duplicate records are merged from their list.
     for name in ["Hiking", "Hikes"]:
         api(root + "/records/tags", "POST", {"name": name})
@@ -188,6 +205,12 @@ with sync_playwright() as playwright:
     expect(page.locator(".video-table tbody tr").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile catalog overflows"
     page.screenshot(path=str(artifacts / "catalog-list-mobile.png"), full_page=True)
+    menu = page.get_by_role("button", name="Menu", exact=True)
+    expect(catalog).to_be_hidden()
+    menu.click()
+    catalog.get_by_role("link", name="People").click()
+    expect(menu).to_have_attribute("aria-expanded", "false")
+    expect(page.get_by_role("link", name="Kim")).to_be_visible()
     page.goto(base + "/#catalog/" + library + "/video/" + trip + "/edit")
     expect(page.get_by_label("Title")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile editor overflows"
