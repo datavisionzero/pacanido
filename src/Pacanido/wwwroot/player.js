@@ -84,34 +84,43 @@ function action(fn) {
   };
 }
 function prefix() { return '/api/media/libraries/'+el('libraries').value; }
+function versionOption(file, index) {
+  const tracks = file.analysis?.streams ?? [];
+  const picture = tracks.find(track => track.type === 'video');
+  const languages = new Set(tracks.filter(track => track.type === 'audio').map(track => track.language).filter(lang => lang && lang !== 'und'));
+  const name = file.versionLabel?.trim();
+  const guid = /^\{?[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\}?$/i;
+  const seconds = Math.round(file.durationMs / 1000);
+  const label = [
+    name && name !== file.id && !guid.test(name) ? name : 'Version ' + (index + 1),
+    picture?.width && picture.height && picture.width + '×' + picture.height,
+    picture?.codec?.toUpperCase(),
+    seconds && Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'),
+    [...languages].join(', ')
+  ].filter(Boolean).join(' · ');
+  const option = new Option(label, file.id);
+  if (file.durationMs > 0) option.dataset.durationMs = file.durationMs;
+  return option;
+}
+
 async function versions(id,resumeFile) {
-  const files=id?await api(prefix()+'/videos/'+id+'/versions'):[];
-  const options=files.map(row=>{
-    const tracks=row.analysis?.streams??[];
-    const picture=tracks.find(t=>t.type==='video');
-    const languages=[...new Set(tracks.filter(t=>t.type==='audio').map(t=>t.language||'und'))].join(', ');
-    const label=[row.versionLabel||row.id,picture?.width&&picture.width+'×'+picture.height,row.durationMs&&Math.round(row.durationMs/1000)+' s',languages,row.availability!=='available'&&row.availability].filter(Boolean).join(' · ');
-    return new Option(label,row.id);
-  });
-  el('versions').disabled=!files.length;
-  el('versions').replaceChildren(...(files.length?options:[new Option('No versions available','')]));
+  const files=await api(prefix()+'/videos/'+id+'/versions');
+  const available=files.filter(file=>file.availability==='available');
+  const select=el('versions');
+  select.replaceChildren(...available.map(versionOption));
+  document.querySelector('.version-bar').hidden=available.length<2;
+  video.closest('media-controller').hidden=!available.length;
+  el('version-status').hidden=available.length>0;
+  el('play').disabled=!available.length;
+  if(!available.length)return;
   selectionKey=JSON.stringify(['pacanido.version',serverId,username,id]);
   const saved=resumeFile || stored(selectionKey);
-  if(files.some(f=>f.id===saved && f.availability==='available')) el('versions').value=saved;
-  else {
-    const available=files.filter(file=>file.availability==='available');
-    const mime={vp9:'video/webm; codecs="vp9"',vp8:'video/webm; codecs="vp8"',h264:'video/mp4; codecs="avc1.42E01E"'};
-    const supported=available.find(file=>{
-      const codec=file.analysis?.streams?.find(stream=>stream.type==='video')?.codec;
-      return mime[codec]&&video.canPlayType(mime[codec]);
-    });
-    if(available.length)el('versions').value=(supported||available[0]).id;
-  }
-  Array.from(el('versions').options).forEach((option,i)=>{
-    option.disabled=files[i]?.availability!=='available';
-    if(files[i]?.durationMs>0)option.dataset.durationMs=files[i].durationMs;
+  const mime={vp9:'video/webm; codecs="vp9"',vp8:'video/webm; codecs="vp8"',h264:'video/mp4; codecs="avc1.42E01E"'};
+  const preferred=available.find(file=>file.id===saved) || available.find(file=>{
+    const codec=file.analysis?.streams?.find(stream=>stream.type==='video')?.codec;
+    return mime[codec]&&video.canPlayType(mime[codec]);
   });
-  el('play').disabled = !files.some(file=>file.availability==='available');
+  select.value=(preferred||available[0]).id;
 }
 async function signIn(credentials, discovery) {
   serverId=discovery.serverId;
@@ -278,7 +287,9 @@ video.onerror = action(async () => {
     try { await renew(video.currentTime||lastPosition/1000,!video.paused); return; }
     catch { /* Report the playback error below. */ }
   }
-  status.textContent = 'Unable to play this version. Try another available version.';
+  status.textContent = el('versions').length > 1
+    ? 'Unable to play this version. Try another available version.'
+    : 'Unable to play this video.';
 });
 el('logout').onclick = action(async () => {
   // A progress report that cannot be sent must not keep anyone signed in.

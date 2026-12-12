@@ -1,12 +1,13 @@
 // Generate immutable asset URLs in the published HTML, keeping legacy URLs available.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const source = fileURLToPath(new URL('../src/Pacanido/wwwroot/', import.meta.url));
 const output = fileURLToPath(new URL('dist/', import.meta.url));
 mkdirSync(join(output, 'assets'), { recursive: true });
+copyFileSync(new URL('node_modules/media-chrome/LICENSE', import.meta.url), join(output, 'assets', 'media-chrome-license.txt'));
 
 function versionAsset(attribute, name) {
   const bytes = readFileSync(join(['admin.js','player.js'].includes(name) ? output : source, name));

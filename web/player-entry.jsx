@@ -1,6 +1,17 @@
 // The player bundle stays small: React and the QR code load only when someone connects a phone.
 import {api,signOutTasks} from '../src/Pacanido/wwwroot/player.js';
 
+// Keep native controls until the first stream needs the enhanced player.
+const video=document.querySelector('video');
+video.addEventListener('loadstart',async()=>{
+  try{
+    await import('./player-controls.jsx');
+    video.controls=false;
+  }catch{
+    // Playback still works with the browser's own controls if the chunk failed to load.
+  }
+},{once:true});
+
 const profile=document.getElementById('profile');
 const trigger=document.getElementById('profile-button');
 const panel=document.getElementById('profile-panel');

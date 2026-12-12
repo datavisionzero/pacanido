@@ -1,0 +1,20 @@
+// Register only the controls used by the watch view.
+import 'media-chrome/media-controller';
+import 'media-chrome/media-loading-indicator';
+import 'media-chrome/media-control-bar';
+import 'media-chrome/media-time-range';
+import 'media-chrome/media-time-display';
+import 'media-chrome/media-play-button';
+import 'media-chrome/media-seek-backward-button';
+import 'media-chrome/media-seek-forward-button';
+import 'media-chrome/media-mute-button';
+import 'media-chrome/media-volume-range';
+import 'media-chrome/media-playback-rate-button';
+import 'media-chrome/menu/media-chrome-menu-item';
+import 'media-chrome/menu/media-audio-track-menu';
+import 'media-chrome/menu/media-audio-track-menu-button';
+import 'media-chrome/menu/media-captions-menu';
+import 'media-chrome/menu/media-captions-menu-button';
+import 'media-chrome/media-airplay-button';
+import 'media-chrome/media-pip-button';
+import 'media-chrome/media-fullscreen-button';

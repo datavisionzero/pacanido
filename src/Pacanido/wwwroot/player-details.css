@@ -1,17 +1,48 @@
-#watch .version-bar { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem }
-#watch .version-bar label { flex: 1 1 14rem; min-width: 0; margin: 0 }
-#versions { width: 100%; text-overflow: ellipsis }
-.seek-buttons, .watch-actions { display: flex; align-items: center; gap: .5rem }
-.seek-buttons button, .watch-actions button { padding-inline: .8rem; font-size: .9375rem }
-#watch :is(.seek-buttons, .watch-actions) svg {
-  flex: none; width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor;
+.watch-heading, .watch-actions, #watch-rating { display: flex; align-items: center }
+.watch-heading { flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 1rem }
+#watch-title { flex: 1 1 12rem; margin: 0; font-size: 2rem; overflow-wrap: anywhere }
+.watch-actions { margin-left: auto; gap: .25rem; max-width: 100% }
+.watch-actions button { padding: 0; width: 44px; border: 0; border-radius: 50% }
+.watch-actions svg {
+  width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round
 }
-.watch-actions { flex-wrap: wrap; border-block: 1px solid var(--line); margin-bottom: 1rem; padding: 1rem 0 }
-.watch-actions button[aria-pressed=true] { color: var(--accent); background: var(--selected); border-color: var(--accent) }
-#watch #favorite[aria-pressed=true] svg { fill: currentColor }
-#watch-rating { width: auto; margin: 0; font-size: .9375rem }
-#watch-playlist { margin-left: auto }
+.watch-actions > button[aria-pressed=true] { color: var(--accent); background: var(--selected) }
+.watch-actions > button[aria-pressed=true] svg, #watch-rating .filled svg { fill: currentColor }
+#watch-rating { margin-right: .4rem; padding-right: .6rem; border-right: 1px solid var(--line) }
+#watch-rating button { width: 34px; color: var(--muted) }
+#watch-rating button:is(.filled, [aria-pressed=true], :hover) { color: var(--accent) }
+#watch-rating button:first-child svg { width: 1.1rem }
+#watch-rating button:first-child[aria-pressed=true] { background: var(--selected) }
+
+media-controller {
+  display: block; width: 100%; aspect-ratio: 16/9; max-height: 69vh;
+  margin-bottom: 1.25rem; border-radius: 10px; background: var(--rail);
+  --media-range-bar-color: var(--accent);
+  --media-menu-background: var(--rail);
+  --media-menu-border-radius: .5rem;
+  --media-control-hover-background: #ffffff24;
+}
+media-controller:fullscreen, media-controller[mediaisfullscreen] { max-height: none; margin: 0; border-radius: 0; background: black }
+video { display: block; width: 100%; height: 100%; object-fit: contain }
+media-controller:not(:defined) > :not(video) { display: none }
+media-control-bar { --media-control-background: transparent; padding-inline: .5rem; background: #000a }
+media-control-bar:first-of-type { background: linear-gradient(transparent, #000a) }
+media-control-bar svg[slot=icon] { width: 24px; color: white }
+media-control-bar svg[slot=icon] path { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+media-control-bar svg[slot=icon] text { font: bold 10px system-ui; text-anchor: middle; fill: currentColor }
+media-playback-rate-button { margin-left: auto }
+media-audio-track-menu-button[mediaaudiotrackunavailable],
+media-captions-menu-button:not([mediasubtitleslist]),
+media-pip-button[mediapipunavailable], media-airplay-button[mediaairplayunavailable],
+media-volume-range[mediavolumeunavailable], media-fullscreen-button[mediafullscreenunavailable],
+media-controller:not([breakpointmd]) :is(media-volume-range, media-pip-button, media-airplay-button) { display: none }
+media-controller:not([breakpointsm]) { --media-button-padding: 10px 5px }
+media-controller:not([breakpointsm]) media-control-bar { padding-inline: .15rem }
+
+.version-bar { display: flex; align-items: end; gap: .75rem; margin-bottom: 1rem }
+.version-bar label { flex: 1; min-width: 0; margin: 0; font-size: .875rem; color: var(--muted) }
+#versions { width: 100%; font-size: 1rem; text-overflow: ellipsis }
 #watch-credits {
   display: grid; grid-template-columns: auto minmax(0, 1fr);
   align-items: baseline; gap: .5rem 1rem; margin: 0
@@ -26,10 +57,12 @@
 .seek-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem,100%), 1fr)); gap: .75rem }
 .seek-settings label { font-size: .9375rem; margin-bottom: .5rem }
 .seek-settings + small { display: block }
-@media (max-width: 700px) {
-  #watch .version-bar label { flex-basis: 100% }
-  .seek-buttons { margin-left: auto }
-  .watch-actions button, .seek-buttons button { padding-inline: .6rem }
-  #watch-playlist { margin-left: 0 }
+@media (max-width: 470px) {
+  #watch-title { font-size: 1.55rem }
+  .watch-actions { width: 100%; justify-content: space-between; gap: 0 }
+  .watch-actions > button { width: 11% }
+  #watch-rating { width: 55%; margin: 0; padding-right: .25rem }
+  #watch-rating button { flex: 1; min-width: 0 }
+  .watch-actions svg { width: 1.2rem }
   #watch-credits button { min-height: 44px }
 }

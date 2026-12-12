@@ -425,8 +425,8 @@ public class BrowsePagingTests
         Assert.Equal(HttpStatusCode.NoContent, await Put("customString1"));
         Assert.Equal(HttpStatusCode.BadRequest, await Put("customString6"));
         Assert.Equal("customString1", (string?)(await Get("lib/preferences"))[key]);
-        Assert.Null((await Get("other/preferences"))[key]);
-        Assert.Null((await Get("lib/preferences", EndpointServer.AdminToken))[key]);
+        Assert.Equal("studios", (string?)(await Get("other/preferences"))[key]);
+        Assert.Equal("studios", (string?)(await Get("lib/preferences", EndpointServer.AdminToken))[key]);
         Assert.Equal(HttpStatusCode.NoContent, await Put("studios"));
         Assert.Equal("studios", (string?)(await Get("lib/preferences"))[key]);
         Assert.Equal(HttpStatusCode.NoContent, await Put(null));

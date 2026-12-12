@@ -2,8 +2,7 @@
 body { min-height: 100dvh; background: var(--canvas) }
 .mast, main { width: min(80rem, calc(100% - 4rem)); margin-inline: auto }
 .mast { display: flex; min-height: 4.5rem; gap: 1rem; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line) }
-.mast nav, .version-bar { display: flex; align-items: center; gap: 1rem }
-.mast nav { min-width: 0; margin-left: auto }
+.mast nav { display: flex; align-items: center; gap: 1rem; min-width: 0; margin-left: auto }
 #sections:not([hidden]) + nav { margin-left: 0 }
 #libraries { min-width: 44px; max-width: 18rem; padding-inline: .75rem; background: var(--field) }
 #libraries:hover { background: var(--raised); border-color: var(--accent) }
@@ -85,8 +84,8 @@ h1 { letter-spacing: -.035em; overflow-wrap: anywhere }
 .layout { display: flex }
 .layout button { width: 44px; padding: 0; border-radius: 6px 0 0 6px }
 .layout button + button { border-radius: 0 6px 6px 0; border-left: 0 }
-#filters label, .version-bar label { min-width: 0; margin: 0; font-size: .875rem; color: var(--muted) }
-#filters :is(input, select), .version-bar select { width: 100%; font-size: 1rem }
+#filters label { min-width: 0; margin: 0; font-size: .875rem; color: var(--muted) }
+#filters :is(input, select) { width: 100%; font-size: 1rem }
 #filters input::placeholder { color: var(--muted); opacity: 1 }
 summary { display: flex; align-items: center; gap: .5rem; min-height: 44px; width: fit-content; color: var(--muted); cursor: pointer; font-weight: 600 }
 summary::-webkit-details-marker { display: none }
@@ -148,13 +147,8 @@ small.media-counts { display: flex; flex-wrap: wrap; gap: .25rem 1rem }
 #watch { max-width: 66rem; margin-inline: auto }
 #back { min-height: 44px; padding: .5rem 0; border: 0; color: var(--muted) }
 #back:hover { color: var(--text); background: transparent }
-#watch-title { margin: .5rem 0 1.25rem; font-size: 2rem }
-video { display: block; width: 100%; max-height: 69vh; aspect-ratio: 16/9; background: var(--rail); margin-bottom: 1.25rem; border-radius: 10px }
 #description { max-width: 65ch; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere }
 #description:empty { display: none }
-.version-bar { flex-wrap: wrap; align-items: end; gap: .75rem }
-.version-bar label { max-width: 100% }
-#favorite[aria-pressed=true] { color: var(--accent); background: var(--selected); border-color: var(--accent) }
 
 .editor { padding: 1.5rem 2rem }
 .editor .drawer-heading { padding-bottom: 1rem; margin-bottom: 2rem; border-bottom: 1px solid var(--line) }
@@ -191,7 +185,6 @@ video { display: block; width: 100%; max-height: 69vh; aspect-ratio: 16/9; backg
   #sections button { flex: 1; min-width: 0; flex-direction: column; gap: .25rem; font-size: .75rem; min-height: 56px; padding: .3rem 0 }
   #sections svg { display: block }
   .toolbar { gap: .6rem }
-  .version-bar label { width: 100% }
   .editor { padding: 1.25rem }
   .video-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem .75rem }
   .tile strong { font-size: 1rem }

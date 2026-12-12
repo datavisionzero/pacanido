@@ -34,6 +34,60 @@ def check_resume_shelf(page):
     expect(page.locator("#resume-items .tile")).to_be_visible()
     expect(more).to_be_hidden()
 
+def check_versions(page, tile):
+    path = "**/videos/*/versions"
+    def without_names(route):
+        files = route.fetch().json()
+        files[0]["versionLabel"] = None
+        files[1]["versionLabel"] = "138fdb1a-0b66-4a64-a978-267761821445"
+        route.fulfill(json=files)
+    page.route(path, without_names)
+    tile.click()
+    expect(page.locator("#versions")).to_be_visible()
+    options = page.locator("#versions option")
+    expect(options).to_have_count(2)
+    for i, label in enumerate(options.all_text_contents()):
+        assert label.startswith(f"Version {i+1} · ") and "×" in label, label
+    page.locator("#back").click()
+    page.unroute(path)
+    def single_version(route):
+        files = route.fetch().json()
+        route.fulfill(json=[file for file in files if "480 px" in file["versionLabel"]])
+    page.route(path, single_version)
+    tile.click()
+    expect(page.locator("#watch-title")).to_be_visible()
+    expect(page.locator(".version-bar")).to_be_hidden()
+    expect(page.locator("video")).to_have_js_property("paused", False)
+    page.locator("#back").click()
+    page.unroute(path)
+
+def check_controls(page):
+    player = page.locator("media-controller")
+    video = page.locator("video")
+    expect(player.locator("media-control-bar #skip-forward")).to_be_visible()
+    player.locator("media-play-button").click()
+    expect(video).to_have_js_property("paused", True)
+    video.evaluate("v => { v.currentTime = 1 }")
+    expect(player.locator("#skip-forward")).to_have_js_property("mediaCurrentTime", 1)
+    player.locator("#skip-forward").click()
+    expect(video).to_have_js_property("currentTime", 16)
+    expect(player.locator("#skip-back")).to_have_js_property("mediaCurrentTime", 16)
+    player.locator("#skip-back").click()
+    expect(video).to_have_js_property("currentTime", 11)
+    player.locator("media-captions-menu-button").click()
+    captions = player.locator("media-captions-menu")
+    expect(captions).to_be_visible()
+    captions.get_by_text("en", exact=True).click()
+    expect(player.locator("media-captions-menu-button")).to_have_attribute("data-captions-enabled","true")
+    video.press("f")
+    page.wait_for_function("() => document.fullscreenElement === document.querySelector('media-controller')")
+    expect(player.locator("#skip-forward")).to_be_visible()
+    page.keyboard.press("j")
+    expect(video).to_have_js_property("currentTime", 6)
+    page.keyboard.press("f")
+    page.wait_for_function("() => !document.fullscreenElement")
+    player.locator("media-play-button").click()
+
 with sync_playwright() as p:
     browser=p.chromium.launch()
     admin=browser.new_page()
@@ -62,11 +116,15 @@ with sync_playwright() as p:
         if device==0:
             page.set_viewport_size({"width":375,"height":812})
             expect(page.locator('button[data-layout="list"]')).to_have_attribute("aria-pressed","true")
-            expect(page.locator("#grid .card-secondary")).to_be_hidden()
+            expect(page.locator("#grid .card-secondary")).to_have_text("Signal Studio")
             expect(page.locator("#filters #card-field")).to_have_count(0)
             page.get_by_role("button", name="Profile", exact=True).click()
             page.get_by_role("button", name="Settings", exact=True).click()
             settings = page.get_by_role("dialog", name="Settings", exact=True)
+            expect(settings.get_by_label("Below title")).to_have_value("studios")
+            with page.expect_response(lambda r:r.url.endswith("/preferences") and r.request.method=="PUT" and r.status==204):
+                settings.get_by_label("Below title").select_option("")
+            expect(page.locator("#grid .card-secondary")).to_be_hidden()
             with page.expect_response(lambda r:r.url.endswith("/preferences") and r.request.method=="PUT" and r.status==204):
                 settings.get_by_label("Below title").select_option("studios")
             settings.get_by_role("button", name="Close settings").click()
@@ -128,19 +186,33 @@ with sync_playwright() as p:
         if device==0:
             favorite.click()
             expect(page.locator("#watch-credits")).to_contain_text("Signal Studio")
+            page.locator("#watch-playlist").click()
+            expect(page.get_by_role("dialog", name="Add to playlist")).to_be_visible()
+            page.keyboard.press("Escape")
+            page.locator("#watch-dislike").click()
+            expect(page.locator("#watch-dislike")).to_have_attribute("aria-pressed","true")
             page.locator("#watch-like").click()
+            expect(page.locator("#watch-dislike")).to_have_attribute("aria-pressed","false")
             expect(page.locator("#watch-like")).to_have_attribute("aria-pressed","true")
-            page.locator("#watch-rating").select_option("0")
-            expect(page.locator("#watch-rating")).to_be_enabled()
+            rating=page.get_by_role("group", name="Your rating")
+            four=rating.get_by_role("button", name="4 stars")
+            four.click()
+            expect(rating.locator(".filled")).to_have_count(4)
+            four.click()
+            expect(rating.locator('[aria-pressed=true]')).to_have_count(0)
+            rating.get_by_role("button", name="0 stars").click()
+            expect(rating.get_by_role("button", name="0 stars")).to_have_attribute("aria-pressed","true")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         else:
-            expect(page.locator("#watch-rating")).to_have_value("0")
+            expect(page.locator("#watch-rating [aria-pressed=true]")).to_have_accessible_name("0 stars")
             expect(page.locator("#watch-like")).to_have_attribute("aria-pressed","true")
         expect(favorite).to_have_attribute("aria-pressed","true")
         page.wait_for_function("() => document.querySelector('#versions').options.length === 2")
         page.locator("#versions").select_option(value=page.locator("#versions option").filter(has_text="480 px").get_attribute("value"))
-        page.get_by_role("button",name="Play",exact=True).click()
+        page.locator("#play").click()
         page.wait_for_function("() => !document.querySelector('video').paused && document.querySelector('video').currentTime>0")
         if device==0:
+            check_controls(page)
             page.evaluate("document.querySelector('video').currentTime=8")
             page.wait_for_function("() => document.querySelector('video').currentTime>=8.25")
             with page.expect_response(lambda r:r.url.endswith("/progress") and r.request.method=="PUT" and r.status==204):
@@ -157,7 +229,11 @@ with sync_playwright() as p:
             page.locator('#blur-previews').check()
             page.locator('#seek-forward').select_option('10')
             page.keyboard.press('Escape')
+            expect(page.locator("#skip-forward")).to_have_attribute("seekoffset", "10")
+            expect(page.locator("#skip-forward svg[slot=icon] text")).to_have_text("10")
             expect(page.locator('#saved .thumb img').first).to_have_css('filter', 'blur(20px)')
+            page.locator('[data-page="browse"]').click()
+            check_versions(page, tile)
     assert not errors, errors
     browser.close()
 print("Chromium administration login, Direct Play and cross-device version resume passed.")
