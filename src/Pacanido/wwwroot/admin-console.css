@@ -73,17 +73,32 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .path { font-family: ui-monospace, monospace; font-weight: 600; font-size: .95rem }
 
 /* Folder browser */
-.browser { padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--edge); border-radius: 8px }
-.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .35rem; margin-bottom: .75rem; font-family: ui-monospace, monospace }
-.crumbs [aria-current] { font-weight: 700 }
-.crumbs > span[aria-hidden] { color: var(--muted) }
-button.link { min-height: 32px; padding: 0 .2rem; background: none; border: 0; color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: .22em }
-.folder-list { list-style: none; margin: 0 0 1rem; padding: 0; max-height: 16rem; overflow-y: auto; border-top: 1px solid var(--line) }
-.folder-list li { border-bottom: 1px solid var(--line) }
-.folder-list .empty { padding: .6rem .25rem }
-.row-button { width: 100%; justify-content: flex-start; min-height: 44px; padding: .5rem .5rem; background: none; border: 0; border-radius: 0; color: var(--text); font-weight: 500 }
-.row-button::before { content: ''; width: 1rem; height: .75rem; margin-right: .6rem; border: 1.5px solid var(--muted); border-radius: 2px }
+.browser { min-width: 0; margin-bottom: 1rem }
+.folder-panel { margin-bottom: 1rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--field) }
+.folder-location { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .65rem .5rem .65rem 1rem; background: var(--raised); border-radius: 8px 8px 0 0 }
+.folder-location > div { min-width: 0 }
+.folder-location .icon-action { flex: none; color: var(--muted) }
+.folder-location form { width: 100%; padding: .25rem .5rem .25rem 0 }
+.folder-location small { display: block; font-size: .8rem }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .25rem; font-family: ui-monospace, monospace; line-height: 1.35 }
+.crumbs [aria-current] { padding-block: .3rem; font-weight: 700 }
+.crumb { display: flex; align-items: center; gap: .25rem; max-width: 100% }
+.crumbs svg { flex: none; width: 1rem; color: var(--muted) }
+button.link { min-height: 36px; padding: 0; background: none; border: 0; color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: .22em; text-align: left }
+.browser input.folder-filter[type=search] { margin: .75rem; width: calc(100% - 1.5rem) }
+.folder-list { list-style: none; margin: 0; padding: 0; max-height: min(20rem, 38vh); overflow-y: auto }
+.folder-list li { border-top: 1px solid var(--line) }
+.folder-list .empty, .folder-error { padding: 1rem; font-size: .9rem }
+.folder-error p { color: var(--danger); margin-bottom: .65rem }
+.row-button { display: flex; width: 100%; justify-content: flex-start; gap: .75rem; min-height: 48px; padding: .65rem 1rem; text-align: left; background: none; border: 0; border-radius: 0; color: var(--text); font-weight: 500 }
+.row-button svg { flex: none; color: var(--accent) }
+.row-button svg:last-child { margin-left: auto; width: 1rem; color: var(--muted) }
+.crumb > :is(button, span), .row-button span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap }
 .row-button:hover { background: var(--raised) }
+.row-button:focus-visible { outline-offset: -3px }
+.editor .browser > .actions { justify-content: space-between }
+.folder-step h3 { margin: 0 0 .4rem; font-size: 1rem }
+.folder-step .hint { font-size: .9rem }
 
 /* Option groups and durations */
 .options { display: grid; gap: 0; margin: .75rem 0 1rem }

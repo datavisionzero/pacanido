@@ -1,18 +1,24 @@
 import {Badge,Button,formatDate} from './actions.jsx';
+import {FolderBrowser} from './folder-browser.jsx';
 import React,{useEffect,useState} from 'react';
 
-export function Setup({create,profiles=[],mediaRoot='/media'}) {
+export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
   const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState(mediaRoot), [profile,setProfile]=useState('org.pacanido.standard');
   return <>
     <p className="steps">Step {step} of 3 · {step===1?'Name your library':'Choose a media folder'}</p>
-    <form onSubmit={e=>{e.preventDefault(); if(step===1)setStep(2); else create(name,folder,profile);}}>
-      {step===1?<><label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>
-        {profiles.length>1&&<label>Profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
-          <small>The metadata standard of the library. The standard profile suits most libraries; plugins can bring their own.</small></label>}</>:
-      <label>Media folder for {name}<input autoFocus required value={folder} onChange={e=>setFolder(e.target.value)}/><small>Use a path inside the server media mount ({mediaRoot}). More folders can be added later.</small></label>}
-      <div className="actions">{step===2&&<Button icon="back" label="Back" type="button" onClick={()=>setStep(1)}/>}
-      <Button primary icon={step===1?'next':'save'} label={step===1?'Next':'Create library'}/></div>
-    </form></>;
+    {step===1?<form onSubmit={e=>{e.preventDefault();setStep(2);}}>
+      <label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>
+      {profiles.length>1&&<label>Profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <small>The metadata standard of the library. The standard profile suits most libraries; plugins can bring their own.</small></label>}
+      <Button primary icon="next" label="Next"/>
+    </form>:<div className="folder-step">
+      <h3>Media folder for {name}</h3>
+      <p className="hint">Open a folder to select it. Pacanido will scan it and all its subfolders.</p>
+      <FolderBrowser api={api} root={mediaRoot} initialPath={folder}>{(path,ready)=><>
+        <Button icon="back" label="Back" type="button" onClick={()=>{setFolder(path);setStep(1);}}/>
+        <Button primary icon="save" label="Create library" type="button" disabled={!ready} onClick={()=>create(name,path,profile)}/>
+      </>}</FolderBrowser>
+    </div>}</>;
 }
 
 const levels={user:[['none','No access'],['read','Read']],provider:[['none','No access'],['read','Read'],['write','Read and write']]};

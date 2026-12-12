@@ -2,43 +2,21 @@ import {Badge,Button,Duration,formatDate,onSubmit} from './actions.jsx';
 import {folderStatus} from './library.jsx';
 import {QRCodeSVG} from 'qrcode.react';
 import {PhonePairing} from './phone-pairing.jsx';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useState} from 'react';
+import {FolderBrowser} from './folder-browser.jsx';
 
-function FolderBrowser({api,report,root,add,cancel}){
-  const [path,setPath]=useState(null),[children,setChildren]=useState([]),[loading,setLoading]=useState(false);
-  // Only the folder opened last may update the list, whatever order the responses arrive in.
-  const generation=useRef(0);
-  async function open(next){
-    const seq=++generation.current;
-    setLoading(true);
-    try{const rows=await api('folders?path='+encodeURIComponent(next));if(seq===generation.current){setChildren(rows);setPath(next);}}
-    catch(e){if(seq===generation.current)report(e.message,'error');}
-    finally{if(seq===generation.current)setLoading(false);}
-  }
-  useEffect(()=>{open(root);return ()=>{generation.current++;};},[root]);
-  const crumbs=path?[root,...path.slice(root.length).split('/').filter(Boolean)]:[];
-  return <section className="browser" aria-label="Folder browser" aria-busy={loading}>
-    <nav className="crumbs" aria-label="Folder location">{crumbs.map((part,index)=>{
-      const target=index===0?root:root.replace(/\/$/,'')+'/'+crumbs.slice(1,index+1).join('/');
-      return <React.Fragment key={target}>{index>0&&<span aria-hidden="true">/</span>}
-        {target===path?<span aria-current="location">{part}</span>:<button type="button" className="link" onClick={()=>open(target)}>{part}</button>}</React.Fragment>;
-    })}</nav>
-    <ul className="folder-list">{children.map(d=><li key={d.path}><button type="button" className="row-button" onClick={()=>open(d.path)}>{d.name}</button></li>)}
-      {path&&!children.length&&<li className="empty">No subfolders.</li>}</ul>
-    <div className="actions"><Button primary icon="add" type="button" label="Add this folder" disabled={!path} onClick={()=>add(path)}/>
-      <Button type="button" label="Cancel" onClick={cancel}/></div>
-  </section>;
-}
-
-export function Folders({state,api,run,report,lib}){
+export function Folders({state,api,run,lib}){
   const [browsing,setBrowsing]=useState(false),[editing,setEditing]=useState(null);
   const folders=state.folders.filter(f=>f.library===lib.id&&!f.removed);
   const base='libraries/'+lib.id+'/folders';
   return <>
     <section className="group"><div className="heading"><h2>Folders in this library</h2>
       {!browsing&&<Button icon="add" label="Add folder" onClick={()=>setBrowsing(true)}/>}</div>
-      {browsing&&<FolderBrowser api={api} report={report} root={state.mediaRoot||'/media'} cancel={()=>setBrowsing(false)}
-        add={path=>run(async()=>{await api(base,'POST',{path});setBrowsing(false);},'Folder added.')}/>}
+      {browsing&&<FolderBrowser api={api} root={state.mediaRoot}>{(path,ready)=><>
+        <Button primary icon="add" type="button" label="Add this folder" disabled={!ready}
+          onClick={()=>run(async()=>{await api(base,'POST',{path});setBrowsing(false);},'Folder added.')}/>
+        <Button type="button" label="Cancel" onClick={()=>setBrowsing(false)}/>
+      </>}</FolderBrowser>}
       {folders.length?<ul className="cards">{folders.map(f=>{
         const exclusions=JSON.parse(f.exclusions);
         return <li key={f.id}>{editing===f.id?<form onSubmit={onSubmit(data=>run(async()=>{

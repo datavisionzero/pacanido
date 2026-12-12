@@ -240,7 +240,7 @@ function Console(){
   function drawer(){
     const close=()=>{location.hash=page;};
     if(view.drawer==='create')return <Drawer title={createTitle} busy={busy} close={close} notice={notice}>
-      {page==='libraries'?<Setup profiles={state.profiles} create={(name,folder,profileId)=>run(async()=>{
+      {page==='libraries'?<Setup api={api} profiles={state.profiles} create={(name,folder,profileId)=>run(async()=>{
         const res=await api('libraries','POST',{name,folders:[folder],profileId});await refresh();location.hash='libraries/'+res.id+'/setup';
       },'')} mediaRoot={state.mediaRoot}/>:
       page==='users'?<form onSubmit={submit(async data=>{
