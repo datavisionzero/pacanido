@@ -1,5 +1,7 @@
 # Pilot acceptance record
 
+For current release commands and the nightly test schedule, see [Builds and tests](README.md#builds-and-tests). The entries below describe the checks run for each candidate at the time.
+
 Candidate **0.1.0-rc.1**, Linux x86-64, 30 November 2026. Acceptance uses a fresh SQLite database, read-only media and the public HTTP interfaces. The sample contains H.264/AAC in MP4 and VP9/Opus in WebM so a browser can choose a version it decodes.
 
 | Area | Evidence and reproduction |

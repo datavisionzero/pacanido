@@ -1,9 +1,13 @@
 #!/bin/sh
-# Build, run acceptance, and package the exact image that passed.
+# Package the release image. Use --acceptance to run the nightly suites against it first.
 # Everything is built and tested from a clean export of HEAD, never from the working tree, and each
 # run starts with an empty output directory so that the checksums only cover this run.
 # PACANIDO_ALLOW_DIRTY=1 exports the tracked modifications as well, for development only.
 set -eu
+case "$#:${1:-}" in
+    0:|1:--acceptance) ;;
+    *) echo "Usage: sh scripts/package-pilot.sh [--acceptance]" >&2; exit 2 ;;
+esac
 image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.16}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
@@ -23,9 +27,7 @@ mkdir -p "$output"
 output=$(cd "$output" && pwd)
 revision=$(git rev-parse --verify "$revision^{commit}")
 source=$(mktemp -d)
-container=
 cleanup() {
-    if [ -n "$container" ]; then docker stop "$container" >/dev/null; fi
     rm -rf "$source" 2>/dev/null || echo "Could not remove all of $source" >&2
 }
 trap cleanup EXIT
@@ -36,25 +38,9 @@ echo "$revision" > "$output/revision.txt"
 cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
 docker build -t "$image" .
-docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
-sh tests/lan-discovery.sh "$image" > "$output/lan-discovery-test.log"
-sh tests/provider-status.sh "$image" > "$output/provider-status-test.log"
-sh tests/provider-sync.sh "$image" > "$output/provider-sync-test.log"
-sh tests/ownership.sh "$image" > "$output/ownership-test.log"
-PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$image" > "$output/record-external-ids-test.log"
-PACANIDO_BROWSER_TEST=1 sh tests/restore-proxy.sh "$image" > "$output/installation-test.log"
-sh tests/library-files.sh "$image" > "$output/library-files-test.log"
-sh tests/library-files-browser.sh "$image" > "$output/library-files-browser-test.log"
-sh tests/catalog-browser.sh "$image" > "$output/catalog-browser-test.log"
-sh tests/admin-browser.sh "$image" > "$output/admin-browser-test.log"
-sh tests/https.sh "$image" > "$output/https-test.log"
-sh tests/file-identity.sh "$image" > "$output/file-identity-test.log"
-sh tests/player-session.sh "$image" > "$output/player-session-test.log"
-PACANIDO_TEST_SCRIPT=tests/catalog-lifecycle.py sh tests/docker-playback.sh "$image" > "$output/catalog-lifecycle-test.log"
-PACANIDO_TEST_SCRIPT=tests/portable-tools.py sh tests/docker-playback.sh "$image" > "$output/portable-tools-test.log"
-sh tests/sdk-build.sh "$image" > "$output/sdk-test.log"
-sh tests/plugins.sh "$image" > "$output/plugins-test.log"
-sh tests/plugin-template.sh > "$output/plugin-template-test.log"
+if [ "${1:-}" = --acceptance ]; then
+    sh tests/acceptance.sh "$image"
+fi
 # Plugin packages and the plugin API package are release assets; the plugin index points at them.
 sh scripts/package-plugin.sh plugins/HashLookup "$output" > "$output/plugin-packages.json"
 dotnet pack src/Pacanido.Plugins.Abstractions -c Release -o "$output" > /dev/null
@@ -72,10 +58,7 @@ for name,entry in manifest.items():
         assert f'{value % 2**64:016x}'==entry['oshash']
 jsonschema.validate(json.loads((root/'signal.pacanido.json').read_text()),json.loads(Path('contracts/sidecar-v1.schema.json').read_text()))
 PY
-container=$(docker run --rm -d -p 127.0.0.1::8080 "$image")
-base=http://$(docker port "$container" 8080/tcp)
-curl --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS "$base/openapi/v1.json" -o "$output/openapi-v1.json"
-cmp contracts/openapi-v1.json "$output/openapi-v1.json"
+sh tests/openapi.sh "$image" "$output/openapi-v1.json"
 docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$output/image.txt"
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
