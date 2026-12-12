@@ -16,7 +16,13 @@ For HTTP use the resolved LAN address and SRV port. For HTTPS use the validated 
 
 ## Device pairing
 
-TVs and other devices without a keyboard sign in with the RFC 8628 device authorization grant. `POST /api/device/authorize` accepts either an OAuth form (`client_id`, optional `device_name`) or JSON `{"name":"…"}` and returns `device_code`, `user_code`, `verification_uri`, `expires_in` (600) and `interval` (5). The user opens `verification_uri`, signs in and confirms `user_code`; that page uses `POST /api/device/inspect` and `POST /api/device/confirm` with `{"userCode":"…"}`. Meanwhile the device polls `POST /api/device/token`, either as an OAuth form (`grant_type=urn:ietf:params:oauth:grant-type:device_code`, the same `client_id`, `device_code`) or as JSON `{"deviceCode":"…"}`, no faster than `interval`. Polling returns `400` with `authorization_pending`, `slow_down` or `expired_token` until the code is confirmed, then `{"access_token":"…","token_type":"Bearer","username":"…"}`. A request without a JSON or form content type returns `415 unsupported_media_type`.
+TVs and other devices without a keyboard sign in with the RFC 8628 device authorization grant. `POST /api/device/authorize` accepts either an OAuth form (`client_id`, optional `device_name`) or JSON `{"name":"…"}` and returns `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in` (600) and `interval` (5).
+
+Show `user_code` as six digits, preserving leading zeros (for example `012 345`), alongside `verification_uri`. Render `verification_uri_complete` locally as a QR code when present. Never display or encode `device_code`. Scanning opens the review page with the digits filled in. With a console session on the same origin, the user can confirm immediately or choose another account. Otherwise they sign in first. Compare the device and digits before approving.
+
+Bearer clients can call `POST /api/device/inspect` with `{"userCode":"…"}` and pass the returned `reviewId` along with `userCode` to `POST /api/device/confirm` to bind approval to the reviewed device and session. Direct confirmation remains supported. Both operations share a rate limit and may return 429.
+
+Meanwhile the device polls `POST /api/device/token`, either as an OAuth form (`grant_type=urn:ietf:params:oauth:grant-type:device_code`, the same `client_id`, `device_code`) or as JSON `{"deviceCode":"…"}`, no faster than `interval`. Polling returns `400` with `authorization_pending`, `slow_down` or `expired_token` until the code is confirmed, then `{"access_token":"…","token_type":"Bearer","username":"…"}`. A request without a JSON or form content type returns `415 unsupported_media_type`.
 
 The OAuth endpoints keep the snake_case field names of RFC 8628. Every other endpoint, including `/api/device/phone-code`, uses camelCase.
 

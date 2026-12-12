@@ -18,6 +18,26 @@ def check_admin_phone_code(base, login):
     try: call("/admin/device/phone-code", "POST", csrf=False)
     except HTTPError as error: assert error.code == 403
     else: raise AssertionError("Phone code issued without the CSRF header")
+    assert call("/admin/device/account", "GET")["username"] == login["username"]
+    pair = call("/api/device/authorize", "POST", body={"name": "Kitchen TV"})
+    digits = pair["user_code"]
+    assert len(digits) == 6 and digits.isascii() and digits.isdigit()
+    assert pair["verification_uri_complete"] == pair["verification_uri"] + "#code=" + digits
+    code = {"userCode": digits[:3] + " " + digits[3:]}
+    review = call("/admin/device/inspect", "POST", body=code)
+    assert review["deviceName"] == "Kitchen TV" and review["username"] == login["username"]
+    approval = {**code, "reviewId": review["reviewId"]}
+    try: call("/admin/device/confirm", "POST", csrf=False, body=approval)
+    except HTTPError as error: assert error.code == 403
+    else: raise AssertionError("Device confirmed without the CSRF header")
+    call("/admin/login", "POST", body=login)
+    try: call("/admin/device/confirm", "POST", body=approval)
+    except HTTPError as error: assert error.code == 400
+    else: raise AssertionError("Review accepted after the session changed")
+    approval["reviewId"] = call("/admin/device/inspect", "POST", body=code)["reviewId"]
+    call("/admin/device/confirm", "POST", body=approval)
+    paired = api_redeem(base, pair["device_code"])
+    assert paired["username"] == login["username"]
     issued = call("/admin/device/phone-code", "POST")
     assert issued["expiresIn"] == 120 and len(issued["deviceCode"]) == 64
     call("/admin/device/phone-code", "DELETE")

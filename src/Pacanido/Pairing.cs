@@ -55,6 +55,16 @@ static class Pairing
         db.Run("DELETE FROM pairing WHERE code='phone:'||(SELECT id FROM sessions WHERE token=$token)", ("token", Access.Credential(ctx)));
         return Results.NoContent();
     }
+    static ApiError InvalidCode() => new(400, "invalid_code", "Device code is invalid or expired.");
+    static Dictionary<string, object?> Pending(Microsoft.Data.Sqlite.SqliteConnection db, DeviceCode input)
+    {
+        var code = Access.Name(input.UserCode, "userCode").Replace(" ", "").Replace("-", "").ToUpperInvariant();
+        return db.Rows("SELECT device,name FROM pairing WHERE code=$code AND expires>$now AND user IS NULL",
+            ("code", Access.Digest(code)), ("now", Scanner.Now)).FirstOrDefault() ?? throw InvalidCode();
+    }
+    static string ReviewId(HttpContext ctx, Dictionary<string, object?> row) =>
+        Access.Digest(Access.Credential(ctx) + "|" + row["device"]);
+
     public static void Map(WebApplication app, Database store)
     {
         app.MapPost("/api/device/phone-code", (HttpContext ctx) => IssuePhoneCode(ctx, store)).RequireRateLimiting(Server.PairingLimit);
@@ -73,29 +83,61 @@ static class Pairing
             }
             else name = Access.Name((await Json<Named>(ctx))?.Name, "name");
             ctx.Response.Headers.CacheControl = "no-store";
-            string secret = Access.Token(), code = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
+            var secret = Access.Token();
+            var device = Access.Digest(client + "|" + secret);
+            string code;
             using (var db = store.Open())
-                db.Run("DELETE FROM pairing WHERE expires<=$now; INSERT INTO pairing VALUES($device,$code,$name,$expires,NULL,0)",
-                    ("now", Scanner.Now), ("device", Access.Digest(client + "|" + secret)), ("code", Access.Digest(code)), ("name", name), ("expires", Scanner.Now + 600));
+            using (var tx = db.BeginTransaction())
+            {
+                var now = Scanner.Now;
+                db.Run("DELETE FROM pairing WHERE expires<=$now", ("now", now));
+                // Reserve the digits atomically. Never replace another pending request on collision.
+                for (var attempt = 0; ; attempt++)
+                {
+                    if (attempt == 10) throw new ApiError(503, "server_busy", "Try pairing again shortly.");
+                    code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+                    if (db.Run("""
+                    INSERT INTO pairing VALUES($device,$code,$name,$expires,NULL,0)
+                    ON CONFLICT(code) DO NOTHING
+                    """, ("device", device), ("code", Access.Digest(code)), ("name", name), ("expires", now + 600)) == 1) break;
+                }
+                tx.Commit();
+            }
             var url = (Server.BaseUrl ?? (ctx.Request.Scheme + "://" + ctx.Request.Host)).TrimEnd('/') + "/pair.html";
-            return new { device_code = secret, user_code = code, verification_uri = url, expires_in = 600, interval = 5 };
+            return new { device_code = secret, user_code = code, verification_uri = url, verification_uri_complete = url + "#code=" + code, expires_in = 600, interval = 5 };
         }).RequireRateLimiting(Server.PairingLimit);
-        app.MapPost("/api/device/inspect", (HttpContext ctx, DeviceCode input) =>
+        app.MapGet("/admin/device/account", (HttpContext ctx) =>
         {
-            using var db = store.Open();
-            Access.User(ctx, db);
-            var row = db.Rows("SELECT name FROM pairing WHERE code=$code AND expires>$now AND user IS NULL", ("code", Access.Digest(Access.Name(input.UserCode, "userCode").ToUpperInvariant())), ("now", Scanner.Now)).FirstOrDefault()
-                ?? throw new ApiError(400, "invalid_code", "Device code is invalid or expired.");
-            return new { deviceName = (string)row["name"]! };
-        });
-        app.MapPost("/api/device/confirm", (HttpContext ctx, DeviceCode input) =>
-        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (!ctx.Request.Cookies.ContainsKey("pacanido")) return Results.NoContent();
             using var db = store.Open();
             var user = Access.User(ctx, db);
-            if (db.Run("UPDATE pairing SET user=$user WHERE code=$code AND expires>$now AND user IS NULL", ("user", user), ("now", Scanner.Now), ("code", Access.Digest(Access.Name(input.UserCode, "userCode").ToUpperInvariant()))) != 1)
-                throw new ApiError(400, "invalid_code", "Device code is invalid or expired.");
-            return Results.NoContent();
-        }).Produces(StatusCodes.Status204NoContent);
+            return Results.Ok(new { username = (string)db.Rows("SELECT name FROM users WHERE id=$user", ("user", user)).Single()["name"]! });
+        });
+        foreach (var prefix in new[] { "/api", "/admin" })
+        {
+            app.MapPost(prefix + "/device/inspect", (HttpContext ctx, DeviceCode input) =>
+            {
+                using var db = store.Open();
+                var user = Access.User(ctx, db);
+                var row = Pending(db, input);
+                var username = (string)db.Rows("SELECT name FROM users WHERE id=$user", ("user", user)).Single()["name"]!;
+                return new { username, deviceName = (string)row["name"]!, reviewId = ReviewId(ctx, row) };
+            }).RequireRateLimiting(Server.VerificationLimit);
+            app.MapPost(prefix + "/device/confirm", (HttpContext ctx, DeviceCode input) =>
+            {
+                using var db = store.Open();
+                var user = Access.User(ctx, db);
+                var row = Pending(db, input);
+                // A tab may have switched accounts or the digits may have been reassigned since review.
+                // Existing bearer clients can still confirm directly.
+                if ((prefix == "/admin" || input.ReviewId != null) && input.ReviewId != ReviewId(ctx, row))
+                    throw new ApiError(400, "invalid_review", "The account or device changed. Review it again.");
+                if (db.Run("UPDATE pairing SET user=$user WHERE device=$device AND expires>$now AND user IS NULL", ("user", user), ("now", Scanner.Now), ("device", row["device"])) != 1)
+                    throw InvalidCode();
+                return Results.NoContent();
+            }).Produces(StatusCodes.Status204NoContent).RequireRateLimiting(Server.VerificationLimit);
+        }
         app.MapPost("/api/device/token", async (HttpContext ctx) =>
         {
             Limit(ctx);
@@ -138,6 +180,6 @@ static class Pairing
         }).RequireRateLimiting(Server.PollLimit);
     }
 }
-record DeviceCode(string? UserCode);
+record DeviceCode(string? UserCode, string? ReviewId = null);
 record DeviceToken(string DeviceCode);
 record PhonePairingCode(string DeviceCode, int ExpiresIn, string? BaseUrl);

@@ -105,7 +105,7 @@ static class PublicContract
                         };
                         var operation = item.Operations![HttpMethod.Post];
                         operation.Description = authorize
-                            ? "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show user_code and verification_uri, then poll /api/device/token."
+                            ? "Starts RFC 8628 device pairing. Send an OAuth form (client_id, optional device_name) or JSON {name}. Show the six digits of user_code and verification_uri alongside a QR code of verification_uri_complete, then poll /api/device/token."
                             : "Polls for the session token. Device codes from /api/device/authorize are redeemed with the same client_id they were requested with (form) or as JSON {deviceCode}. A phone pairing code from /api/device/phone-code is redeemed as JSON {deviceCode} or as a form with any client_id. Errors use the RFC 8628 codes authorization_pending, slow_down and expired_token.";
                         operation.RequestBody = new OpenApiRequestBody
                         {

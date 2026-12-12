@@ -1,9 +1,17 @@
-let token,code;
+let token,review,account;
+const form=document.querySelector('form'),submit=form.querySelector('button');
+const credentials=document.querySelector('#credentials'),switchAccount=document.querySelector('#switch');
+const section=document.querySelector('section'),confirm=document.querySelector('#confirm');
+const code=form.elements.code;
+const scanned=new URLSearchParams(location.hash.slice(1)).get('code');
+if(location.hash)history.replaceState(null,'',location.pathname);
+if(/^[0-9]{6}$/.test(scanned))code.value=scanned;
 const status=document.querySelector('[role=status]');
 async function post(endpoint,body,keepalive=false){
   const headers={'Content-Type':'application/json'};
   if(token) headers.Authorization='Bearer '+token;
-  const r=await fetch('/api/'+endpoint,{method:'POST',headers,body:JSON.stringify(body),keepalive});
+  if(account)headers['X-Pacanido-Request']='admin';
+  const r=await fetch((account?'/admin/':'/api/')+endpoint,{method:'POST',headers,body:JSON.stringify(body),keepalive});
   if(!r.ok){
     // A proxy error page is not JSON.
     const problem=r.headers.get('Content-Type')?.includes('json')?await r.json().catch(()=>null):null;
@@ -19,39 +27,80 @@ function signOut(keepalive=false){
   token=undefined;
   return ending;
 }
-window.addEventListener('pagehide',()=>signOut(true));
-document.querySelector('form').onsubmit=async event=>{
+function identify(username){
+  account=username;
+  credentials.hidden=!!account;
+  for(const field of credentials.querySelectorAll('input'))field.disabled=!!account;
+  switchAccount.hidden=!account;
+  const label=document.querySelector('#account');
+  label.hidden=!account;
+  label.textContent=account?'Signed in as '+account:'';
+  section.hidden=true;
+  form.hidden=false;
+  if(!account||!code.value)(account?code:form.elements.username).focus();
+}
+function reset(){
+  review=undefined;
+  signOut(true);
+  identify(account);
+}
+window.addEventListener('pagehide',reset);
+document.querySelector('dialog').addEventListener('close',reset);
+switchAccount.onclick=()=>identify(null);
+document.querySelector('#back').onclick=reset;
+form.onsubmit=async event=>{
   event.preventDefault();
-  const form=event.currentTarget, submit=form.querySelector('button');
-  // A second submit would sign in again and leave the first session behind.
   if(submit.disabled)return;
-  submit.disabled=true;
-  const {username,password,code:entered}=Object.fromEntries(new FormData(form));
+  submit.disabled=switchAccount.disabled=true;
+  status.textContent='';
+  const {username,password}=Object.fromEntries(new FormData(form));
+  const userCode=code.value.replace(/[ -]/g,'');
   try {
-    token=(await post('login',{username,password,deviceName:'Device confirmation'})).token;
-    code=entered;
-    const info=await post('device/inspect',{userCode:code});
-    document.querySelector('#description').textContent='Connect '+info.deviceName+' with code '+code+'?';
-    form.reset();form.hidden=true;
-    document.querySelector('section').hidden=false;
-    status.textContent='';
-  }catch(e){await signOut();status.textContent=e.message;}
-  finally{submit.disabled=false;}
-};
-document.querySelector('#confirm').onclick=async event=>{
-  // A second confirmation of the same code fails and would hide that the first one succeeded.
-  const button=event.currentTarget;
-  if(button.disabled)return;
-  button.disabled=true;
-  try{
-    await post('device/confirm',{userCode:code});
-    status.textContent='Device connected. You can close this page.';
+    if(!account)token=(await post('login',{username,password,deviceName:'Device confirmation'})).token;
+    const info=await post('device/inspect',{userCode});
+    review={userCode,reviewId:info.reviewId};
+    const digits=userCode.replace(/^([0-9]{3})([0-9]{3})$/,'$1 $2');
+    document.querySelector('#description').textContent='Connect '+info.deviceName+' to '+info.username+' with code '+digits+'?';
+    form.elements.password.value='';
+    form.hidden=true;
+    section.hidden=false;
+    confirm.focus();
   }catch(e){
-    status.textContent=e.message+' Sign in again to retry.';
-    document.querySelector('form').hidden=false;
+    await signOut();
+    status.textContent=e.message;
+    code.select();
+  }finally{submit.disabled=switchAccount.disabled=false;}
+};
+confirm.onclick=async()=>{
+  if(confirm.disabled||!review)return;
+  confirm.disabled=true;
+  document.querySelector('#back').disabled=true;
+  try{
+    await post('device/confirm',review);
+    status.textContent='Device connected. You can close this page.';
+    form.reset();
+    section.hidden=true;
+    review=undefined;
+  }catch(e){
+    status.textContent=e.message;
+    reset();
   }finally{
     await signOut();
-    document.querySelector('section').hidden=true;
-    button.disabled=false;
+    confirm.disabled=false;
+    document.querySelector('#back').disabled=false;
   }
 };
+// A scan can skip typing and sign-in, never the explicit approval.
+async function start(){
+  submit.disabled=true;
+  let session;
+  try{
+    const response=await fetch('/admin/device/account');
+    if(response.status===200)session=await response.json();
+  }catch{/* Manual sign-in remains available. */}
+  identify(session?.username);
+  submit.disabled=false;
+  if(account&&scanned&&code.value===scanned)form.requestSubmit();
+}
+start();
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#code='))location.reload();});
