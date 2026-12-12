@@ -22,14 +22,17 @@
     <button class="quiet" data-page="saved"><svg viewBox="0 0 24 24"><path d="M4 3v18M9 3v18m5-17 6 16"/></svg>My library</button>
   </div>
   <nav id="player-nav" aria-label="Player navigation" hidden>
-    <select id="libraries" aria-label="Library"></select>
+    <button id="libraries" class="quiet" type="button" aria-haspopup="dialog" aria-controls="library-dialog">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18m-4-4 4 4-4 4M21 17H3m4-4-4 4 4 4"/></svg>
+      <span id="library-name"></span>
+    </button>
     <div id="profile">
       <button id="profile-button" class="quiet" type="button" aria-label="Profile" aria-expanded="false" aria-controls="profile-panel">
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>
       </button>
       <div id="profile-panel" hidden>
         <div class="identity"><small>Signed in as</small><strong id="profile-name"></strong></div>
-        <button id="open-settings" class="quiet" type="button">Player settings</button>
+        <button id="open-settings" class="quiet" type="button">Settings</button>
         <div id="phone-pairing"></div>
         <a href="/#libraries">Administration</a>
         <button id="logout" type="button" class="quiet">Sign out</button>
@@ -107,7 +110,6 @@
         <div class="toolbar">
           <label class="search"><span class="sr-only">Search videos</span><input name="search" type="search" placeholder="Search videos…" autocomplete="off"></label>
           <label><span class="sr-only">Sort by</span><select name="order"><option value="createdAt:desc">Newest first</option><option value="title:asc">Title A–Z</option><option value="title:desc">Title Z–A</option><option value="lastPlayback:desc">Recently played</option><option value="playCount:desc">Most played</option><option value="publishedOn:desc">Publication date</option><option value="recordedOn:desc">Recording date</option></select></label>
-          <label class="card-field"><span>Below title</span><select id="card-field" disabled><option value="">Off</option></select></label>
           <div class="layout" role="group" aria-label="Video layout">
             <button type="button" class="quiet" aria-label="Grid" title="Grid" data-layout="grid"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
             <button type="button" class="quiet" aria-label="List" title="List" data-layout="list"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
@@ -129,9 +131,32 @@
     </div>
   </section>
 </main>
+<dialog id="library-dialog" aria-labelledby="library-title">
+  <header class="drawer-heading"><h2 id="library-title">Switch library</h2><form method="dialog"><button class="quiet" aria-label="Close">✕</button></form></header>
+  <p role="status"></p>
+  <div id="library-choices"></div>
+</dialog>
+<template id="library-choice">
+  <button class="quiet" type="button">
+    <strong></strong>
+    <small>
+      <span class="library-count"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg></span>
+      <span class="library-recent"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+    </small>
+    <svg class="library-check" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+  </button>
+</template>
 <dialog id="player-settings" class="editor" aria-labelledby="settings-title">
-  <header class="drawer-heading"><h2 id="settings-title">Player settings</h2><form method="dialog"><button class="quiet" aria-label="Close settings">✕</button></form></header>
+  <header class="drawer-heading"><h2 id="settings-title">Settings</h2><form method="dialog"><button class="quiet" aria-label="Close settings">✕</button></form></header>
+  <h3>Video cards</h3>
+  <div class="card-field">
+    <label for="card-field">Below title</label>
+    <select id="card-field" aria-describedby="card-field-help" disabled><option value="">Off</option></select>
+    <small id="card-field-help">Saved for this library across your devices.</small>
+    <small id="card-field-error" role="alert"></small>
+  </div>
   <label><input id="blur-previews" type="checkbox">Blur video previews on this device</label>
+  <h3>Playback</h3>
   <div id="playback-settings"></div>
 </dialog>
 <dialog id="video-actions" aria-labelledby="action-title">

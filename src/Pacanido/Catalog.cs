@@ -10,7 +10,20 @@ static class Catalog
         app.MapGet("/api/media/libraries", (HttpContext ctx) =>
         {
             using var db = store.Open();
-            return db.Page(ctx, "SELECT id,name,profile AS profileId FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", Access.User(ctx, db)));
+            var user = Access.User(ctx, db);
+            if (ctx.Request.Query["include"] == "libraryStats")
+                return db.Page(ctx, """
+                    SELECT l.id,l.name,l.profile AS profileId,
+                        (SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,recent.lastPlayback
+                    FROM libraries l JOIN userAccess a ON a.library=l.id
+                    LEFT JOIN (
+                        SELECT v.library,max(p.actionAt) AS lastPlayback
+                        FROM progress p JOIN files f ON f.id=p.file JOIN videos v ON v.id=f.video
+                        WHERE p.user=$user AND p.actionAt>0 GROUP BY v.library
+                    ) recent ON recent.library=l.id
+                    WHERE a.user=$user ORDER BY l.name
+                    """, ("user", user));
+            return db.Page(ctx, "SELECT id,name,profile AS profileId FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", user));
         });
         app.MapGet(provider + "/files", (HttpContext ctx, string library, string? oshash, string? sha256, bool? assigned, string? readyHash, int? offset, int? limit, string? availability, long? missingSince) =>
         {

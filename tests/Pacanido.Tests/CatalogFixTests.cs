@@ -307,6 +307,34 @@ public class CleanupTests
 
 public class BrowsePagingTests
 {
+    [Fact]
+    public async Task LibraryStatsCountVideosOnceAndUseOnlyTheViewersProgress()
+    {
+        await using var server = await EndpointServer.Start(Catalog.Map);
+        using var db = server.Seed();
+        db.Run("""
+            INSERT INTO libraries(id,name,profile) VALUES('empty','Empty','p'),('private','Private','p');
+            INSERT INTO userAccess VALUES('admin','lib'),('admin','empty');
+            INSERT INTO users(id,name,password,admin) VALUES('other','other','x',0);
+            INSERT INTO videos(id,library,title,createdAt) VALUES('v','lib','A','2026-01-01');
+            INSERT INTO folders(id,library,path) VALUES('d','lib','/media');
+            INSERT INTO files(id,folder,rel,size,modified,observed,video) VALUES
+                ('a','d','a.mp4',10,1,1,'v'),('b','d','b.mp4',10,1,1,'v');
+            INSERT INTO progress(user,file,positionMs,actionAt) VALUES
+                ('admin','a',5,1000),('admin','b',3,2000),('other','a',10,3000);
+            """);
+        var response = await server.Send(HttpMethod.Get, "/api/media/libraries?include=libraryStats", EndpointServer.AdminToken);
+        response.EnsureSuccessStatusCode();
+        var rows = (await response.Content.ReadFromJsonAsync<JsonArray>())!;
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("empty", (string?)rows[0]!["id"]);
+        Assert.Equal(0, (int)rows[0]!["videoCount"]!);
+        Assert.Null(rows[0]!["lastPlayback"]);
+        Assert.Equal("lib", (string?)rows[1]!["id"]);
+        Assert.Equal(1, (int)rows[1]!["videoCount"]!);
+        Assert.Equal(2000L, (long)rows[1]!["lastPlayback"]!);
+    }
+
     // The listing as it was before the page was selected first: every column for every row.
     static List<Dictionary<string, object?>> Reference(SqliteConnection db, string sort, bool desc, bool playable, int limit, int offset)
     {
