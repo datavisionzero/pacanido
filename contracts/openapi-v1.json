@@ -1210,7 +1210,258 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "required": [
+                      "id",
+                      "title",
+                      "createdAt",
+                      "revision",
+                      "coverImageId",
+                      "availableVersions",
+                      "lastPlayback",
+                      "playCount",
+                      "releaseYear",
+                      "studios",
+                      "genres",
+                      "categories",
+                      "tags",
+                      "publishedOn",
+                      "recordedOn",
+                      "customString1",
+                      "customInteger1",
+                      "customBoolean1",
+                      "customString2",
+                      "customInteger2",
+                      "customBoolean2",
+                      "customString3",
+                      "customInteger3",
+                      "customBoolean3",
+                      "customString4",
+                      "customInteger4",
+                      "customBoolean4",
+                      "customString5",
+                      "customInteger5",
+                      "customBoolean5"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer"
+                      },
+                      "coverImageId": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "availableVersions": {
+                        "type": "integer"
+                      },
+                      "lastPlayback": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "playCount": {
+                        "type": "integer"
+                      },
+                      "releaseYear": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ],
+                        "description": "Year of publishedOn."
+                      },
+                      "studios": {
+                        "type": "array",
+                        "items": {
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "In association order, empty if absent."
+                      },
+                      "genres": {
+                        "type": "array",
+                        "items": {
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "In association order, empty if absent."
+                      },
+                      "categories": {
+                        "type": "array",
+                        "items": {
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "In association order, empty if absent."
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "In association order, empty if absent."
+                      },
+                      "publishedOn": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "format": "date"
+                      },
+                      "recordedOn": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "format": "date"
+                      },
+                      "customString1": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "customInteger1": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "customBoolean1": {
+                        "type": [
+                          "null",
+                          "boolean"
+                        ]
+                      },
+                      "customString2": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "customInteger2": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "customBoolean2": {
+                        "type": [
+                          "null",
+                          "boolean"
+                        ]
+                      },
+                      "customString3": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "customInteger3": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "customBoolean3": {
+                        "type": [
+                          "null",
+                          "boolean"
+                        ]
+                      },
+                      "customString4": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "customInteger4": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "customBoolean4": {
+                        "type": [
+                          "null",
+                          "boolean"
+                        ]
+                      },
+                      "customString5": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "customInteger5": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "customBoolean5": {
+                        "type": [
+                          "null",
+                          "boolean"
+                        ]
+                      }
+                    }
                   }
                 }
               }
@@ -1274,7 +1525,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.",
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
         "parameters": [
           {
             "name": "library",
@@ -1390,7 +1641,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.",
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
         "parameters": [
           {
             "name": "library",
@@ -2669,6 +2920,80 @@
         "responses": {
           "204": {
             "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "userSession": [ ]
+          }
+        ]
+      }
+    },
+    "/api/media/libraries/{library}/preferences": {
+      "get": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "Personal videoCardSecondaryField for this library. Use null to disable, or studios, genres, categories, tags, releaseYear, publishedOn, recordedOn, customString1-5, customInteger1-5 or customBoolean1-5.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPreferences"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "userSession": [ ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "Personal videoCardSecondaryField for this library. Use null to disable, or studios, genres, categories, tags, releaseYear, publishedOn, recordedOn, customString1-5, customInteger1-5 or customBoolean1-5.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request"
           }
         },
         "security": [
@@ -4211,6 +4536,20 @@
       "JsonElement": { },
       "JsonObject": {
         "type": "object"
+      },
+      "LibraryPreferences": {
+        "required": [
+          "videoCardSecondaryField"
+        ],
+        "type": "object",
+        "properties": {
+          "videoCardSecondaryField": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
       },
       "Login": {
         "required": [

@@ -75,6 +75,12 @@ Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `e
 
 ## Browsing and playback
 
+Each item from `GET /api/media/libraries/{library}/videos` includes `studios`, `genres`, `categories` and `tags` as arrays of records such as `[{"id":"s1","name":"North Studio"}]`. All four arrays follow association order (ascending `sortOrder`, unnumbered last, ties by ID) and default to `[]`. The integer `releaseYear` comes from `publishedOn` and is `null` when only `recordedOn` or neither date is available.
+
+The list also includes `publishedOn` and `recordedOn` (YYYY-MM-DD), plus `customString1` through `customString5`, `customInteger1` through `customInteger5` and `customBoolean1` through `customBoolean5`. Missing scalar values are `null`. Values such as `false`, `0` and `""` retain their JSON types. Library members can read labels from `GET /api/media/libraries/{library}/profile`, for example `definition.labels["videos.customString1"]`.
+
+Use `GET` and `PUT /api/media/libraries/{library}/preferences` to share a personal selection across devices. The body is `{"videoCardSecondaryField":"studios"}`. Any of the metadata keys above is valid. The default is `null` (disabled). Send `{"videoCardSecondaryField":null}` to clear the selection. PUT returns 204 on success or 400 for an unsupported field. Selection and formatting are applied by the client and do not change the video list.
+
 User video lists support `search`, `studioId`, `sourceId`, `genreId`, `categoryId`, `tagId`, `personId` and `role`. Repeat a relationship filter for alternative values. A person filter and role filter must match the same credit. Set `includeSubcategories=true` to include child categories. Use `playable=true` to require an available version. Select shared custom fields by name, such as `customInteger1=0`, `customBoolean1=false` or `customInteger1=null`. Personal filters include `watched`, `favorite`, `reaction` and `rating`.
 
 The `sort` parameter accepts title, recordedOn, publishedOn, createdAt, lastPlayback or playCount. Use `direction=desc` for descending order. Ordinary list pages use `offset` and `limit`. Snapshot and change responses have their own continuation fields.

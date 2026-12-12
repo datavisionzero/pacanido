@@ -312,7 +312,7 @@ public class BrowsePagingTests
     {
         string order = sort switch { "title" => "v.title COLLATE NOCASE", "createdAt" => "v.createdAt", "recordedOn" => "json_extract(v.data,'$.recordedOn')", _ => sort };
         return db.Rows($$"""
-            SELECT v.id,v.title,v.createdAt,v.revision,
+            SELECT v.id,v.title,v.createdAt,v.revision,json_extract(v.data,'$.recordedOn') AS recordedOn,
             coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS coverImageId,
             (SELECT count(*) FROM files f JOIN folders d ON f.folder=d.id WHERE f.video=v.id AND d.reachable AND NOT f.missing AND f.analysis IS NOT NULL) AS availableVersions,
             (SELECT max(actionAt) FROM progress p JOIN files f ON f.id=p.file WHERE p.user=$user AND f.video=v.id) AS lastPlayback,
@@ -320,6 +320,89 @@ public class BrowsePagingTests
             FROM videos v LEFT JOIN feedback b ON b.subject=v.id AND b.user=$user WHERE v.library=$library
             """ + (playable ? " AND availableVersions>0" : "") + " ORDER BY " + order + (desc ? " DESC" : " ASC") + ",v.id LIMIT $limit OFFSET $offset",
             ("library", "lib"), ("user", "u"), ("limit", limit), ("offset", offset));
+    }
+
+    [Fact]
+    public async Task VideoListIncludesOrderedRecordsDatesAndTypedCustomFields()
+    {
+        await using var server = await EndpointServer.Start(Catalog.Map);
+        using var db = server.Seed();
+        db.Run("""
+            INSERT INTO userAccess VALUES('admin','lib');
+            INSERT INTO videos(id,library,title,createdAt,data) VALUES
+                ('v1','lib','A','2026-01-01','{"publishedOn":"2024-02-29","recordedOn":"2023-01-01","customString1":"Staffel 3","customInteger3":0,"customBoolean5":false}'),
+                ('v2','lib','B','2026-01-01','{"recordedOn":"2023-01-01"}');
+            INSERT INTO records(id,library,kind,data,revision) VALUES
+                ('s1','lib','studios','{"name":"North"}',1),
+                ('s2','lib','studios','{"name":"South"}',1),
+                ('g','lib','genres','{"name":"Drama"}',1),
+                ('c','lib','categories','{"name":"Feature"}',1),
+                ('t','lib','tags','{"name":"Winter"}',1);
+            INSERT INTO associations VALUES('v1','c','',NULL),('v1','t','',NULL),('v1','s1','',NULL),('v1','s2','',1),('v1','g','',NULL);
+            """);
+        var response = await server.Send(HttpMethod.Get, "/api/media/libraries/lib/videos", EndpointServer.AdminToken);
+        response.EnsureSuccessStatusCode();
+        var rows = (await response.Content.ReadFromJsonAsync<JsonArray>())!;
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(2024, (int)rows[0]!["releaseYear"]!);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{"id":"s2","name":"South"},{"id":"s1","name":"North"}]"""), rows[0]!["studios"]));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{"id":"g","name":"Drama"}]"""), rows[0]!["genres"]));
+        Assert.Equal("Feature", (string?)rows[0]!["categories"]![0]!["name"]);
+        Assert.Equal("Winter", (string?)rows[0]!["tags"]![0]!["name"]);
+        Assert.Equal("2024-02-29", (string?)rows[0]!["publishedOn"]);
+        Assert.Equal("2023-01-01", (string?)rows[0]!["recordedOn"]);
+        Assert.Equal("Staffel 3", (string?)rows[0]!["customString1"]);
+        Assert.Equal(0, (int)rows[0]!["customInteger3"]!);
+        Assert.False((bool)rows[0]!["customBoolean5"]!);
+        var empty = rows[1]!.AsObject();
+        Assert.True(empty.ContainsKey("releaseYear"));
+        Assert.Null(empty["releaseYear"]);
+        Assert.Empty(empty["studios"]!.AsArray());
+        Assert.Empty(empty["genres"]!.AsArray());
+
+        var filtered = await server.Send(HttpMethod.Get,
+            "/api/media/libraries/lib/videos?studioId=s1&customInteger3=0&customBoolean5=false&sort=publishedOn&limit=1",
+            EndpointServer.AdminToken);
+        filtered.EnsureSuccessStatusCode();
+        Assert.True(JsonNode.DeepEquals(rows[0], Assert.Single((await filtered.Content.ReadFromJsonAsync<JsonArray>())!)));
+    }
+
+    [Fact]
+    public async Task LibraryMembersCanReadLabelsAndSaveTheirOwnCardField()
+    {
+        await using var server = await EndpointServer.Start((app, store) =>
+        {
+            Profiles.Map(app, store);
+            Preferences.Map(app, store);
+        });
+        using var db = server.Seed();
+        db.Run("""
+            UPDATE profiles SET definition='{"labels":{"videos.customString1":"Staffel"}}' WHERE id='p';
+            INSERT INTO libraries(id,name,profile) VALUES('other','Other','p');
+            INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0);
+            INSERT INTO sessions(token,user,id,createdAt,lastUsed) VALUES($token,'u','s2',0,$now);
+            INSERT INTO userAccess VALUES('u','lib'),('u','other'),('admin','lib');
+            """, ("token", Access.Digest("viewer")), ("now", Scanner.Now));
+        async Task<JsonObject> Get(string path, string token = "viewer")
+        {
+            var response = await server.Send(HttpMethod.Get, "/api/media/libraries/" + path, token);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        }
+        async Task<HttpStatusCode> Put(string? field) =>
+            (await server.Send(HttpMethod.Put, "/api/media/libraries/lib/preferences", "viewer", new { videoCardSecondaryField = field })).StatusCode;
+
+        Assert.Equal("Staffel", (string?)(await Get("lib/profile"))["definition"]!["labels"]!["videos.customString1"]);
+        const string key = "videoCardSecondaryField";
+        Assert.Equal(HttpStatusCode.NoContent, await Put("customString1"));
+        Assert.Equal(HttpStatusCode.BadRequest, await Put("customString6"));
+        Assert.Equal("customString1", (string?)(await Get("lib/preferences"))[key]);
+        Assert.Null((await Get("other/preferences"))[key]);
+        Assert.Null((await Get("lib/preferences", EndpointServer.AdminToken))[key]);
+        Assert.Equal(HttpStatusCode.NoContent, await Put("studios"));
+        Assert.Equal("studios", (string?)(await Get("lib/preferences"))[key]);
+        Assert.Equal(HttpStatusCode.NoContent, await Put(null));
+        Assert.True(JsonNode.DeepEquals(new JsonObject { [key] = null }, await Get("lib/preferences")));
     }
 
     [Fact]
@@ -358,7 +441,16 @@ public class BrowsePagingTests
                         ctx.Request.QueryString = new QueryString(query);
                         var actual = Browse.Videos(ctx, db, "lib", "u");
                         var expected = Reference(db, sort, desc, playable, limit, offset);
-                        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected), System.Text.Json.JsonSerializer.Serialize(actual));
+                        foreach (var row in expected)
+                        {
+                            row["releaseYear"] = null;
+                            row["publishedOn"] = null;
+                            foreach (var kind in new[] { "studios", "genres", "categories", "tags" }) row[kind] = new JsonArray();
+                            for (int i = 1; i <= 5; i++)
+                                row["customString" + i] = row["customInteger" + i] = row["customBoolean" + i] = null;
+                        }
+                        Assert.True(JsonNode.DeepEquals(System.Text.Json.JsonSerializer.SerializeToNode(expected),
+                            System.Text.Json.JsonSerializer.SerializeToNode(actual)), query);
                     }
     }
 }

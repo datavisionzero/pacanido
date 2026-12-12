@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -120,6 +120,8 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,playlist TEXT NOT NULL REFERENCES playlists ON DELETE CASCADE,video TEXT NOT NULL REFERENCES videos,position INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS playlistRetries(playlist TEXT NOT NULL REFERENCES playlists ON DELETE CASCADE,key TEXT NOT NULL,payload TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(playlist,key));
             CREATE TABLE IF NOT EXISTS demo(user TEXT PRIMARY KEY REFERENCES users,password TEXT NOT NULL,interval INTEGER NOT NULL,nextReset INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS libraryPreferences(user TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+                library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,videoCardSecondaryField TEXT NOT NULL,PRIMARY KEY(user,library));
             CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,audioLanguage TEXT,subtitleLanguage TEXT,subtitleMode TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS trackChoices(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files ON DELETE CASCADE,audio TEXT,subtitle TEXT,PRIMARY KEY(user,file));
             CREATE TABLE IF NOT EXISTS subtitleTickets(ticket TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES playback ON DELETE CASCADE,subtitle TEXT NOT NULL REFERENCES subtitles ON DELETE CASCADE);

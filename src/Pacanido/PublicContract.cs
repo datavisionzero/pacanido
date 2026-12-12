@@ -2,6 +2,48 @@ using Microsoft.OpenApi;
 
 static class PublicContract
 {
+    static OpenApiSchema VideoListSchema()
+    {
+        const JsonSchemaType text = JsonSchemaType.String, number = JsonSchemaType.Integer, nullable = JsonSchemaType.Null;
+        var fields = new Dictionary<string, IOpenApiSchema>
+        {
+            ["id"] = new OpenApiSchema { Type = text },
+            ["title"] = new OpenApiSchema { Type = text },
+            ["createdAt"] = new OpenApiSchema { Type = text },
+            ["revision"] = new OpenApiSchema { Type = number },
+            ["coverImageId"] = new OpenApiSchema { Type = text | nullable },
+            ["availableVersions"] = new OpenApiSchema { Type = number },
+            ["lastPlayback"] = new OpenApiSchema { Type = number | nullable },
+            ["playCount"] = new OpenApiSchema { Type = number },
+            ["releaseYear"] = new OpenApiSchema { Type = number | nullable, Description = "Year of publishedOn." }
+        };
+        foreach (var kind in Browse.RecordKinds)
+            fields[kind] = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Array, Description = "In association order, empty if absent.",
+                Items = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Object, Required = new HashSet<string> { "id", "name" },
+                    Properties = new Dictionary<string, IOpenApiSchema>
+                    {
+                        ["id"] = new OpenApiSchema { Type = text },
+                        ["name"] = new OpenApiSchema { Type = text }
+                    }
+                }
+            };
+        foreach (var key in Browse.VideoFields)
+            fields[key] = new OpenApiSchema
+            {
+                Type = nullable | (key.StartsWith("customInteger") ? number : key.StartsWith("customBoolean") ? JsonSchemaType.Boolean : text),
+                Format = key is "publishedOn" or "recordedOn" ? "date" : null
+            };
+        return new OpenApiSchema
+        {
+            Type = JsonSchemaType.Array,
+            Items = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields, Required = fields.Keys.ToHashSet() }
+        };
+    }
+
     public static void Add(IServiceCollection services)
     {
         services.AddOpenApi("v1", options =>
@@ -83,9 +125,13 @@ static class PublicContract
                             }
                         };
                     }
+                    if (path == "/api/media/libraries/{library}/preferences")
+                        foreach (var operation in item.Operations!.Values)
+                            operation.Description = "Personal videoCardSecondaryField for this library. Use null to disable, or studios, genres, categories, tags, releaseYear, publishedOn, recordedOn, customString1-5, customInteger1-5 or customBoolean1-5.";
                     // Browse.Videos reads its filters from the query string by hand.
                     if (path == "/api/media/libraries/{library}/videos" && item.Operations!.TryGetValue(HttpMethod.Get, out var videos))
                     {
+                        videos.Responses!["200"].Content!["application/json"].Schema = VideoListSchema();
                         videos.Description = "Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). See contracts/README.md.";
                         videos.Parameters ??= [];
                         OpenApiSchema Text(params string[] values) => new() { Type = JsonSchemaType.String, Enum = values.Length == 0 ? null : values.Select(v => (System.Text.Json.Nodes.JsonNode)v).ToList() };
@@ -150,7 +196,7 @@ static class PublicContract
                     if (path == "/api/provider/libraries/{library}/imports" && item.Operations!.TryGetValue(HttpMethod.Post, out var import))
                         import.Description = "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.";
                     if (path.EndsWith("/libraries/{library}/profile"))
-                        item.Operations![HttpMethod.Get].Description = "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console.";
+                        item.Operations![HttpMethod.Get].Description = "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.";
                     var scheme = path.StartsWith("/api/provider/") ? "providerKey" : path.StartsWith("/api/media/") || path is "/api/logout" or "/api/device/inspect" or "/api/device/confirm" or "/api/device/phone-code" ? "userSession" : null;
                     if (scheme != null)
                         foreach (var operation in item.Operations!.Values)
