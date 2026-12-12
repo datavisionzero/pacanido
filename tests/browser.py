@@ -3,6 +3,37 @@ import os
 from playwright.sync_api import sync_playwright, expect
 
 base=os.environ["PACANIDO_BASE_URL"]
+
+def check_resume_shelf(page):
+    # The sample library has one video. Supply a full row to test resizing and See all.
+    path = "**/continue-watching?*"
+    rows = [dict(videoId=str(i), mediaFileId=str(i), title=f"Video {i}", positionMs=8000, durationMs=30000)
+            for i in range(5)]
+    page.route(path, lambda route: route.fulfill(json=rows))
+    page.reload()
+    items = page.locator("#resume-items")
+    toggle = page.get_by_role("button", name="Continue watching", exact=True)
+    more = page.locator("#see-all")
+    for width, count in [(1280, 5), (375, 2), (768, 3)]:
+        page.set_viewport_size({"width":width, "height":812})
+        expect(items.locator(".tile")).to_have_count(count)
+        assert items.evaluate("e => e.scrollWidth <= e.clientWidth && e.firstChild.offsetTop === e.lastChild.offsetTop")
+        expect(more).to_be_visible(visible=count < len(rows))
+    toggle.click()
+    page.reload()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(items).to_be_hidden()
+    expect(more).to_be_hidden()
+    expect(page.locator("#grid .tile")).to_be_visible()
+    toggle.press("Enter")
+    more.click()
+    expect(page.locator("#saved .tile")).to_have_count(len(rows))
+    page.unroute(path)
+    page.set_viewport_size({"width":1280, "height":720})
+    page.reload()
+    expect(page.locator("#resume-items .tile")).to_be_visible()
+    expect(more).to_be_hidden()
+
 with sync_playwright() as p:
     browser=p.chromium.launch()
     admin=browser.new_page()
@@ -61,6 +92,7 @@ with sync_playwright() as p:
             page.locator('[data-page="browse"]').click()
         else:
             expect(page.locator("#resume-shelf .tile").first).to_be_visible()
+            check_resume_shelf(page)
         expect(page.locator("#grid .card-secondary")).to_have_text("Signal Studio")
         search=page.get_by_label("Search videos")
         search.fill("no matching title xyz")

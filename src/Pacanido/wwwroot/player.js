@@ -126,6 +126,7 @@ async function signIn(credentials, discovery) {
 async function openCatalog() {
   preferences=await api('/api/media/preferences');
   options('libraries', await api('/api/media/libraries'), row=>row.name);
+  setResumeExpanded(stored(resumeKey())!=='collapsed');
   await changeLibrary();
   el('login').reset();
   el('login').hidden=true;
@@ -135,7 +136,7 @@ async function openCatalog() {
   el('profile-name').textContent=username;
   el('player-nav').hidden=false;
   document.querySelector('dialog.editor').close();
-  el('catalog-title').focus({preventScroll:true});
+  (el('sections').hidden ? el('profile-button') : document.querySelector('[data-page="browse"]')).focus({preventScroll:true});
 }
 async function enterPlayer(credentials) {
   const demoButton=el('demo-login'), submit=el('login').querySelector('button');
@@ -339,7 +340,6 @@ function display(section) {
   el('browse').hidden=section!=='browse';
   el('saved').hidden=section!=='saved';
   el('directories').hidden=!['studios','people'].includes(section);
-  el('catalog-title').hidden=watch;
   el('sections').hidden=watch || !el('libraries').value;
   document.querySelectorAll('[data-page]').forEach(button=>{
     button.setAttribute('aria-pressed',String(button.dataset.page===section));
@@ -367,6 +367,32 @@ for(const button of document.querySelectorAll('[data-page]')){
     return switchPage(button.dataset.page);
   });
 }
+const resumeItems=el('resume-items'), resumeToggle=el('resume-toggle');
+function resumeKey(){return JSON.stringify(['pacanido.continueWatching',serverId,username]);}
+function setResumeExpanded(expanded){
+  resumeToggle.setAttribute('aria-expanded',String(expanded));
+  resumeItems.hidden=!expanded;
+  if(expanded)fitResumeItems();
+  else el('see-all').hidden=true;
+}
+resumeToggle.onclick=()=>{
+  setResumeExpanded(resumeItems.hidden);
+  try { localStorage.setItem(resumeKey(),resumeItems.hidden?'collapsed':'expanded'); } catch { /* storage unavailable */ }
+};
+function fitResumeItems(){
+  if(!resumeItems.clientWidth)return;
+  // The auto-fill grid includes empty columns. Only load previews for the first row.
+  const columns=getComputedStyle(resumeItems).gridTemplateColumns.split(' ').length;
+  el('see-all').hidden=progress.size<=columns;
+  while(resumeItems.childElementCount>columns)resumeItems.lastElementChild.remove();
+  const shown=resumeItems.childElementCount;
+  if(shown>=Math.min(columns,progress.size))return;
+  for(const row of Array.from(progress.values()).slice(shown,columns)){
+    resumeItems.append(cards.tile({...row,id:row.videoId,coverImageId:row.previewImageId},{resume:row}));
+  }
+}
+// The heading shares the grid's width and stays the same height when cards are added.
+new ResizeObserver(fitResumeItems).observe(document.querySelector('.shelf-heading'));
 el('see-all').onclick=action(()=>switchPage('saved','continue'));
 el('return-section').onclick=action(()=>{
   const section=returnTo;
@@ -421,9 +447,9 @@ el('back').onclick=action(async()=>{
     else await list(false,shown);
   });
   const host=el(page);
-  const source=page==='saved'?host:fromShelf?el('resume-items'):grid;
+  const source=page==='saved'?host:fromShelf?resumeItems:grid;
   const selected=Array.from(source.querySelectorAll('button[data-video-id]')).find(button=>button.dataset.videoId===selectedVideoId&&!button.disabled);
-  (selected || host.querySelector('button:enabled:not([hidden]),input'))?.focus();
+  (selected || (page==='browse'?filters.elements.search:host.querySelector('button:enabled:not([hidden]),input')))?.focus();
 });
 
 async function refreshProgress(){
@@ -433,9 +459,9 @@ async function refreshProgress(){
   if(generation!==libraryGeneration)return;
   progress=new Map();
   for(const row of rows)if(!progress.has(row.videoId))progress.set(row.videoId,row);
-  el('resume-items').replaceChildren(...Array.from(progress.values()).slice(0,10).map(row=>
-    cards.tile({...row,id:row.videoId,coverImageId:row.previewImageId},{resume:row})));
+  resumeItems.replaceChildren();
   el('resume-shelf').hidden=!progress.size || !!returnTo || !!catalogQuery().size;
+  fitResumeItems();
 }
 async function playVideo(row){
   try{
@@ -618,7 +644,7 @@ async function changeLibrary(){
   el('more').hidden=true;
   progress=new Map();
   el('resume-shelf').hidden=true;
-  el('resume-items').replaceChildren();
+  resumeItems.replaceChildren();
   el('metadata').replaceChildren();
   clearFilters();
   saved.clear();

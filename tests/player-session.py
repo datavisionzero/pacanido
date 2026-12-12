@@ -60,7 +60,7 @@ with sync_playwright() as p:
             page.keyboard.press("Escape")
         expect(profile).to_be_focused()
         profile.click()
-    page.locator("#catalog-title").click(position={"x": 1, "y": 1})
+    page.locator(".mast .brand").click()
     expect(page.locator("#profile-panel")).to_be_hidden()
     print("phone pairing loads on demand")
 

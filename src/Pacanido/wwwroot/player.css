@@ -26,7 +26,6 @@ body { min-height: 100dvh; background: var(--canvas) }
 .qr svg { display: block; max-width: 100%; height: auto; margin: 0 auto .5rem; border-radius: 6px }
 main { padding-block: 1.25rem 4rem }
 h1 { letter-spacing: -.035em; overflow-wrap: anywhere }
-#catalog-title { font-size: 1rem; margin: 0; white-space: nowrap; letter-spacing: -.01em; flex: none }
 .mast picture { flex: none }
 #sections { display: flex; margin-inline: auto; gap: .25rem }
 #sections button { font-size: .9375rem; border: 0; color: var(--muted); padding-inline: .85rem; white-space: nowrap }
@@ -36,11 +35,13 @@ h1 { letter-spacing: -.035em; overflow-wrap: anywhere }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 #scope, .shelf-heading { display: flex; align-items: center; gap: .8rem; margin-bottom: .65rem }
 #scope strong { overflow-wrap: anywhere }
-#scope button, .shelf-heading button { color: var(--accent); padding-inline: .25rem; border: 0; flex: none }
+#scope button, #see-all { color: var(--accent); padding-inline: .25rem; border: 0; flex: none }
 .shelf-heading { justify-content: space-between; margin-bottom: .25rem }
 .shelf-heading h2 { font-size: 1.125rem; margin: 0 }
-#resume-items { display: grid; grid-auto-flow: column; grid-auto-columns: min(14rem, 72%); gap: 1rem; overflow-x: auto; padding: .3rem; margin: 0 -.3rem 1rem; scroll-snap-type: x proximity }
-#resume-items article { scroll-snap-align: start }
+#resume-toggle { padding-inline: 0 .25rem; border: 0; text-align: left; letter-spacing: inherit }
+#resume-toggle svg { flex: none; color: var(--muted) }
+#resume-toggle[aria-expanded=true] svg { transform: rotate(90deg) }
+#resume-items { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(13rem, (100% - 1rem)/2),1fr)); gap: 1rem; margin-bottom: 1rem }
 #resume-shelf { border-bottom: 1px solid var(--line); margin-bottom: 1.25rem }
 
 [role=status]:not(:empty) { color: var(--muted); max-width: 70ch; font-size: .9375rem; overflow-wrap: anywhere }
@@ -134,7 +135,6 @@ video { display: block; width: 100%; max-height: 69vh; aspect-ratio: 16/9; backg
   .mast { gap: .65rem }
 }
 @media (max-width: 1020px) {
-  #catalog-title { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .mast .brand { width: 7rem }
   .toolbar { gap: .65rem }
 }
@@ -164,7 +164,7 @@ video { display: block; width: 100%; max-height: 69vh; aspect-ratio: 16/9; backg
   #results { font-size: .85rem }
 }
 @media (max-width: 480px) {
-  #resume-items { grid-auto-columns: min(11rem, 65%) }
+  .shelf-heading h2 { font-size: 1rem }
   .toolbar { grid-template-columns: minmax(0,1fr) minmax(0,2.4rem) 88px }
   .toolbar label:nth-child(2) { width: auto; grid-column: 2/-1 }
   #filters .card-field { grid-column: 1/3 }
