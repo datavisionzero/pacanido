@@ -1,8 +1,6 @@
-const pageSize = 48;
+import {mediaCounts, personalPlayIcon} from './player-counts.js';
 
-function count(n, label) {
-  return n.toLocaleString() + ' ' + label + (n === 1 ? '' : 's');
-}
+const pageSize = 48;
 
 export function createDirectories({api, prefix, host, navigate, image, report}) {
   let library, views, generation = 0, searchTimer;
@@ -37,7 +35,7 @@ export function createDirectories({api, prefix, host, navigate, image, report}) 
           <option value="videoCount">Most videos</option>
           <option value="name">Name A–Z</option>
         </select>` : ''}
-        <button type="button" class="quiet directory-filter">${studios ? 'Played by you' : 'Favorites only'}</button>
+        <button type="button" class="quiet directory-filter">${studios ? personalPlayIcon + 'Played by you' : 'Favorites only'}</button>
       </div>
       <p class="directory-status" aria-live="polite"></p>
       <div class="directory-grid"></div>
@@ -122,11 +120,7 @@ export function createDirectories({api, prefix, host, navigate, image, report}) 
       art.textContent = row.name.split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase();
       name.textContent = row.name;
       button.append(art, name);
-      if (studios) {
-        const stats = document.createElement('small');
-        stats.textContent = count(row.videoCount, 'video') + ' · ' + count(row.playCount, 'play') + ' by you';
-        button.append(stats);
-      }
+      if (studios) button.append(mediaCounts(row));
       button.onclick = async () => {
         state.selected = {id: row.id, shown: grid.childElementCount};
         try {

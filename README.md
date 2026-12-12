@@ -82,10 +82,10 @@ Select **Catalog** in the administration console and choose the library. The cat
 Open **/player.html** and sign in with a viewer account. Select a library in the header. On a phone the four main sections move to the bottom of the screen.
 
 - **Discover** shows unfinished videos above the catalog. Search by title, open **Filters** or sort by recent playback to see when you last played each video. Switch between grid and list using the two layout buttons.
-- Choose **Below title** to show studios, genres, categories, tags, dates or one custom field. **Off** hides the line. The server saves this choice per viewer and library. Missing values leave the line out. The number in the corner of a preview indicates multiple available versions.
-- **Studios** and **People** open filtered video lists. Use the heart to save a person. **My library** includes unfinished videos, history, favorite videos and people, and personal playlists.
+- Open **Profile → Settings → Video cards** and use **Below title** to show studios, genres, categories, tags, dates or one custom field. **Off** hides the line. The server saves this choice per viewer and library. Missing values leave the line out. The number in the corner of a preview indicates multiple available versions.
+- **Studios** and **People** open filtered video lists. The filmstrip shows the number of videos in a studio. The person with a play symbol shows your play count, both in **Studios** and on video cards sorted by **Most played**. Use the heart to save a person. **My library** includes unfinished videos, history, favorite videos and people, and personal playlists.
 - Use the three dots on a card to change favorites, add the video to a playlist or remove it from Continue watching. While watching, rate the video, react to it or select a linked credit to find related videos.
-- In the profile menu, **Player settings** sets the seek steps and can blur video previews. These settings and the layout stay in this browser. Use J or Left Arrow to go back, L or Right Arrow to skip ahead, K or Space to pause or play, M to mute and F for fullscreen.
+- Under **Profile → Settings**, you can also change the seek steps and blur video previews. These two settings and the layout stay in this browser. Use J or Left Arrow to go back, L or Right Arrow to skip ahead, K or Space to pause or play, M to mute and F for fullscreen.
 
 ## Browse and clean up library files
 

@@ -1,3 +1,5 @@
+import {mediaCounts} from './player-counts.js';
+
 const fields = {
   studios: 'Studio', genres: 'Genre', categories: 'Category', tags: 'Tags',
   releaseYear: 'Release year', publishedOn: 'Publication date', recordedOn: 'Recording date'
@@ -20,6 +22,11 @@ function remember(key, value) {
 
 export function createCards({api, prefix, stored, report, image, play, quick, progress}) {
   const field = document.getElementById('card-field');
+  const fieldError = document.getElementById('card-field-error');
+  function reportFieldError(error) {
+    fieldError.textContent = error.message;
+    if (!document.getElementById('player-settings').open) report(error.message);
+  }
   const blur = document.getElementById('blur-previews');
   const mobile = matchMedia('(max-width: 700px)');
   const buttons = document.querySelectorAll('[data-layout]');
@@ -56,6 +63,7 @@ export function createCards({api, prefix, stored, report, image, play, quick, pr
   }
   async function load() {
     const current = ++generation;
+    fieldError.textContent = '';
     field.disabled = true;
     field.replaceChildren(new Option('Off',''));
     applyField('');
@@ -78,18 +86,18 @@ export function createCards({api, prefix, stored, report, image, play, quick, pr
       applyField(Object.hasOwn(options,key) ? key : '');
       field.disabled = false;
     } catch (error) {
-      if (current === generation) report(error.message);
+      if (current === generation) reportFieldError(error);
     }
   }
-  field.onchange = async event => {
-    event.stopPropagation();
+  field.onchange = async () => {
     const current = generation, previous = selected;
+    fieldError.textContent = '';
     field.disabled = true;
     applyField(field.value);
     try {
       await api(prefix()+'/preferences','PUT',{videoCardSecondaryField:selected || null});
     } catch (error) {
-      if (current === generation) { applyField(previous); report(error.message); }
+      if (current === generation) { applyField(previous); reportFieldError(error); }
     } finally { if (current === generation) field.disabled = false; }
   };
 
@@ -121,7 +129,7 @@ export function createCards({api, prefix, stored, report, image, play, quick, pr
     }
     if (button.disabled) note('Unavailable');
     if (history && row.lastPlayback != null) note('Last played '+time.format(row.lastPlayback));
-    if (popular && row.playCount) note(row.playCount === 1 ? '1 play' : row.playCount+' plays');
+    if (popular && row.playCount) copy.append(mediaCounts({playCount: row.playCount}));
     if (row.availableVersions > 1) {
       const badge = document.createElement('span');
       badge.className = 'versions-badge';
