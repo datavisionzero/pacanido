@@ -1,0 +1,35 @@
+#watch .version-bar { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem }
+#watch .version-bar label { flex: 1 1 14rem; min-width: 0; margin: 0 }
+#versions { width: 100%; text-overflow: ellipsis }
+.seek-buttons, .watch-actions { display: flex; align-items: center; gap: .5rem }
+.seek-buttons button, .watch-actions button { padding-inline: .8rem; font-size: .9375rem }
+#watch :is(.seek-buttons, .watch-actions) svg {
+  flex: none; width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round
+}
+.watch-actions { flex-wrap: wrap; border-block: 1px solid var(--line); margin-bottom: 1rem; padding: 1rem 0 }
+.watch-actions button[aria-pressed=true] { color: var(--accent); background: var(--selected); border-color: var(--accent) }
+#watch #favorite[aria-pressed=true] svg { fill: currentColor }
+#watch-rating { width: auto; margin: 0; font-size: .9375rem }
+#watch-playlist { margin-left: auto }
+#watch-credits {
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline; gap: .5rem 1rem; margin: 0
+}
+#watch-credits dt { font-size: .875rem; color: var(--muted) }
+#watch-credits dd { display: flex; flex-wrap: wrap; margin: 0; gap: .4rem; align-items: baseline }
+#watch-credits button {
+  min-height: 2.25rem; padding: .35rem .7rem; border-color: var(--line);
+  background: var(--surface); color: var(--accent); font-weight: 500; overflow-wrap: anywhere
+}
+#watch-credits button:hover { border-color: var(--accent); background: var(--selected) }
+.seek-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem,100%), 1fr)); gap: .75rem }
+.seek-settings label { font-size: .9375rem; margin-bottom: .5rem }
+.seek-settings + small { display: block }
+@media (max-width: 700px) {
+  #watch .version-bar label { flex-basis: 100% }
+  .seek-buttons { margin-left: auto }
+  .watch-actions button, .seek-buttons button { padding-inline: .6rem }
+  #watch-playlist { margin-left: 0 }
+  #watch-credits button { min-height: 44px }
+}

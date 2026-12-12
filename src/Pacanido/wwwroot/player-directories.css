@@ -1,0 +1,36 @@
+.directory-tools {
+  display: flex; flex-wrap: wrap; gap: .65rem; align-items: center;
+}
+.directory-tools input[type=search], .directory-tools select {
+  width: auto; margin: 0; min-width: 0;
+}
+.directory-tools input[type=search] { flex: 1 1 16rem }
+.directory-tools select { flex: 0 1 auto; max-width: 100% }
+.directory-filter[aria-pressed=true] {
+  color: var(--accent); border-color: var(--accent); background: var(--selected);
+}
+.directory-status { margin: 1rem 0 .45rem; color: var(--muted); font-size: .9375rem; overflow-wrap: anywhere }
+.directory-grid {
+  display: grid; column-gap: 1.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+.directory-item { display: flex; align-items: center; gap: .25rem; border-bottom: 1px solid var(--line); padding-block: .25rem }
+.directory-link {
+  display: grid; flex: 1; min-width: 0; grid-template-columns: auto minmax(0, 1fr);
+  text-align: left; gap: .25rem .95rem; padding: .55rem .25rem; border: 0; overflow-wrap: anywhere;
+}
+.directory-link:hover strong, .directory-link:focus-visible strong { color: var(--accent) }
+.directory-link small { font-weight: 400; grid-column: 2 }
+.directory-studio, .directory-person {
+  position: relative; display: grid; place-items: center; overflow: hidden; grid-row: 1 / 3;
+  width: 3.25rem; aspect-ratio: 1; background: var(--surface); color: var(--accent); border-radius: .65rem;
+}
+.directory-person { width: 3.75rem; border-radius: 50%; grid-row: 1 }
+.directory-person img, .directory-studio img { position: absolute; width: 100%; height: 100%; object-fit: cover }
+.directory-favorite { width: 44px; padding: 0; flex: none; border: 0; border-radius: 50%; color: var(--muted) }
+.directory-favorite[aria-pressed=true] { color: var(--accent) }
+.directory-favorite[aria-pressed=true] svg { fill: currentColor }
+.directory-more { display: block; margin: 1.5rem auto }
+@media (max-width: 700px) {
+  .directory-tools input[type=search] { flex-basis: 100% }
+  .directory-tools select, .directory-filter { flex: 1 1 auto; font-size: .9375rem }
+}

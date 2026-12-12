@@ -77,6 +77,16 @@ On a dedicated demo server, set `PACANIDO_DEMO_ADMIN_PREVIEW=true` to let the ac
 
 Select **Catalog** in the administration console and choose the library. The catalog has separate lists for videos, files without a video, all files, and the people, studios, categories, genres, tags and sources of the library. The video list shows each video's studios, people, tags and owner; filter it by locked, unowned or unplayable videos and by missing studios, people, tags, genres, categories or source, and search titles, file names, paths and hashes. Select videos with their checkboxes, or every video that matches the filters, to add, replace or remove studios, people, tags, genres and categories, set or clear the source, and lock or unlock them in one step. In the lists of people, studios and the other records, select entries to delete them or to merge duplicates into the one you keep. Each video, file, person, studio, category, genre, tag and source has a read-only page; **Edit metadata** or **Edit** opens a separate form. Saving keeps the video's owner and locks the video by default, so plugins and API keys do not overwrite the correction. A file without a video can become a new video or a version of an existing one.
 
+## Browse and play videos
+
+Open **/player.html** and sign in with a viewer account. Select a library in the header. On a phone the four main sections move to the bottom of the screen.
+
+- **Discover** shows unfinished videos above the catalog. Search by title, open **Filters** or sort by recent playback to see when you last played each video. Switch between grid and list using the two layout buttons.
+- Choose **Below title** to show studios, genres, categories, tags, dates or one custom field. **Off** hides the line. The server saves this choice per viewer and library. Missing values leave the line out. The number in the corner of a preview indicates multiple available versions.
+- **Studios** and **People** open filtered video lists. Use the heart to save a person. **My library** includes unfinished videos, history, favorite videos and people, and personal playlists.
+- Use the three dots on a card to change favorites, add the video to a playlist or remove it from Continue watching. While watching, rate the video, react to it or select a linked credit to find related videos.
+- In the profile menu, **Player settings** sets the seek steps and can blur video previews. These settings and the layout stay in this browser. Use J or Left Arrow to go back, L or Right Arrow to skip ahead, K or Space to pause or play, M to mute and F for fullscreen.
+
 ## Browse and clean up library files
 
 Select **Catalog** in the administration console, then **All files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.

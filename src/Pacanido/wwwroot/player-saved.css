@@ -1,0 +1,30 @@
+.saved-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem 1.5rem }
+.saved-tabs [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--selected) }
+.saved-content, .saved-dialog { overflow-wrap: anywhere }
+.saved-empty { color: var(--muted); margin-block: 1.5rem }
+.saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: .75rem; margin-top: 1rem }
+.saved-grid button, .saved-play { justify-content: flex-start; text-align: left; min-width: 0 }
+.saved-person, .saved-playlist { background: var(--surface); border-color: var(--line); padding-block: .9rem; gap: 1rem }
+.saved-portrait { position: relative; display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden; background: var(--rail); color: var(--accent) }
+.saved-portrait img { position: absolute; width: 100%; height: 100%; object-fit: cover }
+.saved-heading h2 { margin: 0 auto 0 .4rem; font-size: 1.25rem }
+.saved-entries { padding-left: 2rem; color: var(--muted) }
+.saved-entries li { padding-block: .6rem; border-bottom: 1px solid var(--line) }
+.saved-entries .actions { gap: .4rem }
+.saved-entries button { min-width: 44px; padding-inline: .75rem }
+.saved-play { flex: 1; border-color: transparent; gap: 1rem }
+.saved-play .thumb { width: 6rem; margin: 0; flex: none }
+.saved-pager { margin-top: 1.5rem; justify-content: center }
+.saved-dialog { width: min(26rem, calc(100% - 2rem)); max-width: none; padding: 1.5rem; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: .75rem }
+.saved-dialog::backdrop { background: rgb(9 10 15 / 65%) }
+.saved-dialog .actions { justify-content: flex-end }
+.saved-dialog [role=alert] { color: var(--danger) }
+.saved-dialog [role=alert]:empty { display: none }
+@media (max-width: 700px) {
+  .saved-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -.3rem .75rem; padding: .3rem }
+  .saved-tabs button { white-space: nowrap; flex: none; padding-inline: .75rem; font-size: .9rem }
+  .saved-heading h2 { order: -1; flex-basis: 100%; margin: 0 }
+  .saved-heading button { padding-inline: .6rem; font-size: .9rem }
+  .saved-entries .actions { justify-content: flex-end }
+  .saved-play { flex-basis: 100%; padding-inline: 0 }
+}

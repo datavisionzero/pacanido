@@ -1,3 +1,8 @@
+import {createCards} from './player-cards.js';
+import {createDetails} from './player-details.js';
+import {createDirectories} from './player-directories.js';
+import {createSaved} from './player-saved.js';
+
 const el = id => document.getElementById(id);
 const status = document.querySelector('[role=status]');
 const video = document.querySelector('video');
@@ -130,7 +135,7 @@ async function openCatalog() {
   el('profile-name').textContent=username;
   el('player-nav').hidden=false;
   document.querySelector('dialog.editor').close();
-  el('catalog-title').focus();
+  el('catalog-title').focus({preventScroll:true});
 }
 async function enterPlayer(credentials) {
   const demoButton=el('demo-login'), submit=el('login').querySelector('button');
@@ -299,7 +304,7 @@ resume().catch(error=>{status.textContent=error.message;}).then(()=>{
 }).catch(error=>{status.textContent=error.message;});
 
 const filters=el('filters'), grid=el('grid');
-const batchSize=24, coverUrls=[];
+const batchSize=24;
 let listGeneration=0, libraryGeneration=0, offset=0, searchTimer;
 const rating=filters.elements.rating;
 for(let stars=5;stars>=0;stars--)rating.add(new Option(String(stars)+' ★',stars));
@@ -307,14 +312,96 @@ for(let stars=5;stars>=0;stars--)rating.add(new Option(String(stars)+' ★',star
 async function withPlayerLock(work){
   if(el('library').inert)return;
   el('library').inert=true;
-  el('libraries').inert=true;
+  el('sections').inert=el('libraries').inert=true;
   try{await work();}finally{
     el('library').inert=false;
-    el('libraries').inert=false;
+    el('sections').inert=el('libraries').inert=false;
   }
 }
+let page='browse', selectedVideoPath, selectedVideoId, returnTo, recordsReady, fromShelf;
+let progress=new Map();
+const report=message=>{status.textContent=message;};
+const shared={api,prefix,navigate,image,report};
+const cards=createCards({...shared,stored,quick,play:playVideo,progress:id=>progress.get(id)});
+const saved=createSaved({...shared,host:el('saved'),openVideo:playVideo,tile:cards.tile});
+const directories=createDirectories({...shared,host:el('directories')});
+const detailsView=createDetails({...shared,video,playlists:saved.add,records:()=>recordsReady});
+detailsView.settings(el('playback-settings'));
+el('open-settings').onclick=()=>{
+  el('profile-button').click();
+  el('profile-button').focus();
+  el('player-settings').showModal();
+};
+
+function display(section) {
+  const watch=section==='watch';
+  el('watch').hidden=!watch;
+  el('browse').hidden=section!=='browse';
+  el('saved').hidden=section!=='saved';
+  el('directories').hidden=!['studios','people'].includes(section);
+  el('catalog-title').hidden=watch;
+  el('sections').hidden=watch || !el('libraries').value;
+  document.querySelectorAll('[data-page]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.page===section));
+  });
+}
+
+async function switchPage(section, shelf) {
+  clearTimeout(searchTimer);
+  const previous=page;
+  page=section;
+  display(section);
+  if(section!=='browse'){
+    ++listGeneration;
+    clearGrid();
+  }
+  if(previous==='studios'||previous==='people')directories.clear();
+  if(section==='saved')await saved.open(shelf);
+  else if(section==='browse')await list();
+  else await directories.open(section);
+}
+for(const button of document.querySelectorAll('[data-page]')){
+  button.onclick=action(()=>{
+    if(button.dataset.page==='browse')clearFilters();
+    window.scrollTo(0,0);
+    return switchPage(button.dataset.page);
+  });
+}
+el('see-all').onclick=action(()=>switchPage('saved','continue'));
+el('return-section').onclick=action(()=>{
+  const section=returnTo;
+  clearFilters();
+  return switchPage(section);
+});
+
+// Resolve the selected record after its options have arrived, even when a directory
+// or a video was opened before the catalog finished loading.
+async function navigate(filter, name) {
+  try {
+    await withPlayerLock(async()=>{
+      await recordsReady;
+      const [key,id]=Object.entries(filter)[0];
+      const select=filters.elements.namedItem(key);
+      if(!select)throw new Error('This filter is no longer available.');
+      if(!el('watch').hidden){
+        await leaveVideo();
+        await refreshProgress();
+      }
+      clearFilters();
+      if(name && !Array.from(select.options).some(option=>option.value===id))select.add(new Option(name,id));
+      select.value=id;
+      returnTo=page;
+      el('scope').hidden=false;
+      el('scope').querySelector('strong').textContent=name || select.selectedOptions[0]?.textContent;
+      el('return-section').textContent='← '+document.querySelector('[data-page="'+page+'"]').textContent;
+      await switchPage('browse');
+    });
+    if(page==='browse')filters.elements.search.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  } catch(error) {report(error.message);}
+}
+
 async function leaveVideo(){
-  // An unsent report stays queued for the next attempt; it must not keep the viewer here.
   await save().catch(()=>{});
   playback=null;
   video.pause();
@@ -322,21 +409,23 @@ async function leaveVideo(){
   video.removeAttribute('src');
   video.load();
   intervalStart=null;
-  el('watch').hidden=true;
-  el('catalog-title').hidden=false;
-  el('browse').hidden=false;
+  detailsView.clear();
+  display(page);
 }
 el('back').onclick=action(async()=>{
+  const shown=offset;
   await withPlayerLock(async()=>{
     await leaveVideo();
-    await refreshProgress();
-    await list();
+    await refreshProgress().catch(error=>report(error.message));
+    if(page==='saved')await saved.open();
+    else await list(false,shown);
   });
-  const selected=Array.from(grid.children).find(button=>button.dataset.videoId===selectedVideoId);
-  (selected || grid.querySelector('button:enabled') || filters.elements.search).focus();
+  const host=el(page);
+  const source=page==='saved'?host:fromShelf?el('resume-items'):grid;
+  const selected=Array.from(source.querySelectorAll('button[data-video-id]')).find(button=>button.dataset.videoId===selectedVideoId&&!button.disabled);
+  (selected || host.querySelector('button:enabled:not([hidden]),input'))?.focus();
 });
-let selectedVideoPath, selectedVideoId;
-let progress=new Map();
+
 async function refreshProgress(){
   const base=prefix();
   const generation=libraryGeneration;
@@ -344,19 +433,36 @@ async function refreshProgress(){
   if(generation!==libraryGeneration)return;
   progress=new Map();
   for(const row of rows)if(!progress.has(row.videoId))progress.set(row.videoId,row);
+  el('resume-items').replaceChildren(...Array.from(progress.values()).slice(0,10).map(row=>
+    cards.tile({...row,id:row.videoId,coverImageId:row.previewImageId},{resume:row})));
+  el('resume-shelf').hidden=!progress.size || !!returnTo || !!catalogQuery().size;
 }
+async function playVideo(row){
+  try{
+    report('');
+    await withPlayerLock(()=>openVideo(row));
+  }catch(error){report(error.message);}
+  finally{
+    if(!el('watch').hidden){
+      window.scrollTo(0,0);
+      (el('play').disabled?el('back'):video).focus({preventScroll:true});
+    }
+  }
+}
+
 async function openVideo(row){
   selectedVideoId=row.id;
+  fromShelf=!!row.mediaFileId;
   selectedVideoPath=prefix()+'/videos/'+row.id;
   const [details,feedback]=await Promise.all([
-    api(selectedVideoPath),api(selectedVideoPath+'/feedback'),versions(row.id,progress.get(row.id)?.mediaFileId)
+    api(selectedVideoPath),api(selectedVideoPath+'/feedback'),versions(row.id,row.mediaFileId || progress.get(row.id)?.mediaFileId)
   ]);
   el('favorite').setAttribute('aria-pressed',String(feedback.favorite));
   el('description').textContent=details.description||'';
   el('watch-title').textContent=row.title;
-  el('browse').hidden=true;
-  el('catalog-title').hidden=true;
-  el('watch').hidden=false;
+  clearTimeout(searchTimer);
+  detailsView.show(row,details,feedback);
+  display('watch');
   if(!el('play').disabled)await startPlayback();
 }
 
@@ -368,60 +474,78 @@ el('favorite').onclick=action(()=>withPlayerLock(async()=>{
 
 function clearGrid(){
   grid.replaceChildren();
-  for(const url of coverUrls)URL.revokeObjectURL(url);
-  coverUrls.length=0;
   offset=0;
 }
-async function cover(thumb,path,generation){
+
+async function image(container,path){
   try{
     const response=await fetch(path,{headers:authorization()});
     if(!response.ok)return;
     const blob=await response.blob();
-    if(generation!==listGeneration)return;
+    if(!container.isConnected)return;
     const img=new Image();
     img.alt='';
-    img.src=URL.createObjectURL(blob);
-    coverUrls.push(img.src);
-    thumb.prepend(img);
-  }catch{/* Keep the play symbol when artwork is unavailable. */}
+    const url=URL.createObjectURL(blob);
+    img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+    img.src=url;
+    container.prepend(img);
+  }catch{/* Leave the placeholder if the preview is unavailable. */}
 }
-function tile(row,generation){
-  const button=document.createElement('button');
-  button.className='tile quiet';
-  button.dataset.videoId=row.id;
-  button.disabled=!row.availableVersions;
-  button.onclick=action(async()=>{
-    try {
-      await withPlayerLock(()=>openVideo(row));
-    } finally {
-      if(!el('watch').hidden)el('back').focus();
-    }
-  });
-  const thumb=el('video-thumbnail').content.firstElementChild.cloneNode(true);
-  if(row.coverImageId)cover(thumb,prefix()+'/previews/'+row.coverImageId,generation);
-  const title=document.createElement('strong'), meta=document.createElement('small');
-  title.textContent=row.title;
-  meta.textContent=row.availableVersions===0?'Unavailable':row.availableVersions+' version'+(row.availableVersions===1?'':'s');
-  if(row.playCount)meta.textContent+=' · '+row.playCount+(row.playCount===1?' play':' plays');
-  const resume=progress.get(row.id);
-  if(resume?.durationMs>0){
-    const bar=document.createElement('progress');
-    bar.max=resume.durationMs;
-    bar.value=resume.positionMs;
-    thumb.append(bar);
-    meta.textContent+=' · Resume at '+Math.floor(resume.positionMs/60000)+':'+String(Math.floor(resume.positionMs/1000)%60).padStart(2,'0');
+
+async function quick(row,position){
+  const dialog=el('video-actions'), favorite=el('quick-favorite'), hide=el('quick-hide');
+  const alert=dialog.querySelector('[role=alert]');
+  const path=prefix()+'/videos/'+encodeURIComponent(row.id)+'/feedback';
+  el('action-title').textContent=row.title;
+  alert.textContent='';
+  favorite.disabled=true;
+  favorite.textContent='Loading favorite…';
+  hide.hidden=!position;
+  el('quick-playlist').onclick=()=>{dialog.close();saved.add(row);};
+  let closed=false;
+  dialog.onclose=()=>{closed=true;};
+  dialog.oncancel=event=>{if(dialog.inert)event.preventDefault();};
+  dialog.showModal();
+  function change(work){
+    return async()=>{
+      dialog.inert=true;
+      try{
+        await work();
+        dialog.close();
+        if(page==='saved')await saved.open();
+        else await list(false,offset);
+      }catch(error){alert.textContent=error.message;}
+      finally{dialog.inert=false;}
+    };
   }
-  button.append(thumb,title,meta);
-  return button;
+  hide.onclick=change(async()=>{
+    await api(prefix()+'/continue-watching/'+position.mediaFileId,'DELETE');
+    await refreshProgress();
+  });
+  try{
+    const feedback=await api(path);
+    if(closed)return;
+    favorite.textContent=feedback.favorite?'Remove from favorites':'Add to favorites';
+    favorite.disabled=false;
+    favorite.onclick=change(()=>api(path,'PATCH',{favorite:!feedback.favorite}));
+  }catch(error){
+    if(!closed){favorite.textContent='Favorite';alert.textContent=error.message;}
+  }
 }
-async function list(append=false){
-  const generation=append?listGeneration:++listGeneration;
-  if(!append)clearGrid();
-  el('more').hidden=true;
+function catalogQuery(){
   const query=new URLSearchParams();
   for(const [key,value] of new FormData(filters)){
     if(key!=='order'&&value.trim())query.set(key,value.trim());
   }
+  return query;
+}
+
+async function list(append=false, restore=0){
+  const generation=append?listGeneration:++listGeneration;
+  if(!append)clearGrid();
+  el('more').hidden=true;
+  const query=catalogQuery();
+  el('resume-shelf').hidden=!progress.size || !!returnTo || !!query.size;
   const activeFacets=Array.from(query.keys()).filter(key=>key!=='search').length;
   el('filter-count').hidden=activeFacets===0;
   el('filter-count').textContent=String(activeFacets);
@@ -430,7 +554,8 @@ async function list(append=false){
   query.set('sort',sort);
   query.set('direction',direction);
   query.set('offset',offset);
-  query.set('limit',batchSize+1);
+  const size=Math.min(Math.max(restore-offset,batchSize),499);
+  query.set('limit',size+1);
   el('results').textContent='Loading videos…';
   let rows;
   try{rows=el('libraries').value?await api(prefix()+'/videos?'+query):[];}
@@ -442,14 +567,21 @@ async function list(append=false){
     return;
   }
   if(generation!==listGeneration)return;
-  const page=rows.slice(0,batchSize);
-  grid.append(...page.map(row=>tile(row,generation)));
-  offset+=page.length;
-  el('more').hidden=rows.length<=batchSize;
+  const history=sort==='lastPlayback', popular=sort==='playCount';
+  if(!activeFacets && !query.has('search')){
+    if(history)rows=rows.filter(row=>row.lastPlayback!=null);
+    if(popular)rows=rows.filter(row=>row.playCount>0);
+  }
+  const results=rows.slice(0,size);
+  grid.append(...results.map(row=>cards.tile(row,{history,popular})));
+  offset+=results.length;
+  el('more').hidden=rows.length<=size;
+  if(restore>offset&&!el('more').hidden)return list(true,restore);
   el('results').textContent=offset?offset+' video'+(offset===1?'':'s')+' shown':el('libraries').value?'No matching videos.':'No libraries available.';
 }
 const facets=[['genres','Genre','genreId'],['categories','Category','categoryId'],['tags','Tag','tagId'],['studios','Studio','studioId'],['people','Person','personId'],['sources','Source','sourceId']];
 async function loadFacets(base,generation){
+  const records=new Map();
   const fields=await Promise.all(facets.map(async([kind,label,key])=>{
     const select=document.createElement('select');
     select.name=key;
@@ -457,7 +589,10 @@ async function loadFacets(base,generation){
     for(let start=0;;start+=500){
       const rows=await api(base+'/records/'+kind+'?limit=500&offset='+start);
       if(generation!==libraryGeneration)return null;
-      for(const row of rows)select.add(new Option(row.name,row.id));
+      for(const row of rows){
+        records.set(row.id,{kind,name:row.name});
+        select.add(new Option(row.name,row.id));
+      }
       if(rows.length<500)break;
     }
     if(select.length===1)return null;
@@ -467,10 +602,14 @@ async function loadFacets(base,generation){
   }));
   // Filters appear together in a fixed order rather than in the order their lists arrive.
   if(generation===libraryGeneration)el('metadata').append(...fields.filter(Boolean));
+  return records;
 }
 function clearFilters(){
   clearTimeout(searchTimer);
-  filters.reset();
+  filters.elements.search.value='';
+  for(const select of filters.querySelectorAll('select[name]'))select.selectedIndex=0;
+  returnTo=null;
+  el('scope').hidden=true;
 }
 async function changeLibrary(){
   const generation=++libraryGeneration;
@@ -478,13 +617,21 @@ async function changeLibrary(){
   clearGrid();
   el('more').hidden=true;
   progress=new Map();
+  el('resume-shelf').hidden=true;
+  el('resume-items').replaceChildren();
   el('metadata').replaceChildren();
   clearFilters();
-  if(el('libraries').value)loadFacets(prefix(),generation).catch(error=>{
-    if(generation===libraryGeneration)status.textContent=error.message;
-  });
-  await refreshProgress();
-  if(generation===libraryGeneration)await list();
+  saved.clear();
+  directories.clear();
+  page='browse';
+  display(page);
+  cards.load();
+  recordsReady=el('libraries').value?loadFacets(prefix(),generation).catch(error=>{
+    if(generation===libraryGeneration)report(error.message);
+    return new Map();
+  }):Promise.resolve(new Map());
+  await refreshProgress().catch(error=>{if(generation===libraryGeneration)report(error.message);});
+  if(generation===libraryGeneration && page==='browse')await list();
 }
 el('libraries').onchange=action(async()=>{
   if(!el('watch').hidden)await withPlayerLock(leaveVideo);
@@ -493,6 +640,10 @@ el('libraries').onchange=action(async()=>{
 filters.onsubmit=action(()=>list());
 filters.onchange=event=>{
   if(event.target!==filters.elements.search){
+    if(event.target.closest('#metadata')){
+      returnTo=null;
+      el('scope').hidden=true;
+    }
     action(()=>list())(event);
   }
 };

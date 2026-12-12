@@ -92,6 +92,13 @@ denied(prefix+"/playlists",visitor)
 print("Scheduled demo reset, visitor isolation, regular playlist retention and demo disable passed.")
 if os.environ.get("PACANIDO_BROWSER_TEST")=="1":
     import subprocess
+    catalog = f"/api/provider/libraries/{library}"
+    studio = api(base, catalog + "/records/studios", "POST", {"name":"Signal Studio"}, provider["token"])
+    path = catalog + "/videos/" + video
+    revision = api(base, path, token=provider["token"])["revision"]
+    with urlopen(Request(base + path + "/associations/" + studio["id"], method="PUT",
+                         headers={"Authorization":"Bearer "+provider["token"],"If-Match":f'"{revision}"'})) as response:
+        response.read()
     browser_login={"username":"browser-viewer","password":secrets.token_urlsafe(24)}
     browser_user=api(base,"/admin/users","POST",browser_login,admin)["id"]
     api(base,grant+"user/"+browser_user,"PUT",{"enabled":True},admin)
