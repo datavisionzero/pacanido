@@ -3,16 +3,33 @@ body { min-height: 100dvh; background: var(--canvas) }
 .mast, main { width: min(80rem, calc(100% - 4rem)); margin-inline: auto }
 .mast { display: flex; min-height: 4.5rem; gap: 1rem; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line) }
 .mast nav, .version-bar { display: flex; align-items: center; gap: 1rem }
-.mast a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); font-size: .9375rem; text-decoration: none }
-.mast a:hover { color: var(--text); text-decoration: underline }
-.mast button { font-size: .9375rem }
+.mast nav { min-width: 0 }
+#libraries { width: auto; max-width: 18rem; min-width: 0; margin: 0; text-overflow: ellipsis }
+#profile { position: relative; flex: none }
+#profile-button { width: 44px; padding: 0; border-radius: 50% }
+#profile-button[aria-expanded=true] { color: var(--accent); background: var(--selected); border-color: var(--accent) }
+#profile-panel {
+  position: absolute; z-index: 5; top: calc(100% + .5rem); right: 0;
+  width: min(18rem, 100vw - 2.5rem); max-height: calc(100vh - 5rem); overflow: auto;
+  padding: .5rem; border: 1px solid var(--line); border-radius: .75rem;
+  background: var(--surface); box-shadow: 0 .75rem 2rem #0005;
+}
+.identity { display: grid; padding: .5rem .75rem .75rem; border-bottom: 1px solid var(--line); margin-bottom: .25rem; overflow-wrap: anywhere }
+#profile-panel :is(a, button) {
+  display: flex; align-items: center; justify-content: flex-start; width: 100%; min-height: 44px;
+  padding: .5rem .75rem; border: 0; border-radius: 6px; color: var(--text);
+  font-size: .9375rem; font-weight: 500; text-decoration: none;
+}
+#profile-panel :is(a, button):hover { background: var(--raised) }
+#profile-panel [role=status]:not(:empty), .qr { margin: .5rem .75rem; font-size: .875rem; color: var(--muted) }
+.qr svg { display: block; max-width: 100%; height: auto; margin: 0 auto .5rem; border-radius: 6px }
 main { padding-block: 2.75rem 4rem }
 h1 { margin-bottom: 1.5rem; font-size: 2.75rem; letter-spacing: -.035em; overflow-wrap: anywhere }
 [role=status]:not(:empty) { color: var(--muted); max-width: 70ch; font-size: .9375rem; overflow-wrap: anywhere }
 
 #filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem 1rem; padding-block: 1.15rem .5rem; border-block: 1px solid var(--line) }
 .toolbar, .facets { display: grid; align-items: end; gap: 1rem }
-.toolbar { flex: 1 0 100%; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) }
+.toolbar { flex: 1 0 100%; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) }
 #filters label, .version-bar label { min-width: 0; margin: 0; font-size: .875rem; color: var(--muted) }
 #filters :is(input, select), .version-bar select { width: 100%; font-size: 1rem }
 #filters input::placeholder { color: var(--muted); opacity: 1 }
@@ -72,15 +89,11 @@ video { display: block; width: 100%; max-height: 69vh; aspect-ratio: 16/9; backg
   .mast, main { width: calc(100% - 2rem) }
   .mast { min-height: 4rem; gap: .6rem }
   .mast nav { gap: .6rem }
-  .mast .brand { width: 7rem }
+  .mast .brand { width: 7rem; flex: none }
   main { padding-block: 1.75rem 3rem }
   h1 { font-size: 2rem; margin-bottom: 1rem }
-  .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem }
+  .toolbar { grid-template-columns: minmax(0, 1fr); gap: .75rem }
   .toolbar .search { grid-column: 1 / -1; grid-row: 1 }
   .version-bar label { width: 100% }
   .editor { padding: 1.25rem }
-}
-@media (max-width: 380px) {
-  .mast { flex-wrap: wrap; padding-block: .5rem }
-  .mast nav { margin-left: auto }
 }

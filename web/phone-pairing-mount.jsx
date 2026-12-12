@@ -4,7 +4,9 @@ import {PhonePairing,revokeShown} from './phone-pairing.jsx';
 
 export function mount(host,api,signOutTasks){
   signOutTasks.add(revokeShown);
-  createRoot(host).render(
+  const root=createRoot(host);
+  root.render(
     <PhonePairing autoStart issue={()=>api('/api/device/phone-code','POST')} revoke={keepalive=>api('/api/device/phone-code','DELETE',undefined,keepalive)}/>
   );
+  return ()=>{root.unmount();signOutTasks.delete(revokeShown);};
 }

@@ -127,7 +127,8 @@ async function openCatalog() {
   el('demo-login').hidden=true;
   el('library').hidden=false;
   document.querySelector('[data-open-drawer]').hidden=true;
-  el('logout').hidden=false;
+  el('profile-name').textContent=username;
+  el('player-nav').hidden=false;
   document.querySelector('dialog.editor').close();
   el('catalog-title').focus();
 }
@@ -306,21 +307,28 @@ for(let stars=5;stars>=0;stars--)rating.add(new Option(String(stars)+' ★',star
 async function withPlayerLock(work){
   if(el('library').inert)return;
   el('library').inert=true;
-  try{await work();}finally{el('library').inert=false;}
+  el('libraries').inert=true;
+  try{await work();}finally{
+    el('library').inert=false;
+    el('libraries').inert=false;
+  }
+}
+async function leaveVideo(){
+  // An unsent report stays queued for the next attempt; it must not keep the viewer here.
+  await save().catch(()=>{});
+  playback=null;
+  video.pause();
+  video.onloadedmetadata=null;
+  video.removeAttribute('src');
+  video.load();
+  intervalStart=null;
+  el('watch').hidden=true;
+  el('catalog-title').hidden=false;
+  el('browse').hidden=false;
 }
 el('back').onclick=action(async()=>{
   await withPlayerLock(async()=>{
-    // An unsent report stays queued for the next attempt; it must not keep the viewer here.
-    await save().catch(()=>{});
-    playback=null;
-    video.pause();
-    video.onloadedmetadata=null;
-    video.removeAttribute('src');
-    video.load();
-    intervalStart=null;
-    el('watch').hidden=true;
-    el('catalog-title').hidden=false;
-    el('browse').hidden=false;
+    await leaveVideo();
     await refreshProgress();
     await list();
   });
@@ -461,9 +469,8 @@ async function loadFacets(base,generation){
   if(generation===libraryGeneration)el('metadata').append(...fields.filter(Boolean));
 }
 function clearFilters(){
-  const library=el('libraries').value;
+  clearTimeout(searchTimer);
   filters.reset();
-  el('libraries').value=library;
 }
 async function changeLibrary(){
   const generation=++libraryGeneration;
@@ -479,10 +486,14 @@ async function changeLibrary(){
   await refreshProgress();
   if(generation===libraryGeneration)await list();
 }
+el('libraries').onchange=action(async()=>{
+  if(!el('watch').hidden)await withPlayerLock(leaveVideo);
+  await changeLibrary();
+});
 filters.onsubmit=action(()=>list());
 filters.onchange=event=>{
   if(event.target!==filters.elements.search){
-    action(()=>event.target===el('libraries')?changeLibrary():list())(event);
+    action(()=>list())(event);
   }
 };
 filters.elements.search.oninput=()=>{
