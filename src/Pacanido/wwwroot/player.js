@@ -83,21 +83,18 @@ function action(fn) {
     try { await fn(event); } catch (error) { status.textContent = error.message; }
   };
 }
-function options(id, rows, label) {
-  const empty = {libraries: 'No libraries available', videos: 'No videos in this library', versions: 'No versions available'};
-  const select = el(id);
-  select.disabled = rows.length === 0;
-  select.replaceChildren(...(rows.length ? rows.map(row => new Option(label(row), row.id)) : [new Option(empty[id], '')]));
-}
 function prefix() { return '/api/media/libraries/'+el('libraries').value; }
 async function versions(id,resumeFile) {
   const files=id?await api(prefix()+'/videos/'+id+'/versions'):[];
-  options('versions',files,row=>{
+  const options=files.map(row=>{
     const tracks=row.analysis?.streams??[];
     const picture=tracks.find(t=>t.type==='video');
     const languages=[...new Set(tracks.filter(t=>t.type==='audio').map(t=>t.language||'und'))].join(', ');
-    return [row.versionLabel||row.id,picture?.width&&picture.width+'×'+picture.height,row.durationMs&&Math.round(row.durationMs/1000)+' s',languages,row.availability!=='available'&&row.availability].filter(Boolean).join(' · ');
+    const label=[row.versionLabel||row.id,picture?.width&&picture.width+'×'+picture.height,row.durationMs&&Math.round(row.durationMs/1000)+' s',languages,row.availability!=='available'&&row.availability].filter(Boolean).join(' · ');
+    return new Option(label,row.id);
   });
+  el('versions').disabled=!files.length;
+  el('versions').replaceChildren(...(files.length?options:[new Option('No versions available','')]));
   selectionKey=JSON.stringify(['pacanido.version',serverId,username,id]);
   const saved=resumeFile || stored(selectionKey);
   if(files.some(f=>f.id===saved && f.availability==='available')) el('versions').value=saved;
@@ -125,7 +122,7 @@ async function signIn(credentials, discovery) {
 }
 async function openCatalog() {
   preferences=await api('/api/media/preferences');
-  options('libraries', await api('/api/media/libraries'), row=>row.name);
+  setLibrary((await api('/api/media/libraries?limit=1'))[0]);
   setResumeExpanded(stored(resumeKey())!=='collapsed');
   await changeLibrary();
   el('login').reset();
@@ -659,10 +656,53 @@ async function changeLibrary(){
   await refreshProgress().catch(error=>{if(generation===libraryGeneration)report(error.message);});
   if(generation===libraryGeneration && page==='browse')await list();
 }
-el('libraries').onchange=action(async()=>{
-  if(!el('watch').hidden)await withPlayerLock(leaveVideo);
-  await changeLibrary();
-});
+const libraryButton=el('libraries'), libraryDialog=el('library-dialog');
+function setLibrary(row){
+  libraryButton.value=row?.id??'';
+  libraryButton.disabled=!row;
+  el('library-name').textContent=row?.name??'No libraries available';
+  libraryButton.title=row?'Switch library: '+row.name:'No libraries available';
+  libraryButton.setAttribute('aria-label',libraryButton.title);
+}
+function libraryChoice(row){
+  const button=el('library-choice').content.firstElementChild.cloneNode(true);
+  button.querySelector('strong').textContent=row.name;
+  if(row.id===libraryButton.value)button.setAttribute('aria-current','true');
+  const count=button.querySelector('.library-count'), recent=button.querySelector('.library-recent');
+  count.append(row.videoCount.toLocaleString());
+  count.title=row.videoCount===1?'1 video':row.videoCount.toLocaleString()+' videos';
+  if(row.lastPlayback){
+    const date=new Date(row.lastPlayback);
+    recent.append(date.toLocaleDateString(undefined,{dateStyle:'short'}));
+    recent.title='Last watched: '+date.toLocaleString();
+  }else recent.hidden=true;
+  button.setAttribute('aria-label',[row.name,count.title,recent.title].filter(Boolean).join(', '));
+  button.onclick=action(async()=>{
+    libraryDialog.close();
+    if(row.id===libraryButton.value)return;
+    if(!el('watch').hidden)await withPlayerLock(leaveVideo);
+    setLibrary(row);
+    await changeLibrary();
+  });
+  return button;
+}
+let libraryRequest=0;
+libraryButton.onclick=async()=>{
+  const request=++libraryRequest;
+  const choices=el('library-choices'), message=libraryDialog.querySelector('[role=status]');
+  choices.replaceChildren();
+  message.textContent='Loading…';
+  libraryDialog.showModal();
+  try{
+    const rows=await api('/api/media/libraries?include=libraryStats&limit=500');
+    if(request!==libraryRequest||!libraryDialog.open)return;
+    message.textContent=rows.length?'':'No libraries available';
+    choices.replaceChildren(...rows.map(libraryChoice));
+    (choices.querySelector('[aria-current]')||choices.firstElementChild)?.focus();
+  }catch(error){
+    if(request===libraryRequest)message.textContent=error.message;
+  }
+};
 filters.onsubmit=action(()=>list());
 filters.onchange=event=>{
   if(event.target!==filters.elements.search){

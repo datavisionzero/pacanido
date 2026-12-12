@@ -81,6 +81,8 @@ Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `e
 
 ## Browsing and playback
 
+`GET /api/media/libraries?include=libraryStats` adds `videoCount` and `lastPlayback` to each accessible library. The count includes all catalog videos, counting multiple versions once. The timestamp is the viewer’s latest playback progress in Unix milliseconds, or `null` if none exists.
+
 Each item from `GET /api/media/libraries/{library}/videos` includes `studios`, `genres`, `categories` and `tags` as arrays of records such as `[{"id":"s1","name":"North Studio"}]`. All four arrays follow association order (ascending `sortOrder`, unnumbered last, ties by ID) and default to `[]`. The integer `releaseYear` comes from `publishedOn` and is `null` when only `recordedOn` or neither date is available.
 
 The list also includes `publishedOn` and `recordedOn` (YYYY-MM-DD), plus `customString1` through `customString5`, `customInteger1` through `customInteger5` and `customBoolean1` through `customBoolean5`. Missing scalar values are `null`. Values such as `false`, `0` and `""` retain their JSON types. Library members can read labels from `GET /api/media/libraries/{library}/profile`, for example `definition.labels["videos.customString1"]`.

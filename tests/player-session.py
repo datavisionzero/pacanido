@@ -29,7 +29,8 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Sign in", exact=True).click()
     expect(page.locator("#library")).to_be_visible()
     profile = page.get_by_role("button", name="Profile")
-    expect(page.get_by_role("navigation").get_by_label("Library")).to_be_visible()
+    switch = page.locator("#libraries")
+    expect(switch).to_be_disabled()
     expect(page.locator("#logout")).to_be_hidden()
     profile.click()
     expect(page.locator("#profile-name")).to_have_text("operator")
@@ -38,8 +39,46 @@ with sync_playwright() as p:
     expect(profile).to_be_focused()
     expect(page.locator("#profile-panel")).to_be_hidden()
 
+    # A full picker, including an unbroken name that must fit on a narrow phone.
+    admin = api("/api/login", "POST", {"username": "operator", "password": password})["token"]
+    state = api("/admin/status", token=admin)
+    user = state["users"][0]["id"]
+    long_name = "Z" * 50
+    for name in [f"Library {i:02}" for i in range(1, 12)] + [long_name]:
+        library = api("/admin/libraries", "POST", {"name": name, "folders": [state["mediaRoot"]]}, admin)["id"]
+        api(f"/admin/libraries/{library}/grants/user/{user}", "PUT", {"enabled": True}, admin)
     page.reload()
     expect(page.locator("#library")).to_be_visible()
+    expect(switch).to_have_text("Library 01")
+    search = page.get_by_role("searchbox")
+    search.fill("keep on cancel")
+    switch.click()
+    dialog = page.get_by_role("dialog", name="Switch library")
+    choices = dialog.locator("#library-choices button")
+    expect(choices).to_have_count(12)
+    expect(choices.first).to_be_focused()
+    expect(choices.first).to_have_accessible_name("Library 01, 0 videos")
+    assert choices.first.bounding_box()["y"] == choices.nth(1).bounding_box()["y"]
+    page.keyboard.press("Escape")
+    expect(switch).to_be_focused()
+    expect(search).to_have_value("keep on cancel")
+    page.set_viewport_size({"width": 375, "height": 640})
+    switch.click()
+    expect(choices).to_have_count(12)
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+    assert choices.evaluate_all("buttons => buttons.every(b => b.scrollHeight <= b.clientHeight)")
+    assert choices.first.bounding_box()["y"] < choices.nth(1).bounding_box()["y"]
+    choices.last.click()
+    expect(dialog).to_be_hidden()
+    expect(switch).to_have_text(long_name)
+    expect(search).to_have_value("")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    switch.click()
+    expect(choices.last).to_have_attribute("aria-current", "true")
+    expect(choices.last).to_be_in_viewport()
+    choices.last.click()
+    page.set_viewport_size({"width": 1280, "height": 720})
+    print("library switcher fits twelve libraries and preserves filters on cancel")
     profile.click()
     expect(page.locator("#profile-name")).to_have_text("operator")
     print("stays signed in after reload")
@@ -71,7 +110,6 @@ with sync_playwright() as p:
     other.close()
 
     # End every session on the server; the next request must lead back to the sign-in form.
-    admin = api("/api/login", "POST", {"username": "operator", "password": password})["token"]
     for session in api("/api/media/sessions", token=admin):
         if not session["current"]:
             api("/api/media/sessions/" + session["id"], "DELETE", token=admin)
