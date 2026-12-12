@@ -18,73 +18,11 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet test tests/Pacanido.Tests
       - run: python3 tests/migration.py
-  acceptance:
+  image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      IMAGE: pacanido:ci
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          dotnet-version: '10.0.x'
-      - run: python3 -m pip install --user --break-system-packages jsonschema
-      - run: docker build -t "$IMAGE" .
-      - run: docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
-      - name: LAN service discovery
-        run: sh tests/lan-discovery.sh "$IMAGE"
-      - name: Installation, playback, demo, accounts
-        run: sh tests/docker-playback.sh "$IMAGE"
-      - name: Provider status
-        run: sh tests/provider-status.sh "$IMAGE"
-      - name: Ownership and file names
-        run: sh tests/ownership.sh "$IMAGE"
-      - name: Provider synchronization
-        run: sh tests/provider-sync.sh "$IMAGE"
-      - name: External record IDs
-        run: PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh "$IMAGE"
-      - name: Private playlists, shared metadata and revoked access
-        run: PACANIDO_TEST_SCRIPT=tests/catalog-lifecycle.py sh tests/docker-playback.sh "$IMAGE"
-      - name: Portable data and media assets
-        run: PACANIDO_TEST_SCRIPT=tests/portable-tools.py sh tests/docker-playback.sh "$IMAGE"
-      - name: Library files
-        run: sh tests/library-files.sh "$IMAGE"
-      - name: File identity across moves and replacements
-        run: sh tests/file-identity.sh "$IMAGE"
-      - name: Sessions through a TLS proxy
-        run: sh tests/https.sh "$IMAGE"
-      - name: Plugin installation and matching
-        run: sh tests/plugins.sh "$IMAGE"
-      # Gradle dependencies from earlier runs, so the Kotlin build rarely needs Maven Central (HTTP 429).
-      - id: gradle-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/pacanido/gradle/caches/modules-2
-          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts', 'tests/gradle-mirror.gradle') }}
-          restore-keys: gradle-${{ runner.os }}-
-      - id: sdk
-        name: SDK builds, Kotlin tests, TypeScript type check and examples
-        run: sh tests/sdk-build.sh "$IMAGE"
-      # Saved even when a later step fails, so main always gets a cache that pull requests can restore.
-      - if: always() && steps.sdk.outcome != 'skipped' && steps.gradle-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/pacanido/gradle/caches/modules-2
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - name: Plugin template
-        run: sh tests/plugin-template.sh
-      - name: Administration console in Chromium
-        run: sh tests/admin-browser.sh "$IMAGE"
-      - name: Player session in Chromium
-        run: sh tests/player-session.sh "$IMAGE"
-      - name: Library files in Chromium
-        run: sh tests/library-files-browser.sh "$IMAGE"
-      - name: Restore behind the reverse proxy, player in Chromium
-        run: PACANIDO_BROWSER_TEST=1 sh tests/restore-proxy.sh "$IMAGE"
+      - run: docker build -t pacanido:ci .
       - name: Published API contract
-        run: |
-          container=$(docker run --rm -d -p 127.0.0.1::8080 "$IMAGE")
-          trap 'docker stop "$container" >/dev/null' EXIT
-          base=http://$(docker port "$container" 8080/tcp)
-          curl --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS "$base/openapi/v1.json" -o openapi-v1.json
-          cmp contracts/openapi-v1.json openapi-v1.json
+        run: sh tests/openapi.sh pacanido:ci "$RUNNER_TEMP/openapi-v1.json"

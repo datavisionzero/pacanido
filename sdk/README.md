@@ -9,7 +9,7 @@
 
 The acceptance runner provisions a separate library for each SDK and grants a shared test provider and viewer explicit access. Both examples run against the selected Docker image over HTTP. The provider finds an unassigned file by OSHash and creates a video with an optimistic revision check. The viewer signs in, finds the new video, requests its version, reads a byte range and reports progress.
 
-Run all eight examples with `sh tests/sdk-build.sh pacanido:0.1.0-rc.16` from the repository root. The generated release kit includes the per-SDK test results. Each client exposes server errors with their original machine-readable code.
+Run all eight examples with `sh tests/sdk-build.sh pacanido:0.1.0-rc.16` from the repository root. The SDK job in **Nightly acceptance** records the results in its GitHub Actions log. Each client exposes server errors with their original machine-readable code.
 
 For a configured local test server, set `PACANIDO_BASE_URL`, `PACANIDO_LIBRARY`, `PACANIDO_OSHASH`, `PACANIDO_PROVIDER_KEY`, `PACANIDO_USERNAME` and `PACANIDO_PASSWORD`. Choose an unassigned file in a library where the key has write access. Run the provider first and the user example second.
 

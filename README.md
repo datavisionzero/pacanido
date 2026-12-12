@@ -109,10 +109,24 @@ Plugin packages and plugin data live in the data volume and are part of its back
 
 For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the loopback Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
 
-## Package and test a candidate
-The [pilot acceptance record](ACCEPTANCE.md) describes the tested scenarios and the release artifacts.
+## Builds and tests
 
-On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree to a temporary directory, builds the server and browser-test images, runs the installation, Chromium, demo, restore, proxy and SDK checks, verifies sample hashes and the JSON Schema, and writes an image archive and a developer kit with checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent. Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install that image locally. Compose can then start it with `docker compose up --no-build -d`.
+| GitHub Actions workflow | When it runs | What it does |
+| --- | --- | --- |
+| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests alongside a Docker build and a comparison of the live OpenAPI document with the checked-in contract. |
+| Nightly acceptance | Daily at 01:17 UTC on `main`, or manually for a selected ref | Runs integration, Chromium and SDK suites in parallel. Each job builds its own image from the same commit. |
+| Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel. Download both artifacts from the same run for the GitHub release. Packaging is independent of the nightly result. |
+| Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
+
+For a candidate that needs a full check, run **Nightly acceptance** on its tag. The [pilot acceptance record](ACCEPTANCE.md) describes the scenarios tested for earlier candidates. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
+
+## Package a candidate locally
+
+On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares the live OpenAPI document with the contract. It writes the image archive, developer kit, plugin packages, API document and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
+
+Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
+
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally. Compose can then start it with `docker compose up --no-build -d`.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
 

@@ -20,7 +20,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Verify and publish the accepted images
+      - name: Verify and publish the release images
         shell: bash
         run: |
           set -euo pipefail
