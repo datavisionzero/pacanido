@@ -29,7 +29,7 @@
       </button>
       <div id="profile-panel" hidden>
         <div class="identity"><small>Signed in as</small><strong id="profile-name"></strong></div>
-        <button id="open-settings" class="quiet" type="button">Player settings</button>
+        <button id="open-settings" class="quiet" type="button">Settings</button>
         <div id="phone-pairing"></div>
         <a href="/#libraries">Administration</a>
         <button id="logout" type="button" class="quiet">Sign out</button>
@@ -107,7 +107,6 @@
         <div class="toolbar">
           <label class="search"><span class="sr-only">Search videos</span><input name="search" type="search" placeholder="Search videos…" autocomplete="off"></label>
           <label><span class="sr-only">Sort by</span><select name="order"><option value="createdAt:desc">Newest first</option><option value="title:asc">Title A–Z</option><option value="title:desc">Title Z–A</option><option value="lastPlayback:desc">Recently played</option><option value="playCount:desc">Most played</option><option value="publishedOn:desc">Publication date</option><option value="recordedOn:desc">Recording date</option></select></label>
-          <label class="card-field"><span>Below title</span><select id="card-field" disabled><option value="">Off</option></select></label>
           <div class="layout" role="group" aria-label="Video layout">
             <button type="button" class="quiet" aria-label="Grid" title="Grid" data-layout="grid"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></button>
             <button type="button" class="quiet" aria-label="List" title="List" data-layout="list"><svg viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
@@ -130,8 +129,16 @@
   </section>
 </main>
 <dialog id="player-settings" class="editor" aria-labelledby="settings-title">
-  <header class="drawer-heading"><h2 id="settings-title">Player settings</h2><form method="dialog"><button class="quiet" aria-label="Close settings">✕</button></form></header>
+  <header class="drawer-heading"><h2 id="settings-title">Settings</h2><form method="dialog"><button class="quiet" aria-label="Close settings">✕</button></form></header>
+  <h3>Video cards</h3>
+  <div class="card-field">
+    <label for="card-field">Below title</label>
+    <select id="card-field" aria-describedby="card-field-help" disabled><option value="">Off</option></select>
+    <small id="card-field-help">Saved for this library across your devices.</small>
+    <small id="card-field-error" role="alert"></small>
+  </div>
   <label><input id="blur-previews" type="checkbox">Blur video previews on this device</label>
+  <h3>Playback</h3>
   <div id="playback-settings"></div>
 </dialog>
 <dialog id="video-actions" aria-labelledby="action-title">
