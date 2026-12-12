@@ -28,11 +28,20 @@ with sync_playwright() as p:
     page.get_by_label("Password", exact=True).fill(password)
     page.get_by_role("button", name="Sign in", exact=True).click()
     expect(page.locator("#library")).to_be_visible()
-    expect(page.locator("#logout")).to_be_visible()
+    profile = page.get_by_role("button", name="Profile")
+    expect(page.get_by_role("navigation").get_by_label("Library")).to_be_visible()
+    expect(page.locator("#logout")).to_be_hidden()
+    profile.click()
+    expect(page.locator("#profile-name")).to_have_text("operator")
+    expect(page.get_by_role("link", name="Administration")).to_have_attribute("href", "/#libraries")
+    page.keyboard.press("Escape")
+    expect(profile).to_be_focused()
+    expect(page.locator("#profile-panel")).to_be_hidden()
 
     page.reload()
     expect(page.locator("#library")).to_be_visible()
-    expect(page.locator("#logout")).to_be_visible()
+    profile.click()
+    expect(page.locator("#profile-name")).to_have_text("operator")
     print("stays signed in after reload")
 
     # Phone pairing loads its code-split bundle on demand, within the content policy.
@@ -45,6 +54,14 @@ with sync_playwright() as p:
         with page.expect_response(lambda r: r.request.method == "DELETE" and r.url.endswith("/api/device/phone-code")):
             pairing.get_by_role("button", name="Hide code").click()
         expect(pairing.get_by_role("button", name="Connect a phone")).to_be_focused()
+        pairing.get_by_role("button", name="Connect a phone").click()
+        expect(pairing.get_by_role("img", name="One-time phone sign-in code")).to_be_visible()
+        with page.expect_response(lambda r: r.request.method == "DELETE" and r.url.endswith("/api/device/phone-code")):
+            page.keyboard.press("Escape")
+        expect(profile).to_be_focused()
+        profile.click()
+    page.locator("#catalog-title").click(position={"x": 1, "y": 1})
+    expect(page.locator("#profile-panel")).to_be_hidden()
     print("phone pairing loads on demand")
 
     # A second tab of the same browser shares the session.
@@ -68,7 +85,8 @@ with sync_playwright() as p:
     page.get_by_label("Username", exact=True).fill("operator")
     page.get_by_label("Password", exact=True).fill(password)
     page.get_by_role("button", name="Sign in", exact=True).click()
-    expect(page.locator("#logout")).to_be_visible()
+    profile.click()
+    expect(page.locator("#profile-name")).to_have_text("operator")
     with page.expect_navigation():
         page.locator("#logout").click()
     expect(page.locator("#library")).to_be_hidden()

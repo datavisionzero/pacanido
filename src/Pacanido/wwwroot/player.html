@@ -9,9 +9,19 @@
 <link rel="stylesheet" href="/player.css">
 <header class="mast">
   <img class="brand" src="/brand/pacanido.svg" width="310" height="66" alt="pacanido">
-  <nav aria-label="Player navigation">
-    <a href="/#libraries">Administration</a>
-    <button id="logout" class="quiet" hidden>Sign out</button>
+  <nav id="player-nav" aria-label="Player navigation" hidden>
+    <select id="libraries" aria-label="Library"></select>
+    <div id="profile">
+      <button id="profile-button" class="quiet" type="button" aria-label="Profile" aria-expanded="false" aria-controls="profile-panel">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>
+      </button>
+      <div id="profile-panel" hidden>
+        <div class="identity"><small>Signed in as</small><strong id="profile-name"></strong></div>
+        <div id="phone-pairing"></div>
+        <a href="/#libraries">Administration</a>
+        <button id="logout" type="button" class="quiet">Sign out</button>
+      </div>
+    </div>
   </nav>
 </header>
 <main>
@@ -44,11 +54,9 @@
       <div class="version-bar"><label>Version<select id="versions"></select></label><button id="play">Play</button><button id="favorite" class="quiet" aria-pressed="false">Favorite</button></div>
     </div>
     <div id="browse">
-      <div id="phone-pairing"></div>
       <form id="filters">
         <div class="toolbar">
           <label class="search">Search videos<input name="search" type="search" placeholder="Search by title…" autocomplete="off"></label>
-          <label>Library<select id="libraries"></select></label>
           <label>Sort by<select name="order"><option value="createdAt:desc">Recently added</option><option value="title:asc">Title A–Z</option><option value="title:desc">Title Z–A</option><option value="lastPlayback:desc">Recently played</option><option value="playCount:desc">Most played</option><option value="publishedOn:desc">Publication date</option><option value="recordedOn:desc">Recording date</option></select></label>
         </div>
         <details><summary><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>Filters<span id="filter-count" hidden></span></summary><div class="facets">
