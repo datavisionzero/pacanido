@@ -2,7 +2,7 @@
 # Isolated catalog UI acceptance: browsing, reading and editing metadata. Never mount a live media library.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.18}
+image=${1:-pacanido:0.1.0-rc.19}
 work=$(mktemp -d)
 server=
 cleanup() {

@@ -8,7 +8,7 @@ case "$#:${1:-}" in
     0:|1:--acceptance) ;;
     *) echo "Usage: sh scripts/package-pilot.sh [--acceptance]" >&2; exit 2 ;;
 esac
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.18}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.19}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
