@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as temp:
     with sqlite3.connect(database) as db:
         current=db.execute("PRAGMA user_version").fetchone()[0]
         server=db.execute("SELECT id FROM installation").fetchone()[0]
+        db.execute("DROP TABLE libraryPreferences")
         db.execute("ALTER TABLE sprites DROP COLUMN format")
         db.execute(f"PRAGMA user_version={current-1}")
     result=cli("reset-admin")
@@ -32,6 +33,7 @@ with tempfile.TemporaryDirectory() as temp:
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT id FROM installation").fetchone()[0]==server
         assert db.execute("PRAGMA user_version").fetchone()[0]==current
+        assert [row[1] for row in db.execute("PRAGMA table_info(libraryPreferences)")] == ["user","library","videoCardSecondaryField"]
         assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))
         db.execute(f"PRAGMA user_version={current+1}")
         original=db.execute("SELECT password FROM users").fetchone()[0]
