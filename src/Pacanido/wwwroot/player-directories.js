@@ -4,6 +4,78 @@ function count(n, label) {
   return n.toLocaleString() + ' ' + label + (n === 1 ? '' : 's');
 }
 
+function personLinks(row) {
+  const links = document.createElement('div');
+  links.className = 'person-links';
+  for (const value of [row.websiteUrl, row.customSocialUrl1, row.customSocialUrl2, row.customSocialUrl3]) {
+    if (!value) continue;
+    let url;
+    try { url = new URL(value); } catch { continue; }
+    if (!['https:', 'http:'].includes(url.protocol)) continue;
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.innerHTML = '<span></span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg>';
+    link.firstChild.textContent = url.host + url.pathname.replace(/\/$/, '');
+    links.append(link);
+  }
+  return links;
+}
+
+function showPerson(host, row, portrait, showVideos) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'editor person-details';
+  dialog.setAttribute('aria-labelledby', 'person-name');
+  dialog.innerHTML = `
+    <header class="drawer-heading">
+      <strong>Person details</strong>
+      <form method="dialog"><button class="quiet" aria-label="Close details">✕</button></form>
+    </header>
+    <div class="person-identity">
+      <div><h2 id="person-name"></h2></div>
+    </div>
+    <button class="person-videos" type="button">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m8 5 11 7-11 7Z"/></svg>
+      View videos
+    </button>`;
+  const name = dialog.querySelector('h2');
+  name.textContent = row.name;
+  dialog.querySelector('.person-identity').prepend(portrait);
+  if (row.handle?.trim()) {
+    const handle = document.createElement('span');
+    handle.textContent = row.handle.trim();
+    name.after(handle);
+  }
+  if (row.birthDate) {
+    const born = document.createElement('small');
+    born.textContent = 'Born ' + new Date(row.birthDate).toLocaleDateString(undefined, {timeZone: 'UTC', dateStyle: 'medium'});
+    name.parentElement.append(born);
+  }
+  if (row.description?.trim()) {
+    const about = document.createElement('h3'), text = document.createElement('p');
+    about.textContent = 'About';
+    text.textContent = row.description.trim();
+    dialog.append(about, text);
+  }
+  const links = personLinks(row);
+  if (links.childElementCount) {
+    const heading = document.createElement('h3');
+    heading.textContent = 'Links';
+    dialog.append(heading, links);
+  }
+  dialog.querySelector('.person-videos').onclick = () => {
+    dialog.close();
+    showVideos();
+  };
+  dialog.onclick = event => {
+    if (event.target === dialog && event.clientX < dialog.getBoundingClientRect().left) dialog.close();
+  };
+  dialog.onclose = () => dialog.remove();
+  host.append(dialog);
+  dialog.showModal();
+}
+
 export function createDirectories({api, prefix, host, navigate, image, report}) {
   let library, views, generation = 0, searchTimer;
   const saving = new Set();
@@ -137,9 +209,25 @@ export function createDirectories({api, prefix, host, navigate, image, report}) 
       };
       if (row.id === state.selected?.id) selected = button;
       item.append(button);
-      if (!studios) item.append(favoriteButton(row, request));
+      const preview = row.portraitId && base + '/previews/' + encodeURIComponent(row.portraitId) + '?size=320';
+      if (!studios) {
+        const info = document.createElement('button');
+        info.type = 'button';
+        info.className = 'quiet directory-info';
+        info.title = 'Person details';
+        info.setAttribute('aria-label', 'Details for ' + row.name);
+        info.setAttribute('aria-haspopup', 'dialog');
+        info.innerHTML = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.25"/></svg>';
+        info.onclick = () => {
+          const portrait = art.cloneNode();
+          portrait.textContent = art.textContent;
+          showPerson(host, row, portrait, button.onclick);
+          if (preview) image(portrait, preview);
+        };
+        item.append(info, favoriteButton(row, request));
+      }
       grid.append(item);
-      if (row.portraitId) image(art, base + '/previews/' + encodeURIComponent(row.portraitId) + '?size=320');
+      if (preview) image(art, preview);
     }
 
     function showCount() {

@@ -14,7 +14,9 @@ def check(base, library, provider, viewer, video):
             data=response.read()
             return (json.loads(data) if data else None),response.headers
     profile={}
-    create={**profile,"name":"Signal operator","externalId1":"00042","customBoolean1":False,"customInteger1":0}
+    create={**profile,"name":"Signal operator","externalId1":"00042","customBoolean1":False,"customInteger1":0,
+            "handle":"@signal","birthDate":"1980-04-03","description":"Creator of Signal study.",
+            "websiteUrl":"https://example.org/","customSocialUrl3":"https://social.example.org/signal"}
     initial,_=send("GET","/snapshot?limit=1")
     person,_=send("POST","/records/people",create,{"Idempotency-Key":"person-1"})
     retry,_=send("POST","/records/people",create,{"Idempotency-Key":"person-1"})

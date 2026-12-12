@@ -26,10 +26,37 @@
 }
 .directory-person { width: 3.75rem; border-radius: 50%; grid-row: 1 }
 .directory-person img, .directory-studio img { position: absolute; width: 100%; height: 100%; object-fit: cover }
-.directory-favorite { width: 44px; padding: 0; flex: none; border: 0; border-radius: 50%; color: var(--muted) }
+.directory-info, .directory-favorite { width: 44px; padding: 0; flex: none; border: 0; border-radius: 50%; color: var(--muted) }
+.directory-info:is(:hover, :focus-visible) { color: var(--accent) }
 .directory-favorite[aria-pressed=true] { color: var(--accent) }
 .directory-favorite[aria-pressed=true] svg { fill: currentColor }
 .directory-more { display: block; margin: 1.5rem auto }
+.editor.person-details { padding-top: 0; overflow-wrap: anywhere }
+.person-details .drawer-heading {
+  position: sticky; top: 0; z-index: 1; background: var(--surface);
+  padding-block: .75rem; margin-bottom: 1.5rem;
+}
+.person-details .drawer-heading button { border-radius: 50% }
+.person-identity { display: flex; align-items: center; gap: 1.25rem }
+.person-identity .directory-person {
+  flex: none; width: 6rem; font-size: 1.75rem; font-weight: 650; background: var(--canvas);
+}
+.person-identity h2 { font-size: 1.5rem; margin-bottom: .25rem }
+.person-identity div > span { color: var(--accent) }
+.person-identity small { display: block; margin-top: .25rem }
+.person-videos { width: 100%; margin-top: 1.5rem }
+.person-details h3 { margin-top: 1.75rem }
+.person-details p { white-space: pre-line; color: var(--muted) }
+.person-links a {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  min-height: 48px; padding-block: .5rem; border-bottom: 1px solid var(--line); text-decoration: none;
+}
+.person-links svg { flex: none }
+.person-links a:hover span { text-decoration: underline }
+@media (prefers-reduced-motion: no-preference) {
+  .person-details[open] { animation: person-enter .2s ease-out }
+  @keyframes person-enter { from { transform: translateX(100%) } }
+}
 @media (max-width: 700px) {
   .directory-tools input[type=search] { flex-basis: 100% }
   .directory-tools select, .directory-filter { flex: 1 1 auto; font-size: .9375rem }
