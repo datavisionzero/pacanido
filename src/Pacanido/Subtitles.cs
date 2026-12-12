@@ -36,8 +36,10 @@ static class Subtitles
         return result;
     }
     // Subtitles below a skipped subfolder were not listed in this scan and keep their state.
-    public static void Discover(SqliteConnection db, string folder, string root, List<string> paths, Dictionary<string, bool> validity, List<string> skipped)
+    public static void Discover(SqliteConnection db, string folder, string root, List<string> paths, Dictionary<string, bool> validity, List<string> skipped, string? onlyFile = null)
     {
+        var reserved = db.Rows("SELECT file FROM editorPaths WHERE folder=$folder AND file IS NOT NULL", ("folder", folder))
+            .Select(r => (string)r["file"]!).ToHashSet();
         var videos = db.Rows("SELECT id,rel FROM files WHERE folder=$folder AND NOT missing", ("folder", folder))
             .ToLookup(r => Path.GetDirectoryName((string)r["rel"]!));
         var scan = Guid.NewGuid().ToString();
@@ -48,7 +50,8 @@ static class Subtitles
             string stem = Path.GetFileNameWithoutExtension(rel);
             var matches = group.Select(v => (Video: v, Info: Suffix(stem, Path.GetFileName((string)v["rel"]!)))).Where(v => v.Info.HasValue).ToArray();
             if (matches.Length == 0) matches = group.Select(v => (Video: v, Info: Suffix(stem, Path.GetFileNameWithoutExtension((string)v["rel"]!)))).Where(v => v.Info.HasValue).ToArray();
-            if (matches.Length != 1) continue;
+            if (matches.Length != 1 || onlyFile != null && (string)matches[0].Video["id"]! != onlyFile) continue;
+            if (reserved.Contains((string)matches[0].Video["id"]!)) continue;
             var (language, forced) = matches[0].Info!.Value;
             bool valid = validity.GetValueOrDefault(path);
             db.Run("""
@@ -58,9 +61,10 @@ static class Subtitles
                 ("lang", language), ("forced", forced), ("valid", valid), ("scan", scan));
         }
         db.Run("""
-            DELETE FROM subtitles WHERE file IN(SELECT id FROM files WHERE folder=$folder) AND seen<>$scan
+            DELETE FROM subtitles WHERE file IN(SELECT id FROM files WHERE folder=$folder) AND seen<>$scan AND ($only IS NULL OR file=$only)
+            AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=subtitles.file)
             AND NOT EXISTS(SELECT 1 FROM json_each($skipped) s WHERE substr(subtitles.rel,1,length(s.value)+1)=s.value || $separator)
-            """, ("folder", folder), ("scan", scan), ("skipped", System.Text.Json.JsonSerializer.Serialize(skipped)),
+            """, ("folder", folder), ("scan", scan), ("only", onlyFile), ("skipped", System.Text.Json.JsonSerializer.Serialize(skipped)),
             ("separator", Path.DirectorySeparatorChar.ToString()));
     }
     public static void Map(WebApplication app, Database store)

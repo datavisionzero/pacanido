@@ -8,7 +8,7 @@ case "$#:${1:-}" in
     0:|1:--acceptance) ;;
     *) echo "Usage: sh scripts/package-pilot.sh [--acceptance]" >&2; exit 2 ;;
 esac
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.19}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.20}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -62,4 +62,4 @@ sh tests/openapi.sh "$image" "$output/openapi-v1.json"
 docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$output/image.txt"
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
-(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)
+(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json editor-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)

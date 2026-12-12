@@ -289,7 +289,7 @@ static class Sidecars
                 var before = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).FirstOrDefault()?["video"];
                 if (db.Run("""
                     UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND revision=$revision AND (video IS NULL OR video=$video)
-                    AND folder IN(SELECT id FROM folders WHERE library=$lib)
+                    AND folder IN(SELECT id FROM folders WHERE library=$lib) AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id)
                     """, ("id", file), ("revision", JsonFields.Integer(assignment["revision"], field + ".revision")), ("video", videoId),
                     ("label", JsonFields.Text(version["versionLabel"], field + ".versionLabel")), ("lib", library)) == 0)
                     throw new ApiError(409, "stale_file", "Refresh the file binding.", field);

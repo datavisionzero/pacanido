@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -96,6 +96,20 @@ sealed class Database
                 missing INTEGER NOT NULL DEFAULT 0, analysis TEXT, analysisError TEXT, oshash TEXT, hashError TEXT,
                 sha256 TEXT, video TEXT REFERENCES videos, label TEXT, revision INTEGER NOT NULL DEFAULT 1, missingSince INTEGER,shaError TEXT);
             CREATE UNIQUE INDEX IF NOT EXISTS current_path ON files(folder,rel) WHERE missing=0;
+            CREATE TABLE IF NOT EXISTS editorOperations(
+                id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,
+                payload TEXT NOT NULL, expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS editorItems(
+                operation TEXT REFERENCES editorOperations ON DELETE CASCADE, item TEXT, request TEXT NOT NULL,
+                state TEXT NOT NULL, error TEXT, outcome TEXT, digest TEXT, impact TEXT NOT NULL,
+                file TEXT, fileRevision INTEGER, video TEXT, videoRevision INTEGER, due INTEGER,
+                PRIMARY KEY(operation,item));
+            CREATE INDEX IF NOT EXISTS editor_due ON editorItems(due);
+            CREATE INDEX IF NOT EXISTS editor_video ON editorItems(video) WHERE due IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS editorPaths(
+                folder TEXT, rel TEXT, file TEXT, operation TEXT NOT NULL, item TEXT NOT NULL,
+                PRIMARY KEY(folder,rel), FOREIGN KEY(operation,item) REFERENCES editorItems ON DELETE CASCADE);
+            CREATE INDEX IF NOT EXISTS editor_files ON editorPaths(file);
             CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY,count INTEGER NOT NULL,retryAfter INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,paused INTEGER NOT NULL,concurrency INTEGER NOT NULL);

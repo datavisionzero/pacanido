@@ -40,6 +40,7 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.N
 PublicContract.Add(builder.Services);
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();
+builder.Services.AddHostedService<FileOperations>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<PluginHost>();
 builder.Services.AddHostedService<PluginRunner>();
@@ -136,6 +137,7 @@ Folders.Map(app, store);
 MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);
 AdminCatalog.Map(app, store);
+Editor.Map(app, store);
 Processing.Map(app, store);
 Accounts.Map(app, store);
 Pairing.Map(app, store);

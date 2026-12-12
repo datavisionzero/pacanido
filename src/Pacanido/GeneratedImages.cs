@@ -28,6 +28,7 @@ static class GeneratedImages
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='preview')) OR
             (l.spritesEnabled AND NOT EXISTS(SELECT 1 FROM sprites WHERE file=f.id)
             AND NOT EXISTS(SELECT 1 FROM imageErrors WHERE file=f.id AND step='sprites')))
+            AND NOT EXISTS(SELECT 1 FROM editorItems e WHERE e.video=f.video AND e.due IS NOT NULL)
             AND f.id NOT IN(SELECT value FROM json_each($deferred))
             ORDER BY f.id LIMIT 1
             """, ("deferred", JsonSerializer.Serialize(Deferred.Keys))).FirstOrDefault();
@@ -78,6 +79,7 @@ static class GeneratedImages
             using var tx = db.BeginTransaction();
             if (!Current()) { Defer(db, row); tx.Commit(); return true; }
             if (db.Rows("SELECT id FROM files WHERE id=$file AND video=$video AND NOT missing", ("file", row["id"]), ("video", row["video"])).Count == 0) return true;
+            if (db.Rows("SELECT 1 FROM editorItems WHERE video=$video AND due IS NOT NULL", ("video", row["video"])).Count != 0) return true;
             if (step == "preview")
             {
                 published = db.Run("""

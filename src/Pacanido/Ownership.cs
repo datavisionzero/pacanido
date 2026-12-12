@@ -124,8 +124,12 @@ static class Ownership
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             Access.User(ctx, db, true);
+            var file = db.Rows("SELECT f.video,f.revision FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+                ?? throw new ApiError(404, "unknown_file", "Media file was not found.");
+            Editor.CheckFile(ctx, file);
             if (db.Run("UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE id=$id AND video IS NOT NULL AND folder IN(SELECT id FROM folders WHERE library=$lib)", ("id", id), ("lib", library)) == 0)
                 throw new ApiError(404, "unknown_file", "The file does not belong to a video.");
+            db.Run("UPDATE videos SET revision=revision+1 WHERE id=$video", ("video", file["video"]));
             db.Run("DELETE FROM pluginMatches WHERE file=$id", ("id", id));
             tx.Commit();
             PluginRunner.Wake();

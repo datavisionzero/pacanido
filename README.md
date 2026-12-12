@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.19 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.20 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.19) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.20) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.19
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.19 pacanido:0.1.0-rc.19
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.20
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.20 pacanido:0.1.0-rc.20
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -65,7 +65,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.19 .
+docker build -t pacanido:0.1.0-rc.20 .
 sh tests/docker-playback.sh
 ```
 
@@ -101,6 +101,8 @@ Open the database only through the server. The server replaces SQLite's `NOCASE`
 
 ## Developer interfaces
 
+Native administrators can use the [editor API](contracts/editor.md) to review catalog edits and reconcile changes on read-only media shares. The [editor contract](contracts/editor-v1.json) is served at `/openapi/editor-v1.json`.
+
 The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
 
 Every video belongs to one plugin or API key, which alone changes it unless another takes it over explicitly; locked videos keep manual corrections. Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
@@ -123,7 +125,7 @@ For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/READM
 
 | GitHub Actions workflow | When it runs | What it does |
 | --- | --- | --- |
-| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests alongside a Docker build and a comparison of the live OpenAPI document with the checked-in contract. |
+| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests alongside a Docker build and checks of both OpenAPI contracts and an editor integration test with read-only media. |
 | Nightly acceptance | Daily at 01:17 UTC on `main`, or manually for a selected ref | Runs integration, Chromium and SDK suites in parallel. Each job builds its own image from the same commit. |
 | Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel. Download both artifacts from the same run for the GitHub release. Packaging is independent of the nightly result. |
 | Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
@@ -132,7 +134,7 @@ For a candidate that needs a full check, run **Nightly acceptance** on its tag. 
 
 ## Package a candidate locally
 
-On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares the live OpenAPI document with the contract. It writes the image archive, developer kit, plugin packages, API document and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
+On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares both live OpenAPI documents with the contracts. It writes the image archive, developer kit, plugin packages, API documents and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 

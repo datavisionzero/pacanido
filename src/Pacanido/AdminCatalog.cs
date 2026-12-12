@@ -14,7 +14,7 @@ static class AdminCatalog
     const string FileName = "substr(f.rel,length(rtrim(f.rel,replace(f.rel,'/','')))+1)";
     static readonly string[] LinkKinds = ["people", "studios", "genres", "tags", "categories"];
 
-    static void Authorize(HttpContext ctx, SqliteConnection db, string library)
+    internal static void Authorize(HttpContext ctx, SqliteConnection db, string library)
     {
         Access.User(ctx, db, true);
         if (db.Rows("SELECT 1 FROM libraries WHERE id=$lib", ("lib", library)).Count == 0)
@@ -22,7 +22,7 @@ static class AdminCatalog
         ctx.Response.Headers.CacheControl = "no-store";
     }
 
-    static object Profile(SqliteConnection db, string library)
+    internal static object Profile(SqliteConnection db, string library)
     {
         var row = db.Rows("SELECT p.id,coalesce(p.name,p.id) AS name,p.revision,p.definition FROM profiles p JOIN libraries l ON l.profile=p.id WHERE l.id=$lib", ("lib", library))[0];
         return new { id = row["id"], name = row["name"], revision = row["revision"], definition = JsonNode.Parse((string)row["definition"]!) };
@@ -35,7 +35,7 @@ static class AdminCatalog
     {
         var rows = db.Rows("""
             SELECT f.id,f.video AS videoId,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.label AS versionLabel,f.size AS sizeBytes,
-              f.oshash,f.sha256,f.missing,f.missingSince,f.revision,f.analysis,f.analysisError,f.hashError,f.shaError,
+              f.modified AS modifiedUtcTicks,f.oshash,f.sha256,f.missing,f.missingSince,f.revision,f.analysis,f.analysisError,f.hashError,f.shaError,
             """ + Available + " AS available FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND " + condition + " ORDER BY f.label IS NULL,f.label COLLATE NOCASE,f.rel COLLATE NOCASE",
             [("lib", library), .. args]);
         var subtitles = rows.Count == 0 ? [] : db.Rows("SELECT file,rel,format,language,forced,valid FROM subtitles WHERE file IN(SELECT value FROM json_each($ids)) ORDER BY rel",
@@ -70,7 +70,7 @@ static class AdminCatalog
     static void Apply(SqliteConnection db, string library, string video, JsonObject body, JsonObject original, bool creating)
     {
         foreach (var (key, _) in body)
-            if (key is not ("fields" or "newSource" or "associations" or "primaryPreviewImageId" or "versions" or "files" or "locked")
+            if (key is not ("fields" or "newSource" or "associations" or "primaryPreviewImageId" or "versions" or "files" or "locked" or "checked")
                 || key == (creating ? "versions" : "files"))
                 throw Invalid(key, "Unknown field for this request.");
         if (body["fields"] is not JsonObject given) throw Invalid("fields", "Supply the video fields.");
@@ -147,10 +147,20 @@ static class AdminCatalog
         db.Run("UPDATE videos SET revision=revision WHERE id=$id", ("id", video));
 
         index = 0;
-        foreach (var node in body[creating ? "files" : "versions"] as JsonArray ?? [])
+        var checkFiles = JsonFields.Boolean(body["checked"], "checked") == true;
+        var versions = body[creating ? "files" : "versions"];
+        if (versions is not (null or JsonArray)) throw Invalid(creating ? "files" : "versions", "Use a list of files.");
+        foreach (var node in versions as JsonArray ?? [])
         {
             var field = (creating ? "files[" : "versions[") + index++ + "]";
             if (node is not JsonObject version || JsonFields.Text(version["id"], field + ".id") is not { } file) throw Invalid(field, "Give the file ID.");
+            if (version.ContainsKey("fileRevision") || checkFiles)
+            {
+                var revision = JsonFields.Integer(version["fileRevision"], field + ".fileRevision");
+                if (revision == null || db.Rows("SELECT 1 FROM files WHERE id=$id AND revision=$revision AND video IS $video",
+                    ("id", file), ("revision", revision), ("video", creating ? null : video)).Count == 0)
+                    throw new ApiError(412, "stale_file", "Refresh the file and its assignment.", field);
+            }
             var label = JsonFields.Text(version["versionLabel"], field + ".versionLabel")?.Trim();
             if (label is { Length: > 255 }) throw Invalid(field + ".versionLabel", "Use at most 255 characters.");
             if (label == "") label = null;
@@ -399,13 +409,16 @@ static class AdminCatalog
             using var db = store.Open();
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction();
+            var retry = new Editor.Retry(ctx, db, library, body, validateOnly == true);
+            if (retry.Replay() is { } replay) return replay;
             var id = Guid.NewGuid().ToString();
             Apply(db, library, id, body, new JsonObject(), creating: true);
             if (validateOnly == true) return Results.Ok(new { valid = true });
+            var saved = retry.Save(new { id, revision = 1 });
             tx.Commit();
             PluginRunner.Wake();
             ctx.Response.Headers.ETag = "\"1\"";
-            return Results.Json(new { id, revision = 1 });
+            return saved;
         });
 
         app.MapPut(root + "/videos/{id}", (HttpContext ctx, string library, string id, JsonObject body, bool? validateOnly) =>
@@ -435,6 +448,9 @@ static class AdminCatalog
             var row = db.Rows("SELECT revision FROM videos WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
                 ?? throw new ApiError(404, "unknown_video", "Video was not found.");
             Metadata.Match(ctx, (long)row["revision"]!);
+            // Existing console clients only send If-Match. Editor clients also bind the reviewed impact.
+            if (ctx.Request.Headers.ContainsKey("If-Impact-Match"))
+                VideoLifecycle.Impact(db, library, id, null, ctx.Request.Headers["If-Impact-Match"].ToString());
             var previews = VideoLifecycle.Remove(db, id);
             tx.Commit();
             foreach (var preview in previews) Artwork.Delete(preview);
@@ -448,8 +464,9 @@ static class AdminCatalog
             using var db = store.Open();
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction();
-            var file = db.Rows("SELECT f.video FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
+            var file = db.Rows("SELECT f.video,f.revision FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=$id AND d.library=$lib", ("id", id), ("lib", library)).FirstOrDefault()
                 ?? throw new ApiError(404, "unknown_file", "File was not found.");
+            Editor.CheckFile(ctx, file);
             if (db.Rows("SELECT 1 FROM videos WHERE id=$id AND library=$lib", ("id", body.VideoId), ("lib", library)).Count == 0)
                 throw new ApiError(400, "unknown_video", "Select a video of this library.", "videoId");
             var label = body.VersionLabel?.Trim();
@@ -468,10 +485,14 @@ static class AdminCatalog
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction();
             foreach (var (key, _) in body)
-                if (key is not ("videoIds" or "add" or "remove" or "replace" or "sourceId" or "newSource" or "locked")) throw Invalid(key, "Unknown field for this request.");
+                if (key is not ("expectedRevisions" or "dryRun" or "videoIds" or "add" or "remove" or "replace" or "sourceId" or "newSource" or "locked")) throw Invalid(key, "Unknown field for this request.");
             var ids = Texts(body["videoIds"], "videoIds");
             if (ids.Count == 0) throw Invalid("videoIds", "Select at least one video.");
             if (ids.Count > 10000) throw Invalid("videoIds", "Change at most 10,000 videos at once.");
+            var dryRun = JsonFields.Boolean(body["dryRun"], "dryRun") == true;
+            var retry = new Editor.Retry(ctx, db, library, body, dryRun);
+            if (retry.Replay() is { } replay) return replay;
+            if (Editor.Check(db, library, null, ids, body) is { } conflict) return conflict;
             var selection = JsonSerializer.Serialize(ids);
             if ((long)db.Rows("SELECT count(*) AS n FROM videos WHERE library=$lib AND id IN(SELECT value FROM json_each($ids))", ("lib", library), ("ids", selection))[0]["n"]! != ids.Count)
                 throw new ApiError(409, "unknown_video", "Some of the selected videos no longer exist. Refresh and try again.", "videoIds");
@@ -518,7 +539,11 @@ static class AdminCatalog
                     if (!LinkKinds.Contains(kind)) throw Invalid(field + ".kind", "Choose people, studios, genres, tags or categories.");
                     var name = Access.Name(JsonFields.Text(link["name"], field + ".name"), field + ".name");
                     if (kind != "people") id = Record(db, library, kind, name, name);
-                    else if (!newPeople.TryGetValue(name, out id!)) newPeople[name] = id = Record(db, library, kind, name, null);
+                    else
+                    {
+                        var reference = JsonFields.Text(link["ref"], field + ".ref") is { } key ? "ref:" + key : "name:" + name;
+                        if (!newPeople.TryGetValue(reference, out id!)) newPeople[reference] = id = Record(db, library, kind, name, null);
+                    }
                 }
                 if (kind == "people" ? role is not ("Actor" or "Director") : role != null)
                     throw new ApiError(400, "invalid_role", kind == "people" ? "A person credit requires Actor or Director." : "Only people have a role.", field + ".role");
@@ -552,8 +577,10 @@ static class AdminCatalog
             }
             if (changes == 0) throw Invalid("videoIds", "Choose a change for the selected videos.");
             db.Run("UPDATE videos SET revision=revision+1 WHERE id IN(SELECT value FROM json_each($ids))", ("ids", selection));
+            if (dryRun) return Results.Ok(new { valid = true, changed = ids.Count });
+            var saved = retry.Save(new { changed = ids.Count });
             tx.Commit();
-            return Results.Json(new { changed = ids.Count });
+            return saved;
         });
 
         // Shared records: people, studios, sources, genres, tags and categories.
@@ -619,6 +646,8 @@ static class AdminCatalog
             using var db = store.Open();
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction();
+            var retry = new Editor.Retry(ctx, db, library, body, validateOnly == true || ctx.Request.Method != "POST");
+            if (retry.Replay() is { } replay) return replay;
             var original = new JsonObject();
             long revision = 1;
             if (ctx.Request.Method == "PUT")
@@ -637,10 +666,10 @@ static class AdminCatalog
             id ??= Guid.NewGuid().ToString();
             db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,$revision) ON CONFLICT(id) DO UPDATE SET data=$data,revision=$revision",
                 ("id", id), ("lib", library), ("kind", kind), ("data", prepared.ToJsonString()), ("revision", revision));
-            var result = Metadata.Represent(Metadata.Find(db, library, kind, id));
+            var result = retry.Save(Metadata.Represent(Metadata.Find(db, library, kind, id)));
             tx.Commit();
             ctx.Response.Headers.ETag = "\"" + revision + "\"";
-            return Results.Json(result);
+            return result;
         });
 
         app.MapDelete(records + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
@@ -665,12 +694,16 @@ static class AdminCatalog
             Authorize(ctx, db, library);
             using var tx = db.BeginTransaction();
             foreach (var (key, _) in body)
-                if (key is not ("action" or "ids" or "targetId")) throw Invalid(key, "Unknown field for this request.");
+                if (key is not ("expectedRevisions" or "dryRun" or "action" or "ids" or "targetId")) throw Invalid(key, "Unknown field for this request.");
             var action = JsonFields.Text(body["action"], "action");
             if (action is not ("delete" or "merge")) throw Invalid("action", "Choose delete or merge.");
             var ids = Texts(body["ids"], "ids");
             if (ids.Count == 0) throw Invalid("ids", "Select at least one record.");
             if (ids.Count > 1000) throw Invalid("ids", "Select at most 1,000 records at once.");
+            var dryRun = JsonFields.Boolean(body["dryRun"], "dryRun") == true;
+            var retry = new Editor.Retry(ctx, db, library, body, dryRun);
+            if (retry.Replay() is { } replay) return replay;
+            if (Editor.Check(db, library, kind, ids, body) is { } conflict) return conflict;
             var rows = ids.Select(id => db.Rows("SELECT * FROM records WHERE library=$lib AND kind=$kind AND id=$id", ("lib", library), ("kind", kind), ("id", id)).FirstOrDefault()
                 ?? throw new ApiError(409, "record_missing", "Some of the selected records no longer exist. Refresh and try again.", "ids")).ToList();
             string? Parent(Dictionary<string, object?> row) => (string?)JsonNode.Parse((string)row["data"]!)?["parentId"];
@@ -741,9 +774,11 @@ static class AdminCatalog
                 }
                 db.Run("UPDATE records SET revision=revision+1 WHERE id=$id", ("id", target));
             }
+            if (dryRun) return Results.Ok(new { valid = true, changed = ids.Count });
+            var saved = retry.Save(new { changed = ids.Count });
             tx.Commit();
             foreach (var portrait in portraits) Artwork.Delete(portrait);
-            return Results.Json(new { changed = ids.Count });
+            return saved;
         });
     }
 }

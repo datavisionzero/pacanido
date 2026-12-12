@@ -8,3 +8,6 @@ trap 'docker stop "$container" >/dev/null' EXIT
 base=http://$(docker port "$container" 8080/tcp)
 curl --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 -fsS "$base/openapi/v1.json" -o "$output"
 cmp contracts/openapi-v1.json "$output"
+editor=$(dirname "$output")/editor-v1.json
+curl -fsS "$base/openapi/editor-v1.json" -o "$editor"
+cmp contracts/editor-v1.json "$editor"

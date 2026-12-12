@@ -12,6 +12,7 @@ COPY src/Pacanido/*.csproj src/Pacanido/packages.lock.json Pacanido/
 RUN dotnet restore Pacanido --locked-mode
 COPY src/Pacanido.Plugins.Abstractions/ Pacanido.Plugins.Abstractions/
 COPY src/Pacanido/ Pacanido/
+COPY contracts/editor-v1.json /contracts/editor-v1.json
 COPY --from=web /web/dist/ Pacanido/wwwroot/
 RUN dotnet publish Pacanido -c Release --no-restore -o /out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21

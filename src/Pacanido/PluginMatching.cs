@@ -325,7 +325,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
     const string Ready = """
         FROM files f JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library
         JOIN libraryPlugins lp ON lp.library=l.id AND lp.plugin=$plugin
-        WHERE NOT f.missing AND d.reachable AND NOT d.removed AND (f.analysis IS NOT NULL OR f.analysisError IS NOT NULL)
+        WHERE NOT f.missing AND d.reachable AND NOT d.removed AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=f.id) AND (f.analysis IS NOT NULL OR f.analysisError IS NOT NULL)
         AND (f.oshash IS NOT NULL OR f.hashError IS NOT NULL) AND (NOT l.sha256 OR f.sha256 IS NOT NULL OR f.shaError IS NOT NULL)
         """;
 

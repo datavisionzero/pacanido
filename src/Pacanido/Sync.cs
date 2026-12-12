@@ -87,8 +87,15 @@ static class Sync
             INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
             INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',OLD.profile,NULL,CAST(strftime('%s','now') AS INTEGER) WHERE OLD.profile IS NOT NULL;
             END;
-            CREATE TRIGGER IF NOT EXISTS sync_folder_state AFTER UPDATE OF reachable ON folders WHEN NEW.reachable<>OLD.reachable
-            BEGIN UPDATE files SET revision=revision+1 WHERE folder=NEW.id; END;
+            DROP TRIGGER IF EXISTS sync_folder_state;
+            CREATE TRIGGER sync_folder_state AFTER UPDATE OF reachable ON folders WHEN NEW.reachable<>OLD.reachable
+            BEGIN
+                -- Only this trigger's own revision increments are safe to credit to a reserved file.
+                -- Never copy the live revision, which could also include someone else's assignment.
+                UPDATE editorItems SET fileRevision=fileRevision+1 WHERE due IS NOT NULL AND file IN
+                    (SELECT file FROM editorPaths WHERE folder=NEW.id AND file IS NOT NULL);
+                UPDATE files SET revision=revision+1 WHERE folder=NEW.id;
+            END;
             """);
     }
     static bool Matches(Dictionary<string, object?>? row, bool? assigned, string? hash, bool compact)
@@ -136,14 +143,16 @@ static class Sync
     }
     public static void Map(WebApplication app, Database store)
     {
-        foreach (bool provider in new[] { true, false })
+        foreach (var audience in new[] { "provider", "media", "admin" })
         {
-            var root = provider ? "/api/provider/libraries/{library}" : "/api/media/libraries/{library}";
+            bool provider = audience == "provider";
+            var root = audience == "admin" ? "/admin/libraries/{library}" : provider ? "/api/provider/libraries/{library}" : "/api/media/libraries/{library}";
             app.MapGet(root + "/snapshot", (HttpContext ctx, string library, long? cursor, int? offset, int? limit, bool? assigned, string? hash, string? view, string? after) =>
             {
                 using var db = store.Open();
                 // Authorized first: the access check can write (lastUsed), which must not turn the snapshot read into a write.
-                Access.Library(ctx, db, library, provider);
+                if (audience == "admin") AdminCatalog.Authorize(ctx, db, library);
+                else Access.Library(ctx, db, library, provider);
                 using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
@@ -185,7 +194,8 @@ static class Sync
             app.MapGet(root + "/changes", (HttpContext ctx, string library, long cursor, int? limit, bool? assigned, string? hash, string? view) =>
             {
                 using var db = store.Open();
-                Access.Library(ctx, db, library, provider);
+                if (audience == "admin") AdminCatalog.Authorize(ctx, db, library);
+                else Access.Library(ctx, db, library, provider);
                 using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <Version>0.1.0-rc.19</Version>
+    <Version>0.1.0-rc.20</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Pacanido.Tests" />
     <EmbeddedResource Include="blocked-passwords.sha256" />
+    <EmbeddedResource Include="../../contracts/editor-v1.json" LogicalName="editor-v1.json" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
