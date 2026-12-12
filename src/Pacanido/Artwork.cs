@@ -27,7 +27,12 @@ static class Artwork
         }
         return output;
     }
-    static bool IsAnimated(byte[] bytes, string format)
+    internal static string? ImageFormat(byte[] signature) => signature.Length < 12 ? null :
+        signature.AsSpan().StartsWith(new byte[] { 255, 216, 255 }) ? "jpeg" :
+        signature.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ? "png" :
+        signature.AsSpan(0, 4).SequenceEqual("RIFF"u8) && signature.AsSpan(8, 4).SequenceEqual("WEBP"u8) ? "webp" : null;
+
+    internal static bool IsAnimated(byte[] bytes, string format)
     {
         var offset = format == "webp" ? 12 : 8;
         while (offset + 8 <= bytes.Length)
@@ -88,10 +93,7 @@ static class Artwork
                 var signature = new byte[12];
                 using (var source = File.OpenRead(path))
                     if (source.Read(signature) != 12) throw new ApiError(415, "unsupported_image", "Unrecognized image.");
-                string format = signature.AsSpan().StartsWith(new byte[] { 255, 216, 255 }) ? "jpeg" :
-                    signature.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ? "png" :
-                    signature.AsSpan(0, 4).SequenceEqual("RIFF"u8) && signature.AsSpan(8).SequenceEqual("WEBP"u8) ? "webp" :
-                    throw new ApiError(415, "unsupported_image", "Unrecognized image.");
+                string format = ImageFormat(signature) ?? throw new ApiError(415, "unsupported_image", "Unrecognized image.");
                 if (format is "webp" or "png")
                 {
                     var bytes = await File.ReadAllBytesAsync(path, cancel);

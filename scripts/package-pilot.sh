@@ -8,7 +8,7 @@ case "$#:${1:-}" in
     0:|1:--acceptance) ;;
     *) echo "Usage: sh scripts/package-pilot.sh [--acceptance]" >&2; exit 2 ;;
 esac
-image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.20}
+image=${PACANIDO_IMAGE:-pacanido:0.1.0-rc.21}
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 revision=HEAD
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 git archive "$revision" | tar -xf - -C "$source"
 git archive --format=tar.gz -o "$output/pacanido-developer-kit.tar.gz" "$revision" -- \
-    LICENSE README.md ACCEPTANCE.md VISION.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples plugins tests scripts deploy src web
+    LICENSE README.md ACCEPTANCE.md VISION.md ROADMAP.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml compose.discovery.yaml contracts samples sdk examples plugins tests scripts deploy src web
 echo "$revision" > "$output/revision.txt"
 cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"

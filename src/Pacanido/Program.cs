@@ -42,8 +42,11 @@ builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();
 builder.Services.AddHostedService<FileOperations>();
 builder.Services.AddHttpClient();
+builder.Services.AddHttpClient(MetadataSource.Client)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddSingleton<PluginHost>();
 builder.Services.AddHostedService<PluginRunner>();
+builder.Services.AddHostedService<SourceSync>();
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
 builder.Services.AddRateLimiter(options =>
 {
@@ -133,6 +136,8 @@ app.MapGet("/api/discovery", () =>
 Admin.Map(app, store);
 Ownership.Map(app, store);
 PluginAdmin.Map(app, store);
+SourceCache.Map(app, store);
+SourceReview.Map(app, store);
 Folders.Map(app, store);
 MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);

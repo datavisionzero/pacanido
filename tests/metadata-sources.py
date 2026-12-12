@@ -1,0 +1,500 @@
+"""Run after dotnet build src/Pacanido. Uses disposable servers, a sample file and no external network."""
+import json
+import os
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+server = ["dotnet", "src/Pacanido/bin/Debug/net10.0/Pacanido.dll"]
+password = secrets.token_hex(24)
+keys = {"one": secrets.token_hex(20), "two": secrets.token_hex(20)}
+lookups = []
+batches = []
+catalog_requests = []
+sync_requests = []
+page_started = threading.Event()
+release_page = threading.Event()
+
+
+class Service(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self):
+        if self.path == "/sync/v1/capabilities":
+            return self.reply({"name": "Sync", "apiVersion": "1", "authentication": "none",
+                               "profiles": ["*"], "capabilities": ["sync"], "syncCollections": ["people"]})
+        if self.path == "/catalog/v1/capabilities":
+            return self.reply({"name": "People", "apiVersion": "1", "authentication": "none",
+                               "profiles": ["*"], "capabilities": ["search"], "collections": ["people"]})
+        if self.path == "/batch/v1/capabilities":
+            return self.reply({"name": "Batch", "apiVersion": "1", "authentication": "none",
+                               "profiles": ["*"], "capabilities": ["hashLookup", "batchLookup"],
+                               "maxBatchSize": 20, "hashAlgorithms": ["oshash"]})
+        if self.path != "/test/v1/capabilities" or self.headers.get("Authorization") not in ["Bearer " + k for k in keys.values()]:
+            return self.reply({}, 401)
+        self.reply({"name": "Test", "apiVersion": "1", "authentication": "bearer",
+                    "profiles": ["*"], "capabilities": ["hashLookup"], "hashAlgorithms": ["oshash"]})
+
+    def do_POST(self):
+        key = self.headers.get("Authorization")
+        source = next((name for name, value in keys.items() if key == "Bearer " + value), None)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/sync/v1/sync":
+            assert body["collection"] == "people" and set(body) <= {"collection", "limit", "cursor"}
+            cursor = body.get("cursor")
+            sync_requests.append(cursor)
+            if cursor is None:
+                if "expired" in sync_requests:
+                    return self.reply({"mode": "snapshot", "items": [{"id": "c", "name": "New"}], "deleted": [], "checkpoint": "ok"})
+                return self.reply({"mode": "snapshot", "items": [{"id": "a", "name": "Person", "externalId1": "ext"}],
+                                   "deleted": [], "nextCursor": "second"})
+            if cursor == "second":
+                if sync_requests.count("second") == 2:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "30")
+                    self.end_headers()
+                    return
+                page_started.set()
+                assert release_page.wait(10)
+                return self.reply({"mode": "snapshot", "items": [{"id": "b", "name": "Archive"}],
+                                   "deleted": [], "checkpoint": "rev1"})
+            if cursor == "rev1":
+                return self.reply({"mode": "changes", "items": [{"id": "a", "name": "Updated"}], "deleted": [], "nextCursor": "last"})
+            if cursor == "last":
+                if sync_requests.count("last") == 1:
+                    return self.reply({"mode": "changes", "items": [], "deleted": ["a"], "checkpoint": "bad"})
+                return self.reply({"mode": "changes", "items": [], "deleted": ["b"], "checkpoint": "rev2"})
+            if cursor == "rev2":
+                return self.reply({"mode": "changes", "items": [], "deleted": [], "checkpoint": "expired"})
+            return self.reply({}, 410)
+        if self.path.startswith("/catalog/"):
+            catalog_requests.append((self.path, body))
+            return self.reply({"items": [{"id": "test", "name": "Demo"}]})
+        if self.path == "/batch/v1/lookup/batch":
+            items = body["items"]
+            batches.append((time.monotonic(), items))
+            if len(batches) == 1:
+                self.send_response(429)
+                self.send_header("Retry-After", "3")
+                self.end_headers()
+                return
+            results = []
+            for item in reversed(items):
+                status = "retry" if len(batches) == 2 and item["id"] == 0 else "missing"
+                results.append({"id": item["id"], "status": status})
+            return self.reply({"results": results})
+        lookups.append((source, self.path, body))
+        self.reply({"confidence": "exact", "document": {"schemaVersion": "1", "video": {"id": "v", "title": source},
+                                                        "versions": [{"hashes": body["hashes"]}]}})
+
+
+def wait(check):
+    end = time.monotonic() + 135
+    while time.monotonic() < end:
+        if result := check():
+            return result
+        time.sleep(0.25)
+    raise AssertionError(f"Timed out with lookups {lookups}")
+
+
+@contextmanager
+def running(env):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = "http://127.0.0.1:" + str(sock.getsockname()[1])
+    process = subprocess.Popen(server + ["--urls", url], env=env)
+    token = None
+
+    def call(path, method="GET", body=None, expect=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        data = json.dumps(body).encode() if body is not None else None
+        try:
+            response = urlopen(Request(url + path, data=data, headers=headers, method=method), timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            if response.headers.get_content_type().startswith("image/"):
+                assert response.status == 200
+                return response.read()
+            text = response.read().decode()
+            assert all(key not in text for key in keys.values())
+            assert (response.status == expect if expect else response.status < 300), (path, response.status, text)
+            return json.loads(text) if text else None
+
+    def ready():
+        assert process.poll() is None
+        try:
+            return call("/api/discovery")
+        except URLError:
+            return False
+
+    try:
+        wait(ready)
+        call("/admin/metadata-sources", "POST", {}, 401)
+        token = call("/api/login", "POST", {"username": "operator", "password": password})["token"]
+        yield call
+    finally:
+        process.terminate()
+        process.wait(timeout=15)
+
+
+def check(directory, endpoint):
+    media = directory / "media"
+    media.mkdir()
+    shutil.copy("samples/library/signal-320.mp4", media)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    with running(env) as call:
+        library = call("/admin/libraries", "POST", {"name": "Test", "folders": [str(media)], "sha256": True})["id"]
+        call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": "wrong"}, 400)
+        call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"], "libraries": [library, "missing"]}, 404)
+        assert len(call("/admin/plugins")["plugins"]) == 1
+        ids = [call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "name": name, "apiKey": key,
+               "libraries": [library], "autoApply": name == "two"})["id"] for name, key in keys.items()]
+        assert ids[0] != ids[1]
+        refresh = f"/admin/metadata-sources/{ids[0]}/refresh"
+        call(refresh, "POST", {"apiKey": "bad-key"}, 400)
+        assert call(refresh, "POST", {})["verifiedAt"]
+        call(f"/admin/plugins/{ids[0]}", "PATCH", {"settings": {"apiKey": "bad-key"}}, 400)
+        call(f"/admin/plugins/org.pacanido.filenames/libraries/{library}", "PUT", {"enabled": True})
+        # Skip the scanner's one-minute settling interval for the already copied fixture.
+        with sqlite3.connect(directory / "data" / "pacanido.sqlite") as db:
+            wait(lambda: db.execute("SELECT id FROM files").fetchone())
+            db.execute("UPDATE files SET observed=observed-60")
+        wait(lambda: any(p["id"] == ids[1] and p["ownedVideos"] == 1 for p in call("/admin/plugins")["plugins"]))
+        assert not call("/admin/plugins")["restartRequired"]
+        assert sorted(lookups) == [(name, "/test/v1/lookup", {"hashes": {"oshash": "e1cd9aff5da0dca5"}}) for name in keys]
+
+    with running(env) as call:
+        library_path = f"/admin/libraries/{library}/plugins"
+        assert [p["id"] for p in call(library_path)["plugins"]] == ids + ["org.pacanido.filenames"]
+        suggestion, = call("/admin/plugins/suggestions")
+        assert suggestion["plugin"] == ids[0] and suggestion["title"] == "one"
+        call(f"/admin/plugins/suggestions/{ids[0]}/{suggestion['file']}", "POST", {"accept": True})
+        assert call(library_path)["plugins"][0]["ownedVideos"] == 1
+        call("/admin/metadata-sources/" + ids[0], "DELETE")
+        state = call(library_path)
+        assert state["unowned"] == 1 and [p["id"] for p in state["plugins"]] == ids[1:] + ["org.pacanido.filenames"]
+        assert call("/admin/status")["libraries"][0]["videoCount"] == 1
+        assert not call("/admin/plugins/suggestions")
+
+
+def check_modules(directory, endpoint):
+    media = directory / "media"
+    media.mkdir()
+    for i in range(55):
+        (media / f"private-{i:02}.mp4").touch()
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    with running(env) as call:
+        library = call("/admin/libraries", "POST", {"name": "Test", "folders": [str(media)]})["id"]
+
+        def add(url, **options):
+            return call("/admin/metadata-sources", "POST", {"endpoint": url, "libraries": [library], **options})["id"]
+
+        def status(connection):
+            return next(p for p in call("/admin/plugins")["plugins"] if p["id"] == connection)
+
+        people = add(endpoint + "/catalog")
+        assert status(people)["capabilities"]["matchers"] == 0
+        call(f"/admin/libraries/{library}/handover", "POST", {"plugin": people, "unowned": True}, 400)
+        preview = f"/admin/metadata-sources/{people}/preview"
+        call(preview, "POST", {"collection": "people"}, 400)
+        assert call(preview, "POST", {"collection": "people", "query": "Demo"})["items"][0]["id"] == "test"
+        # Seed the scanner's completed state to exercise deterministic multi-request batches.
+        database = directory / "data" / "pacanido.sqlite"
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT writable FROM providerAccess a JOIN plugins p ON a.provider=p.provider WHERE p.id=?", (people,)).fetchone() == (0,)
+            wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 55)
+            hashes = [f"{i:016x}" for i in range(54)] + ["e1cd9aff5da0dca5"]
+            db.executemany("UPDATE files SET oshash=?,analysisError='fixture' WHERE rel=?",
+                           [(value, f"private-{i:02}.mp4") for i, value in enumerate(hashes)])
+        batch = add(endpoint + "/batch")
+        wait(lambda: status(batch)["stats"]["none"] == 55)
+        assert batches[1][0] - batches[0][0] >= 2.0
+        assert batches[0][1] == batches[1][1]
+        sent = []
+        for _, items in batches[1:]:
+            assert 0 < len(items) <= 20
+            for i, item in enumerate(items):
+                assert set(item) == {"id", "hashes"} and item["id"] == i and set(item["hashes"]) == {"oshash"}
+                sent.append(item["hashes"]["oshash"])
+        assert sorted(sent) == sorted(hashes + [sent[0]]), "Only the transient item should be retried"
+        assert catalog_requests == [("/catalog/v1/search", {"collection": "people", "query": "Demo", "limit": 20})]
+
+        # Verify the independent example against pacanido, including protected portrait and cover downloads.
+        process = subprocess.Popen([sys.executable, "examples/metadata-source/service.py", "--port", "0"],
+                                   env=dict(os.environ, METADATA_SOURCE_KEY=keys["one"]), stdout=subprocess.PIPE, text=True)
+        try:
+            example = add(process.stdout.readline().strip(), apiKey=keys["one"], autoApply=True)
+            page = call(f"/admin/metadata-sources/{example}/preview", "POST", {"collection": "studios"})
+            assert page["items"][0]["name"] == "Signal works"
+            cache = f"/admin/libraries/{library}/metadata-sources/{example}/cache"
+            for kind in ("people", "videos"):
+                call(cache + "/" + kind, "PUT", {"images": True})
+            wait(lambda: all(job["state"] == "idle" for job in call(cache)))
+            wait(lambda: status(example)["ownedVideos"] == 1)
+            with sqlite3.connect(database) as db:
+                assert db.execute("SELECT count(*) FROM portraits").fetchone()[0] == 1
+                assert db.execute("SELECT count(*) FROM previews WHERE origin='uploaded'").fetchone()[0] == 1
+                assert db.execute("SELECT count(*) FROM records WHERE kind='people'").fetchone()[0] == 1
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+        # With the example offline, both search and protected images must still work.
+        person, = call(cache + "/people?query=operator")
+        video, = call(cache + "/videos?field=hash&query=e1cd9aff5da0dca5")
+        assert video["id"] == "signal"
+        assert call(cache + "/people/images/" + str(person["image"])) == Path("samples/library/artwork/operator.png").read_bytes()
+        assert call(cache + "/videos/images/" + str(video["image"])) == Path("samples/library/artwork/signal.jpg").read_bytes()
+        call(cache + "/people/images/" + str(video["image"]), expect=404)
+        call(cache + "/videos", "DELETE")
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT * FROM sourceHashes").fetchall()
+
+
+def check_editor(directory):
+    """Review live and local metadata, then commit it with the edited video."""
+    media = directory / "media"
+    for folder in ("a", "b"):
+        (media / folder).mkdir(parents=True)
+    for i in range(3):
+        (media / "a" / f"clip{i}.mp4").touch()
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    with running(env) as call:
+        a, b = [call("/admin/libraries", "POST", {"name": name, "folders": [str(media / name)]})["id"] for name in ("a", "b")]
+        lib = f"/admin/libraries/{a}"
+        refs = lib + "/references"
+        process = subprocess.Popen([sys.executable, "examples/metadata-source/service.py", "--port", "0"],
+                                   env=dict(os.environ, METADATA_SOURCE_KEY=keys["one"]), stdout=subprocess.PIPE, text=True)
+        try:
+            source = call("/admin/metadata-sources", "POST", {"endpoint": process.stdout.readline().strip(),
+                          "apiKey": keys["one"], "libraries": [a, b]})["id"]
+            cache = lib + "/metadata-sources/" + source + "/cache"
+            for kind in ("people", "videos"):
+                call(cache + "/" + kind, "PUT", {"images": True})
+            wait(lambda: all(j["state"] == "idle" for j in call(cache)))
+            assert set(call(refs)[0]["local"]) == {"people", "videos"}
+            live, = call(refs + "/" + source + "?live=true", "POST", {"collection": "people", "query": "operator"})["items"]
+            assert call(refs + "/images/" + live["token"]) == Path("samples/library/artwork/operator.png").read_bytes()
+            assert live["id"] == "p1"
+            clip, = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "query": "Signal"})["items"]
+            assert clip["id"] == "signal" and clip["parts"][1]["role"] == "Director"
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+
+        def search(kind="people", term="operator"):
+            result, = call(refs + "/" + source, "POST", {"collection": kind, "query": term})["items"]
+            return result
+
+        person = search()
+        assert call(refs + "/images/" + person["token"]) == Path("samples/library/artwork/operator.png").read_bytes()
+        video = search("videos", "e1cd9aff5da0dca5")
+        assert video["fields"]["title"] == "Signal study" and len(video["parts"]) == 2
+        with sqlite3.connect(database) as db:
+            wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 3)
+            files = [{"id": k, "fileRevision": r} for k, r in db.execute("SELECT id,revision FROM files")]
+            assert not db.execute("SELECT id FROM records").fetchall()
+        def create(file, selections, **options):
+            return {"fields": video["fields"], "locked": True, "files": [file], "associations": selections, **options}
+
+        links = [{"kind": p["entry"]["kind"], "role": p.get("role"), "reference": {"token": p["entry"]["token"], "create": True}}
+                 for p in video["parts"]]
+        body = create(files[0], links, videoReference=video["token"])
+        call(f"/admin/libraries/{b}/videos", "POST", body, 409)
+        call(lib + "/videos?validateOnly=true", "POST", body)
+        call(lib + "/videos", "POST", dict(body, files=[dict(files[0], fileRevision=-1)]), 412)
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT id FROM records").fetchall()
+            assert not db.execute("SELECT * FROM sourceLinks").fetchall()
+        first = call(lib + "/videos", "POST", body)["id"]
+        result = call(lib + "/videos/" + first)
+        assert result["locked"] and len(result["associations"]) == 2
+        assert {a["role"] for a in result["associations"]} == {None, "Director"}
+        assert call(refs + "/links/videos/" + first)[0]["remoteId"] == "signal"
+        # A stale preview cannot race the first save into duplicating the person.
+        credit = {"kind": "people", "role": "Actor", "reference": {"token": live["token"], "create": True}}
+        call(lib + "/videos", "POST", create(files[1], [credit]), 409)
+        current = search()
+        local = current["linked"]
+        assert local and current["matches"][0]["id"] == local
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE records SET data=json_set(data,'$.name','Correction'),revision=revision+1 WHERE id=?", (local,))
+        credit["reference"] = {"token": current["token"], "target": local, "revision": current["matches"][0]["revision"]}
+        call(lib + "/videos", "POST", create(files[1], [credit]), 409)
+        current = search()
+        assert current["matches"][0]["name"] == "Correction"
+        credit["reference"] = {"token": current["token"], "target": local, "revision": current["matches"][0]["revision"]}
+        second = call(lib + "/videos", "POST", create(files[1], [credit]))["id"]
+        assert call(lib + "/videos/" + second)["associations"][0]["name"] == "Correction"
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM records WHERE kind='people'").fetchone() == (1,)
+        credit["reference"]["update"] = ["name"]
+        call(lib + "/videos", "POST", create(files[2], [credit]))
+        assert search()["matches"][0]["name"] == "Signal operator"
+        # Merge into a namesake, then discard the cache and remove the connection.
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO records VALUES('twin',?,'people',?,1)", (a, json.dumps({"name": "Signal operator"})))
+        assert len(search()["matches"]) == 2
+        call(lib + "/records/people/bulk", "POST", {"action": "merge", "ids": [local, "twin"], "targetId": "twin"})
+        assert search()["linked"] == "twin"
+        call(cache + "/people", "DELETE")
+        call(refs + "/images/" + person["token"], expect=409)
+        call("/admin/metadata-sources/" + source, "DELETE")
+        origin, = call(refs + "/links/people/twin")
+        assert not origin["connected"] and origin["remoteId"] == "p1"
+        assert call(lib + "/videos/" + second)["associations"][0]["recordId"] == "twin"
+        assert call(lib + "/videos/" + first)["locked"]
+
+
+def check_sync(directory, endpoint):
+    media = directory / "media"
+    for folder in ("a", "b"):
+        (media / folder).mkdir(parents=True)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    with running(env) as call:
+        a, b = [call("/admin/libraries", "POST", {"name": name, "folders": [str(media / name)]})["id"] for name in ("a", "b")]
+        one, two = [call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": grants})["id"]
+                    for grants in ([a, b], [a])]
+        root = f"/admin/libraries/{a}/metadata-sources/{one}/cache"
+        people = root + "/people"
+        other = root.replace(one, two)
+        call(other.replace(a, b), expect=404)
+        call(people, "PUT", {"images": True}, 400)
+        call(root + "/studios", "PUT", {}, 400)
+        call(people, "PUT", {}, 202)
+        assert page_started.wait(10)
+        assert call(root)[0]["processed"] == 1 and not call(people)
+        call(people + "/pause", "POST")
+        release_page.set()
+        assert call(root)[0]["state"] == "paused"
+
+    with running(env) as call:
+        assert call(root)[0]["state"] == "paused" and not call(people)
+        call(people, "PUT", {"intervalHours": 24})
+        wait(lambda: call(root)[0]["error"])
+        assert call(root)[0]["state"] == "syncing" and call(root)[0]["due"] > time.time() + 20
+
+    # Restart while waiting for a retry. Make it due without waiting for the real rate limit.
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT cursor,attempts FROM sourceSync").fetchone() == ("second", 1)
+        db.execute("UPDATE sourceSync SET due=0")
+    with running(env) as call:
+        wait(lambda: call(root)[0]["state"] == "idle")
+        assert sync_requests == [None, "second", "second", "second"]
+        assert call(root)[0]["records"] == 2 and call(root)[0]["bytes"] > 0
+        assert call(people + "?query=ARCHIVE")[0]["id"] == "b"
+        assert call(people + "?field=id&query=ext")[0]["id"] == "a"
+        assert call(people + "?limit=1&offset=1")[0]["id"] == "a"
+        assert not call(root.replace(a, b)) and not call(other)
+        call(f"/admin/plugins/{one}", "PATCH", {"enabled": False})
+        assert len(call(people)) == 2
+        call(people, "PUT", {}, 400)
+        call(f"/admin/plugins/{one}", "PATCH", {"enabled": True})
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT id FROM records").fetchall()
+            assert not db.execute("SELECT id FROM videos").fetchall()
+            with sqlite3.connect(directory / "backup.sqlite") as copy:
+                db.backup(copy)
+                assert copy.execute("SELECT count(*) FROM sourceRecords WHERE pending=0").fetchone() == (2,)
+                assert not copy.execute("PRAGMA foreign_key_check").fetchall()
+                assert copy.execute("SELECT checkpoint FROM sourceSync").fetchone() == ("rev1",)
+                payloads = [json.loads(row[0]) for row in copy.execute("SELECT payload FROM sourcePayloads")]
+                assert {r["id"] for r in payloads} == {"a", "b"}
+            db.execute("UPDATE sourceSync SET due=0")
+        wait(lambda: call(root)[0]["state"] == "failed")
+        assert sync_requests[-2:] == ["rev1", "last"]
+        assert len(call(people)) == 2 and not call(people + "?query=updated")
+        call(people, "PUT", {})
+        wait(lambda: call(root)[0]["state"] == "idle")
+        assert [r["name"] for r in call(people)] == ["Updated"]
+        call(people, "PUT", {})
+        wait(lambda: call(root)[0]["state"] == "idle")
+        assert sync_requests[-1] == "rev2" and call(root)[0]["processed"] == 0
+        call(people, "PUT", {})
+        wait(lambda: call(root)[0]["state"] == "idle")
+        assert sync_requests[-2:] == ["expired", None] and call(people)[0]["id"] == "c"
+        call(other + "/people", "PUT", {})
+        wait(lambda: call(other)[0]["state"] == "idle")
+        call(people, "DELETE")
+        assert not call(root) and call(other)[0]["records"] == 1
+        call(f"/admin/plugins/{two}/libraries/{a}", "PUT", {"enabled": False})
+        call(other, expect=404)
+        call(people, "PUT", {})
+        wait(lambda: call(root)[0]["state"] == "idle")
+        call(f"/admin/metadata-sources/{one}", "DELETE")
+        with sqlite3.connect(database) as db:
+            for table in ("sourceSync", "sourceRecords", "sourcePayloads", "sourceHashes"):
+                assert not db.execute("SELECT * FROM " + table).fetchall()
+
+
+def check_migration(directory, endpoint):
+    """Load the real HTTP lookup package and switch only after verified discovery."""
+    subprocess.run(["dotnet", "build", "plugins/HashLookup", "--nologo"], check=True)
+    media = directory / "media"
+    media.mkdir()
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS=str(Path("plugins/HashLookup/bin/Debug/net10.0").resolve()), PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    legacy = "org.pacanido.hash-lookup"
+    with running(env) as call:
+        library = call("/admin/libraries", "POST", {"name": "Migration", "folders": [str(media)]})["id"]
+        call(f"/admin/plugins/{legacy}", "PATCH", {"settings": {"urlTemplate": endpoint + "/lookup/{oshash}", "apiKey": keys["two"]}})
+        call(f"/admin/plugins/{legacy}/libraries/{library}", "PUT", {"enabled": True})
+        original = next(p for p in call("/admin/plugins")["plugins"] if p["id"] == legacy)
+        assert original["status"] == "running" and original["migration"]["endpoint"] == endpoint + "/"
+        call("/admin/metadata-sources/migrate", "POST", {"endpoint": endpoint + "/"}, 400)
+        assert next(p for p in call("/admin/plugins")["plugins"] if p["id"] == legacy)["libraries"] == [library]
+        target = call("/admin/metadata-sources/migrate", "POST", {"endpoint": endpoint + "/", "apiKey": keys["one"]})["id"]
+    with running(env) as call:
+        state = {p["id"]: p for p in call("/admin/plugins")["plugins"]}
+        assert not state[legacy]["enabled"] and not state[legacy]["libraries"]
+        assert state[target]["libraries"] == [library] and state[target]["enabled"] and not state[target]["autoApply"]
+        assert state[target]["connection"]["restrictHash"] == "oshash"
+
+
+with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Service) as service:
+    threading.Thread(target=service.serve_forever, daemon=True).start()
+    try:
+        base_url = f"http://127.0.0.1:{service.server_port}"
+        with tempfile.TemporaryDirectory() as editor_dir:
+            check_editor(Path(editor_dir).resolve())
+        with tempfile.TemporaryDirectory() as sync_dir:
+            check_sync(Path(sync_dir).resolve(), base_url + "/sync")
+        check(Path(temp).resolve(), base_url + "/test")
+        with tempfile.TemporaryDirectory() as modules:
+            check_modules(Path(modules).resolve(), base_url)
+        with tempfile.TemporaryDirectory() as migration:
+            check_migration(Path(migration).resolve(), base_url + "/test")
+    finally:
+        service.shutdown()
+print("Metadata source integration passed.")

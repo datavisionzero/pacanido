@@ -82,7 +82,7 @@ function FileNameSettings({lib,state,plugin,api,run,reload}){
 }
 
 function GenericSettings({lib,plugin,api,run,reload}){
-  if(!plugin.settings.length)return <p className="hint">This plugin has no settings for individual libraries.</p>;
+  if(!plugin.settings.length)return <p className="hint">This source has no settings for individual libraries.</p>;
   return <form onSubmit={onSubmit(form=>{
     const settings={};
     for(const s of plugin.settings){
@@ -101,20 +101,22 @@ export function LibraryPlugins({lib,state,api,run,report}){
   const [data,setData]=useState(null);
   async function load(){try{setData(await api('libraries/'+lib.id+'/plugins'));}catch(e){report(e.message,'error');}}
   useEffect(()=>{load();},[lib.id]);
-  if(!data)return <p>Loading plugins …</p>;
+  if(!data)return <p>Loading metadata sources …</p>;
   const enabled=data.plugins.filter(p=>p.enabled&&p.id!==FILENAMES);
   const filenames=data.plugins.find(p=>p.id===FILENAMES);
   const available=data.plugins.filter(p=>!p.enabled&&p.id!==FILENAMES);
   const order=ids=>run(async()=>{await api('libraries/'+lib.id+'/plugins/order','PUT',{plugins:ids});await load();},'Order saved.');
-  const toggle=(p,on)=>run(async()=>{await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on});await load();},on?p.name+' enabled.':p.name+' disabled.');
+  const toggle=(p,on)=>run(async()=>{
+    if(!on&&p.remote&&!confirm('Disable '+p.name+' and clear its local reference catalog for this library?'))return;
+    await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on});await load();},on?p.name+' enabled.':p.name+' disabled.');
   const move=(index,step)=>{const ids=enabled.map(p=>p.id);const [item]=ids.splice(index,1);ids.splice(index+step,0,item);order(ids);};
-  const owners=[...enabled,...(filenames?.enabled?[filenames]:[])];
+  const owners=[...enabled.filter(p=>p.matches),...(filenames?.enabled?[filenames]:[])];
   return <>
-    <section className="group"><h2>Plugins in order of priority</h2>
-      <p className="hint">Each video belongs to exactly one plugin or API key. A plugin takes over the videos of plugins below it when it recognizes one of their files. Videos of plugins above it, of API keys and locked videos wait as suggestions.</p>
+    <section className="group"><h2>Sources in order of priority</h2>
+      <p className="hint">Higher-priority sources can replace metadata from lower-priority sources. Locked videos and videos owned by an API key require review.</p>
       {enabled.length||filenames?.enabled?<ul className="cards">
         {enabled.map((p,i)=><li key={p.id}><div className="card-main"><strong>{i+1}. {p.name}</strong>
-          {!p.running&&<Badge tone="warn">Not running</Badge>}{!p.supported&&<Badge tone="warn">Profile not supported</Badge>}
+          {!p.matches&&<Badge>Reference only</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}{!p.supported&&<Badge tone="warn">Profile not supported</Badge>}
           <small>{plural(p.ownedVideos,'video','videos')} owned</small>
           <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details></div>
           <div className="actions">
@@ -122,27 +124,27 @@ export function LibraryPlugins({lib,state,api,run,report}){
             <Action type="button" icon="next" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
             <Button icon="power" label="Disable" onClick={()=>toggle(p,false)}/></div></li>)}
         {filenames?.enabled&&<li><div className="card-main"><strong>{enabled.length+1}. {filenames.name}</strong><Badge>Built in · always last</Badge>
-          <small>{plural(filenames.ownedVideos,'video','videos')} owned. Waits until the plugins above have answered for each file.</small></div>
+          <small>{plural(filenames.ownedVideos,'video','videos')} owned. Waits until the sources above have answered for each file.</small></div>
           <div className="actions"><Button icon="power" label="Disable" onClick={()=>toggle(filenames,false)}/></div></li>}
-      </ul>:<p className="empty">No plugin is enabled. Discovered files stay unassigned until a plugin or an API key assigns them.</p>}
+      </ul>:<p className="empty">No source is enabled. You can still assign files in the editor.</p>}
     </section>
     {filenames&&<section className="group"><h2>{filenames.name}</h2>
-      <p className="hint">Creates a video for every file that no other plugin recognizes, from its folder and file names. It writes standard fields only and suits every profile.</p>
+      <p className="hint">Creates a video for every file that no other source recognizes, from its folder and file names. It writes standard fields only and suits every profile.</p>
       <FileNameSettings key={JSON.stringify(filenames.settings)+filenames.enabled} lib={lib} state={state} plugin={filenames} api={api} run={run} reload={load}/>
     </section>}
-    <section className="group"><h2>Available plugins</h2>
+    <section className="group"><h2>Available sources</h2><p><a href="#plugins">Connect an API source or install a plugin</a></p>
       {available.length?<ul className="cards">{available.map(p=><li key={p.id}><div className="card-main"><strong>{p.name}</strong>
-        {!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}</div>
+        {!p.matches&&<Badge>Reference only</Badge>}{!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}</div>
         <div className="actions"><Button icon="add" label="Enable" disabled={!p.supported} onClick={()=>toggle(p,true)}/></div></li>)}</ul>:
-        <p className="empty">All installed plugins are enabled. Install more under <a href="#plugins/catalog">Plugins</a>.</p>}
+        <p className="empty">All available sources are enabled.</p>}
     </section>
     <section className="group"><h2>Videos without an owner</h2>
       <p>{plural(data.unowned,'video has','videos have')} no owner{data.locked>0&&<> · {plural(data.locked,'video is','videos are')} locked</>}.
-        Videos lose their owner when its plugin is removed or its API key is disabled. Any plugin except the file name plugin takes them over when it recognizes them.</p>
-      {data.handovers.length>0&&<ul className="plain-list">{data.handovers.map(h=><li key={h.plugin+h.state}>{plural(h.n,'video','videos')} handed to {data.plugins.find(p=>p.id===h.plugin)?.name||h.plugin}: {h.state==='none'?'not recognized, left as they are':'waiting for the plugin'}</li>)}</ul>}
+        Videos lose their owner when their source is removed or their API key is disabled. Any source except the file name plugin takes them over when it recognizes them.</p>
+      {data.handovers.length>0&&<ul className="plain-list">{data.handovers.map(h=><li key={h.plugin+h.state}>{plural(h.n,'video','videos')} handed to {data.plugins.find(p=>p.id===h.plugin)?.name||h.plugin}: {h.state==='none'?'not recognized, left as they are':'waiting for the source'}</li>)}</ul>}
       {data.unowned>0&&owners.length>0&&<form onSubmit={onSubmit(form=>run(async()=>{
         const result=await api('libraries/'+lib.id+'/handover','POST',{plugin:form.get('plugin'),unowned:true});await load();
-        report(plural(result.count,'video was','videos were')+' handed over. The plugin replaces their metadata with its next result.');
+        report(plural(result.count,'video was','videos were')+' handed over. The source replaces their metadata with its next result.');
       },''))}>
         <label>Hand all videos without an owner to<select name="plugin">{owners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <Button icon="next" label="Hand over"/></form>}

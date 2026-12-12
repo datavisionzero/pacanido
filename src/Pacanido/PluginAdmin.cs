@@ -40,9 +40,8 @@ static class PluginAdmin
         return result;
     }
 
-    static object Describe(PluginHost host, SqliteConnection db, string id)
+    static object Describe(SqliteConnection db, string id, LoadedPlugin? plugin)
     {
-        var plugin = host.Find(id);
         var row = db.Rows("SELECT * FROM plugins WHERE id=$id", ("id", id)).FirstOrDefault();
         var pending = PluginPackages.PendingManifest(id);
         var manifest = plugin?.Manifest ?? pending!;
@@ -56,6 +55,9 @@ static class PluginAdmin
         {
             id,
             name = manifest.Name,
+            connection = plugin?.Source,
+            retryAt = plugin?.Matchers.FirstOrDefault() is MetadataSource.Matcher matcher && matcher.RetryAt > Scanner.Now ? (long?)matcher.RetryAt : null,
+            migration = id == LegacyLookup.Id && plugin != null ? LegacyLookup.Read(db) : null,
             version = plugin?.Manifest.Version,
             pendingVersion = pending?.Version,
             removalPending = PluginPackages.RemovalPending(id),
@@ -81,6 +83,7 @@ static class PluginAdmin
                 isSet = values.ContainsKey(s.Key)
             }).ToArray() ?? [],
             libraries = row == null ? [] : db.Rows("SELECT library FROM libraryPlugins WHERE plugin=$id", ("id", id)).Select(r => (string)r["library"]!).ToArray(),
+            hasCache = plugin?.Source != null && db.Rows("SELECT 1 FROM sourceSync WHERE plugin=$id LIMIT 1", ("id", id)).Count > 0,
             builtin = plugin?.Builtin ?? false,
             profiles = manifest.Profiles,
             profileErrors = plugin?.ProfileErrors.ToArray() ?? [],
@@ -152,30 +155,78 @@ static class PluginAdmin
             db.Run("DELETE FROM libraryPlugins WHERE plugin=$id AND library=$lib; DELETE FROM providerAccess WHERE provider=$p AND library=$lib", ("id", plugin.Id), ("p", provider), ("lib", library));
             return;
         }
-        if (!plugin.Manifest.Supports((string?)profile))
-            throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the library's profile " + profile + ".");
+        if (!plugin.SupportsProfile(db, (string)profile))
+            throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the current revision of the library's profile " + profile + ".");
         // A new plugin ranks after the plugins already enabled; the file name plugin always ranks last.
         db.Run("""
             INSERT INTO libraryPlugins(library,plugin,priority) SELECT $lib,$id,CASE WHEN $builtin THEN $last ELSE coalesce((SELECT max(priority) FROM libraryPlugins WHERE library=$lib AND priority<$last),0)+1 END
             WHERE NOT EXISTS(SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id);
-            INSERT INTO providerAccess VALUES($p,$lib,1) ON CONFLICT DO UPDATE SET writable=1
-            """, ("lib", library), ("id", plugin.Id), ("p", provider), ("builtin", plugin.Builtin), ("last", FileNames.LastPriority));
+            INSERT INTO providerAccess VALUES($p,$lib,$write) ON CONFLICT DO UPDATE SET writable=excluded.writable
+            """, ("lib", library), ("id", plugin.Id), ("p", provider), ("builtin", plugin.Builtin), ("last", FileNames.LastPriority),
+            ("write", plugin.Source?.Capabilities.HasLookup ?? true));
     }
 
     public static void Map(WebApplication app, Database store)
     {
         var host = app.Services.GetRequiredService<PluginHost>();
         string Admin(HttpContext ctx) { using var db = store.Open(); return Access.User(ctx, db, true); }
+        app.MapPost("/admin/metadata-sources", async (HttpContext ctx, AddSource body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            if (host.SafeMode) throw new ApiError(409, "safe_mode", "Restart without safe mode to connect a metadata source.");
+            if (body.Name?.Trim().Length > 100) throw new ApiError(400, "invalid_field", "Use a name of up to 100 characters.", "name");
+            var key = string.IsNullOrEmpty(body.ApiKey) ? null : body.ApiKey;
+            var source = await MetadataSource.Discover(host.Http, body.Endpoint?.Trim(), key, cancel);
+            var name = string.IsNullOrWhiteSpace(body.Name) ? source.Capabilities.Name : body.Name.Trim();
+            var plugin = host.AddSource(source, name, key, body.Libraries ?? [], body.AutoApply);
+            PluginRunner.Wake();
+            return new { plugin.Id, name, connection = source };
+        });
+        app.MapPost("/admin/metadata-sources/{id}/refresh", async (HttpContext ctx, string id, RefreshSourceInput body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            var result = await host.RefreshSource(id, body.ApiKey, body.AutoApply, cancel);
+            PluginRunner.Wake();
+            return result;
+        });
+        app.MapPost("/admin/metadata-sources/{id}/preview", async (HttpContext ctx, string id, SourceQuery body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            var source = host.Find(id)?.Source ?? throw new ApiError(404, "unknown_source", "Metadata source was not found.");
+            if (!host.Enabled(id)) throw new ApiError(409, "source_disabled", "Enable the source to preview its catalog.");
+            return await source.Preview(host, id, body, cancel);
+        });
+        app.MapPost("/admin/metadata-sources/migrate", async (HttpContext ctx, MigrateLookupInput body, CancellationToken cancel) =>
+        {
+            Admin(ctx);
+            LegacyLookup legacy;
+            using (var db = store.Open())
+                legacy = host.Find(LegacyLookup.Id) != null && LegacyLookup.Read(db) is { } config && body.Endpoint == config.Endpoint
+                    ? config : throw LegacyLookup.Changed();
+            var key = string.IsNullOrEmpty(body.ApiKey) ? null : body.ApiKey;
+            var remote = (await MetadataSource.Discover(host.Http, legacy.Endpoint, key, cancel)).Restrict(legacy.Algorithm);
+            var plugin = host.AddSource(remote, remote.Capabilities.Name, key, [], false, legacy);
+            PluginRunner.Wake();
+            return new { plugin.Id };
+        });
+        app.MapDelete("/admin/metadata-sources/{id}", (HttpContext ctx, string id) =>
+        {
+            Admin(ctx);
+            host.RemoveSource(id);
+            PluginRunner.Wake();
+            return Results.NoContent();
+        });
         app.MapGet("/admin/plugins", (HttpContext ctx) =>
         {
             Admin(ctx);
             using var db = store.Open();
-            var ids = host.Plugins.Select(p => p.Id).Union(PluginPackages.PendingIds()).Order().ToArray();
+            var snapshot = host.Plugins.ToDictionary(p => p.Id);
+            var ids = snapshot.Keys.Union(PluginPackages.PendingIds()).Order().ToArray();
             return new
             {
                 safeMode = host.SafeMode,
                 restartRequired = RestartRequired(host, db),
-                plugins = ids.Select(id => Describe(host, db, id)).ToArray(),
+                plugins = ids.Select(id => Describe(db, id, snapshot.GetValueOrDefault(id))).ToArray(),
                 repositories = Repositories(db),
                 suggestions = db.Rows("SELECT count(*) AS n FROM pluginMatches WHERE state='suggested'")[0]["n"]
             };
@@ -274,6 +325,7 @@ static class PluginAdmin
         {
             Admin(ctx);
             if (!PluginManifest.ValidId(id)) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
+            if (host.Find(id)?.Source != null) throw new ApiError(409, "metadata_source", "Remove this connection under Metadata sources.");
             if (host.Find(id)?.Builtin == true) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server. Disable it for individual libraries instead.");
             if (host.Find(id) == null && PluginPackages.PendingManifest(id) == null) throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             PluginPackages.ScheduleRemoval(id);
@@ -282,15 +334,19 @@ static class PluginAdmin
         app.MapPatch("/admin/plugins/{id}", (HttpContext ctx, string id, PluginInput body) =>
         {
             Admin(ctx);
-            var manifest = host.Find(id)?.Manifest ?? throw new ApiError(404, "unknown_plugin", "Restart the server to finish installing the plugin.");
-            if (host.Find(id)!.Builtin && body.Enabled == false) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server. Disable it for individual libraries instead.");
             using var db = store.Open();
             using var tx = db.BeginTransaction();
+            var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Restart the server to finish installing the plugin.");
+            var manifest = plugin.Manifest;
+            if (plugin.Builtin && body.Enabled == false) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server. Disable it for individual libraries instead.");
             PluginHost.Register(db, manifest);
             if (body.Settings != null)
             {
                 var stored = JsonNode.Parse((string)db.Rows("SELECT settings FROM plugins WHERE id=$id", ("id", id))[0]["settings"]!)!.AsObject();
-                db.Run("UPDATE plugins SET settings=$s WHERE id=$id", ("s", MergeSettings(SettingsOf(host, id), stored, body.Settings).ToJsonString()), ("id", id));
+                var merged = MergeSettings(SettingsOf(host, id), stored, body.Settings);
+                if (plugin.Source != null && !JsonNode.DeepEquals(stored, merged))
+                    throw new ApiError(400, "verification_required", "Use the connection check to verify a new API key before saving.");
+                db.Run("UPDATE plugins SET settings=$s WHERE id=$id", ("s", merged.ToJsonString()), ("id", id));
             }
             if (body.AutoApply != null) db.Run("UPDATE plugins SET autoApply=$v WHERE id=$id", ("v", body.AutoApply), ("id", id));
             // Enabling clears an automatic stop; failed files get another attempt.
@@ -304,9 +360,9 @@ static class PluginAdmin
         app.MapPut("/admin/plugins/{id}/libraries/{library}", (HttpContext ctx, string id, string library, Grant body) =>
         {
             Admin(ctx);
-            var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             using var db = store.Open();
             using var tx = db.BeginTransaction();
+            var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
             EnableForLibrary(db, plugin, library, body.Enabled);
             tx.Commit();
             PluginRunner.Wake();
@@ -376,8 +432,8 @@ static class PluginAdmin
                 var values = row == null ? new JsonObject() : JsonNode.Parse((string)row["settings"]!)!.AsObject();
                 return new
                 {
-                    id = p.Id, name = p.Manifest.Name, builtin = p.Builtin, enabled = row != null, priority = (long?)row?["priority"],
-                    supported = p.Manifest.Supports(profile), matches = p.Matchers.Length > 0 || !p.Loaded,
+                    id = p.Id, name = p.Manifest.Name, builtin = p.Builtin, remote = p.Source != null, enabled = row != null, priority = (long?)row?["priority"],
+                    supported = p.SupportsProfile(db, profile), matches = p.Matchers.Length > 0 || !p.Loaded,
                     running = p.Loaded && host.Enabled(p.Id), ownedVideos = owned.GetValueOrDefault(p.ProviderId),
                     settings = p.Builtin ? (JsonNode)values : JsonSerializer.SerializeToNode((p.Manifest.LibrarySettings ?? []).Select(s => new
                     {
@@ -447,3 +503,5 @@ record PluginOrder(string[] Plugins);
 record InstallInput(string Repository, string Id, string? Version = null);
 record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null);
 record SuggestionInput(bool Accept);
+record RefreshSourceInput(string? ApiKey = null, bool? AutoApply = null);
+record MigrateLookupInput(string Endpoint, string? ApiKey = null);

@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 15;
+    public const int SchemaVersion = 18;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -145,8 +145,36 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
             CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
                 autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT);
+            CREATE TABLE IF NOT EXISTS metadataSources(plugin TEXT PRIMARY KEY REFERENCES plugins ON DELETE CASCADE,connection TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
                 priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(library,plugin));
+            -- Provenance outlives cached pages, library grants and removal of the remote service.
+            CREATE TABLE IF NOT EXISTS sourceLinks(
+                library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,kind TEXT NOT NULL,remoteId TEXT NOT NULL,
+                sourceName TEXT NOT NULL,record TEXT REFERENCES records ON DELETE CASCADE,video TEXT REFERENCES videos ON DELETE CASCADE,
+                CHECK ((record IS NULL) <> (video IS NULL)),PRIMARY KEY(library,plugin,kind,remoteId));
+            CREATE INDEX IF NOT EXISTS sourceLinkedRecord ON sourceLinks(record);
+            CREATE INDEX IF NOT EXISTS sourceLinkedVideo ON sourceLinks(video);
+            CREATE TABLE IF NOT EXISTS sourceSync(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,plugin TEXT NOT NULL REFERENCES metadataSources ON DELETE CASCADE,
+                collection TEXT NOT NULL,images INTEGER NOT NULL,intervalHours INTEGER NOT NULL,state TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 0,checkpoint TEXT,cursor TEXT,processed INTEGER NOT NULL DEFAULT 0,
+                completedAt INTEGER,due INTEGER,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,recovering INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(library,plugin,collection),FOREIGN KEY(library,plugin) REFERENCES libraryPlugins ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS sourceRecords(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER NOT NULL REFERENCES sourceSync ON DELETE CASCADE,
+                pending INTEGER NOT NULL,remoteId TEXT NOT NULL,name TEXT COLLATE NOCASE,externalId1 TEXT,externalId2 TEXT,
+                bytes INTEGER NOT NULL,mime TEXT,UNIQUE(job,pending,remoteId));
+            CREATE TABLE IF NOT EXISTS sourcePayloads(
+                record INTEGER PRIMARY KEY REFERENCES sourceRecords ON DELETE CASCADE,payload TEXT NOT NULL,image BLOB);
+            CREATE INDEX IF NOT EXISTS sourceNames ON sourceRecords(job,pending,name,remoteId);
+            CREATE INDEX IF NOT EXISTS sourceExternal1 ON sourceRecords(job,pending,externalId1) WHERE externalId1 IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS sourceExternal2 ON sourceRecords(job,pending,externalId2) WHERE externalId2 IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS sourceSizes ON sourceRecords(job,pending,bytes);
+            CREATE TABLE IF NOT EXISTS sourceHashes(
+                record INTEGER NOT NULL REFERENCES sourceRecords ON DELETE CASCADE,version TEXT NOT NULL,algorithm TEXT NOT NULL,
+                value TEXT NOT NULL,PRIMARY KEY(record,version,algorithm));
+            CREATE INDEX IF NOT EXISTS sourceHashLookup ON sourceHashes(value,algorithm,record);
             CREATE TABLE IF NOT EXISTS handovers(video TEXT PRIMARY KEY REFERENCES videos ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
                 state TEXT NOT NULL,at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pluginMatches(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,

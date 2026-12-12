@@ -15,9 +15,25 @@ External applications use two APIs that share the same library metadata model.
 
 An API key identifies the external application making a request. The library's profile, which the administrator selects, identifies the metadata standard that all submissions follow. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
 
-Plugins are the main way metadata enters a library. A plugin is a .NET assembly that an administrator installs from a catalog of free plugins or as a package file. It can identify files by asking external services, for example about their hashes, or by its own rules, and import the metadata it finds. It can also compute additional hashes, run scheduled tasks, add administration endpoints, and bring profiles. pacanido ships a built-in plugin that creates basic entries from folder and file names. Exact matches are imported automatically unless the administrator asks to confirm each one. See [PLUGINS.md](PLUGINS.md).
+### Metadata sources
 
-The open metadata management API complements plugins. An administrator creates a named API key, grants it libraries, and enters it in a compatible application. Plugins and API keys follow the same validation, revision, ownership, and synchronization rules. In this document, a *provider* is any source of shared metadata: a plugin or an application with an API key.
+An administrator adds an external metadata source by entering its base URL, an API key if required, and the libraries that may use it. pacanido discovers the service's protocol version, authentication, supported profiles and capabilities. The built-in client works without installing software or restarting the server. Two connections to the same service have separate identities, credentials, priorities, suggestions, error counts and synchronization positions.
+
+The [open metadata source protocol](contracts/metadata-source-v1.md) is the preferred integration for external catalogs. Services can implement it in any language. The protocol defines how to request data. The library profile defines what that data means. The contract, examples and compatibility tests should be usable independently of the server. [ROADMAP.md](ROADMAP.md) tracks which capabilities are available.
+
+Each library can choose how it uses a source.
+
+- **Remote matching.** Send supported file hashes individually or in batches. The administrator can review matches before import. File contents, names and directory paths stay local.
+- **Local matching.** Download a hash index and compare it on the server. Fetching a matching record can still disclose the selection to the service. A fully synchronized catalog allows offline matching.
+- **Catalog and editor.** Select which people, studios, categories, genres, tags, video sources, videos, versions, hashes and images to synchronize. Search the local catalog or query a service directly, even for an unrecognized file. A service can specialize in a single collection such as people.
+
+A synchronized catalog lives separately from library records. Administrators control the collections, update schedules and optional artwork for each source and library. A completed copy remains searchable offline while an update is in progress. Only complete updates become visible. Choosing a person in the editor creates or reuses a library record and links it to the video. Keep the source identity and stable external record ID so subsequent updates can be reviewed and namesakes remain distinct. Incremental synchronization must preserve manual corrections and existing links when a source changes or disappears.
+
+Plugins remain available for local files, additional hash algorithms, scheduled work, administration endpoints and integrations with proprietary services. The built-in folder and file name plugin provides the last fallback. Administrators can install trusted .NET packages from the [plugin catalog](PLUGINS.md). A separate adapter service can also translate a proprietary API into the open protocol.
+
+The existing metadata management API lets applications call pacanido with a named key and explicit library grants. For the source protocol, pacanido calls the external service with credentials issued by that service. All imports follow the same validation, revision, ownership and synchronization rules. A provider is a configured metadata source or an application with a pacanido API key.
+
+### Playback
 
 The MVP supports **Direct Play** for home streaming on a fast local network. After checking library access, pacanido serves the original video file over HTTP(S). Clients can use HTTP byte-range requests to seek within the file. The client player decodes the selected media tracks, so playback depends on its support for the file's container and codecs. Server-side transcoding is a lower priority.
 
@@ -41,7 +57,7 @@ If a URL expires during a pause, the authorized app can renew access and resume 
 
 ## Libraries and metadata
 
-An administrator creates a library with a server-wide unique display name and at least one media folder. Its stable `libraryId` preserves client references, playlists, grants, and file associations across renames. Discovery starts immediately, with technical analysis and default OSHash processing in the background. The administrator selects the library's profile when creating it. Plugins and API keys can be enabled for the library at any time.
+An administrator creates a library with a server-wide unique display name and at least one media folder. Its stable `libraryId` preserves client references, playlists, grants, and file associations across renames. Discovery starts immediately, with technical analysis and default OSHash processing in the background. The administrator selects the library's profile when creating it. Metadata sources and API keys can be enabled for the library at any time.
 
 New libraries are initially visible only in the administration app. The administrator grants access explicitly to users and providers for each library, even when libraries share a media folder.
 
@@ -81,7 +97,7 @@ The server keeps a catalog of profiles from three sources:
 
 A profile file contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the metadata management API reads them but cannot register or change them.
 
-Submissions do not name the profile. pacanido validates every write against the library's profile, for example that a coded field uses an active code. A plugin declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a plugin for a library only when it supports the library's profile.
+Submissions do not name the profile. pacanido validates every write against the library's profile, for example that a coded field uses an active code. A metadata source declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a source for a library only when it supports the library's profile.
 
 The administrator can change a library's profile as long as no record in the library uses a custom field, a coded field, or an external ID, because only these values depend on the profile's meanings. Titles, descriptions, dates, studios, tags, and the other standard fields keep their meaning under every profile, so a library filled only by the file name plugin remains free to change. When a change is blocked, the app reports how many records are affected.
 
@@ -99,23 +115,23 @@ Each library using the profile reports its new revision through its change curso
 
 ### Video ownership
 
-Exactly one provider is responsible for each video: a plugin or an application with an API key. pacanido records this owner with the video and returns it in both APIs. Only the owner writes the video's shared metadata, credits, associations, and preview images. Providers do not combine their fields on one video. People, studios, tags, and other shared records have no owner; any provider with write access to the library can edit them.
+A video has at most one owner. This can be a metadata source or an application with an API key. pacanido records this owner with the video and returns it in both APIs. Only the owner writes the video's shared metadata, credits, associations, and preview images. Providers do not combine their fields on one video. People, studios, tags, and other shared records have no owner; any provider with write access to the library can edit them.
 
-Each library lists its enabled plugins in an order of priority that the administrator sets. The built-in file name plugin always comes last. When a plugin finds metadata for a file, the outcome depends on where the file stands:
+Each library lists its enabled sources in an order of priority that the administrator sets. The built-in file name fallback always comes last. An API connection starts with manual review enabled. Probable matches always require confirmation. When automatic import is enabled for exact matches, the following ownership rules apply.
 
 | The file … | Outcome |
 | --- | --- |
-| belongs to no video | The plugin creates a video and becomes its owner. |
-| belongs to a video of a plugin with lower priority | The plugin takes over the video. |
-| belongs to a video of a plugin with the same or higher priority, of an API key, or to a locked video | The result waits as a suggestion. When the administrator applies it, the plugin takes over the video. |
+| belongs to no video | The source creates a video and becomes its owner. |
+| belongs to a video of a source with lower priority | The source takes over the video. |
+| belongs to a video of a source with the same or higher priority, of an API key, or to a locked video | The result waits as a suggestion. When the administrator applies it, the source takes over the video. |
 
-Plugins therefore check unassigned files and the files of videos owned by plugins with lower priority, once per file. When an administrator adds a lookup plugin to a library that the file name plugin has already filled, the lookup plugin takes over every video it recognizes. The others keep their basic entries.
+Sources therefore check unassigned files and the files of videos owned by sources with lower priority, once per file. When an administrator adds a lookup source to a library that the file name fallback has already filled, the lookup source takes over every video it recognizes. The others keep their basic entries.
 
 A takeover replaces the video's shared metadata with the new owner's document. Fields it leaves out are cleared. Its source, studios, genres, tags, categories, credits, and preview images replace the previous ones. The video keeps its ID, all its file versions, the images generated by the server, and all personal data: ratings, favorites, viewing history, resume positions, and playlist entries. Records created by the previous owner stay in the library and can be deleted once unreferenced. The new owner takes the video with all its versions. A version that belongs to another title can be released and is then matched again as an unassigned file.
 
 An owner can rewrite its videos at any time, for example during a scheduled refresh or after a file was renamed. An application with an API key writes only to videos it owns and to unassigned files. It takes over a video of another owner only when its request explicitly sets `takeover`.
 
-When the owning plugin is removed or the API key is revoked, its videos keep their metadata and have no owner. Any plugin except the file name plugin can take them over. The administrator can hand individual videos, or all videos without an owner in a library, to a plugin of the library, including the file name plugin. The plugin takes over a video with its next result for one of the video's files. If it finds nothing, the video stays as it is and the app reports this.
+When the owning source is removed or the API key is revoked, its videos keep their metadata and have no owner. Any source except the file name fallback can take them over. The administrator can hand individual videos, or all videos without an owner in a library, to a source of the library, including the file name fallback. The source takes over a video with its next result for one of the video's files. If it finds nothing, the video stays as it is and the app reports this.
 
 ### Locked videos
 
@@ -125,13 +141,13 @@ A locked video is never taken over automatically, and no provider can change it 
 
 ### Editing in the administration app
 
-The administration app has a Catalog page with a list for each kind of entry in a library: videos, files without a video, all files, people, studios, categories, genres, tags and sources. Files no plugin recognized are listed on their own, so they are not hidden. The video list can be searched and filtered by folder, owner, lock, availability and missing metadata such as a studio or tags. The administrator can select several videos and add, replace or remove their links, set their source, and lock or unlock them at once; like every administrator edit, such a change keeps the owners and locks the videos unless the administrator chooses otherwise. Selected records can be deleted together or merged into one of them, which takes over their videos, credits, studio owners and subcategories. Videos, files, people, studios, categories, genres, tags, and sources each have a read-only page. Editing is a separate page that the administrator opens deliberately.
+The administration app has a Catalog page with a list for each kind of entry in a library: videos, files without a video, all files, people, studios, categories, genres, tags and sources. Files no source recognized are listed on their own, so they are not hidden. The video list can be searched and filtered by folder, owner, lock, availability and missing metadata such as a studio or tags. The administrator can select several videos and add, replace or remove their links, set their source, and lock or unlock them at once; like every administrator edit, such a change keeps the owners and locks the videos unless the administrator chooses otherwise. Selected records can be deleted together or merged into one of them, which takes over their videos, credits, studio owners and subcategories. Videos, files, people, studios, categories, genres, tags, and sources each have a read-only page. Editing is a separate page that the administrator opens deliberately.
 
 The editor covers every field of a video, its links and credits, the cover among its existing preview images, and the version labels. Shared records are edited on their own pages, and a change applies to every video that uses them. Each save replaces the whole video or record and checks its revision. When someone else saved in the meantime, the app reports the conflict instead of overwriting it. An administrator's edit keeps the video's owner and locks the video unless the administrator clears the lock, so the owner does not overwrite the correction with its next result. The administrator can also create a video for a file without a video. Such a video has no owner. Uploading images is not part of the editor; duplicate records are merged from their list.
 
 ### Built-in file name plugin
 
-pacanido ships the plugin `org.pacanido.filenames`. It works like an installed plugin but cannot be removed, only disabled for a library. It creates a video for each file from its folder and file names, so that files no other plugin recognizes still appear in the catalog. It writes only standard fields and suits every profile.
+pacanido ships the plugin `org.pacanido.filenames`. It works like an installed plugin but cannot be removed, only disabled for a library. It creates a video for each file from its folder and file names, so that files no other source recognizes still appear in the catalog. It writes only standard fields and suits every profile.
 
 The administrator configures it for each library, with optional settings for individual media folders:
 
@@ -142,7 +158,7 @@ The administrator configures it for each library, with optional settings for ind
 | Further folders | Ignores folder levels that the template does not use, or adds them as tags. |
 | Versions | Combines files in one folder with the same cleaned title into one video. The removed markers, such as `1080p` or `Extended`, become the version labels. |
 
-Before it is enabled, the app previews the result for sample files of the library. For each file, the plugin waits until the library's other plugins have answered, so that recognized videos do not first appear under their file names.
+Before it is enabled, the app previews the result for sample files of the library. For each file, the plugin waits until the library's other sources have answered, so that recognized videos do not first appear under their file names.
 
 ### Retrying metadata creation
 

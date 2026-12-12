@@ -132,7 +132,7 @@ export function Credits({lib,profile,value,onChange,error}){
     return <fieldset key={role} className="credit-role"><legend>{name}</legend>
       {entries.length?<ol className="credit-list">{entries.map((entry,index)=><li key={entry.id||entry.ref}>
         <span className="credit-position" aria-hidden="true">{index+1}</span>
-        <span className="credit-name">{entry.name}{entry.isNew&&<Badge tone="accent">New</Badge>}</span>
+        <span className="credit-name">{entry.reference?entry.detail:entry.name}{entry.isNew&&<Badge tone="accent">New</Badge>}</span>
         <span className="credit-actions">
           <Action type="button" icon="up" label={'Move '+entry.name+' up'} disabled={index===0} onClick={()=>move(index,index-1)}/>
           <Action type="button" icon="down" label={'Move '+entry.name+' down'} disabled={index===entries.length-1} onClick={()=>move(index,index+1)}/>

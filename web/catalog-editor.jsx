@@ -1,3 +1,4 @@
+import {ReferencePanel} from './catalog-references.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {Badge,Button,Glyph} from './actions.jsx';
 import {request,flash,catalogHash,leaveEditor,schemas,linkKinds,roles,kinds,documented,toInput,fromInput,fileName,plural} from './catalog-model.jsx';
@@ -25,12 +26,14 @@ function compose(form,creating){
   const fields={};
   for(const def of schemas.videos){const value=fromInput(def,form.fields[def.key]);if(value!==undefined)fields[def.key]=value;}
   const source=form.source[0];
-  if(source?.id)fields.sourceId=source.id;
+  if(source?.id&&!source.reference)fields.sourceId=source.id;
   const body={fields,locked:form.locked,associations:[]},targets=[];
+  if(form.videoReference)body.videoReference=form.videoReference;
+  if(source?.reference)body.sourceReference=source.reference;
   if(source?.isNew)body.newSource=source.name;
-  for(const kind of linkKinds)for(const e of form.links[kind]){body.associations.push(e.id?{recordId:e.id}:{kind,name:e.name});targets.push(kind);}
+  for(const kind of linkKinds)for(const e of form.links[kind]){body.associations.push(e.reference?{kind,reference:e.reference}:e.id?{recordId:e.id}:{kind,name:e.name});targets.push(kind);}
   for(const role of roles)form.credits[role].forEach((e,sortOrder)=>{
-    body.associations.push(e.id?{recordId:e.id,role,sortOrder}:{kind:'people',name:e.name,ref:e.ref,role,sortOrder});targets.push('credits');});
+    body.associations.push(e.reference?{kind:'people',reference:e.reference,role,sortOrder}:e.id?{recordId:e.id,role,sortOrder}:{kind:'people',name:e.name,ref:e.ref,role,sortOrder});targets.push('credits');});
   const versions=Object.entries(form.versions).map(([id,label])=>({id,versionLabel:label.trim()||null}));
   if(creating)body.files=versions;
   else{body.versions=versions;body.primaryPreviewImageId=form.cover;}
@@ -99,6 +102,7 @@ export function VideoEditor({lib,id,fileId}){
     const element=formElement.current;
     if(!element.checkValidity()){element.querySelector(':invalid')?.focus();element.reportValidity();return;}
     const {body,targets}=compose(form,creating);
+    if(creating)body.files[0].fileRevision=loaded.file.revision;
     setSaving(true);setProblem('');setErrors({});
     try{
       if(creating){
@@ -111,7 +115,7 @@ export function VideoEditor({lib,id,fileId}){
       flash(form.locked?'Changes saved. The video is locked.':'Changes saved.');exit();
     }catch(e){
       setSaving(false);
-      if(e.status===412){setConflict(true);window.scrollTo({top:0,behavior:'smooth'});return;}
+      if(e.status===412&&e.code==='stale_revision'){setConflict(true);window.scrollTo({top:0,behavior:'smooth'});return;}
       const target=place(e.field,targets,form);
       if(target){
         setErrors({[target]:e.message});setProblem('Check the marked field: '+e.message);
@@ -139,6 +143,8 @@ export function VideoEditor({lib,id,fileId}){
         <Button type="button" icon="save" label="Save mine anyway" onClick={()=>save(null,true)}/></div></div>}
     {problem&&<p className="notice error" role="alert">{problem}</p>}
 
+    <ReferencePanel key={generation} lib={libId} form={form} setForm={setForm} file={creating?loaded.file:null} videoId={id} profile={profile}/>
+    {form.videoOrigin&&<p className="callout">Draft from {form.videoOrigin} <Button type="button" icon="close" label="Remove source link" onClick={()=>setForm({...form,videoOrigin:null,videoReference:null})}/></p>}
     <Section id="edit-basics" title="Basics">
       {field(schemas.videos[0])}{field(schemas.videos[1])}
       <div className="field-grid">{field(schemas.videos[2])}{field(schemas.videos[3])}</div>

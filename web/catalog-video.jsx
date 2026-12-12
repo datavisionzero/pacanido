@@ -1,3 +1,4 @@
+import {Provenance} from './catalog-references.jsx';
 import React,{useEffect,useState} from 'react';
 import {Action,Badge,Button,Glyph,formatDate} from './actions.jsx';
 import {request,flash,takeFlash,catalogHash,listHash,openedFrom,schemas,linkKinds,roles,kinds,label,roleLabel,codeTable,codeMeaning,documented,externalSource,
@@ -74,6 +75,7 @@ export function VideoView({lib,id}){
       <div className="hero-body">
         <p className="eyebrow">Video</p>
         <h2 id="detail-title">{fields.title}</h2>
+        <Provenance lib={libId} kind="videos" id={id}/>
         <div className="detail-badges">
           <Badge tone={video.owner?'neutral':'warn'}>{video.owner?'Owner: '+video.owner.name+(video.owner.kind==='key'?' (API key)':''):'No owner'}</Badge>
           {video.locked&&<Badge tone="accent">Locked</Badge>}

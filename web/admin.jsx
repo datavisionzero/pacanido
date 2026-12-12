@@ -12,12 +12,12 @@ import {Plugins} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
 
-const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Plugins',system:'System'};
+const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
 const sections={
-  libraries:{overview:'Overview',plugins:'Plugins',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
+  libraries:{overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'Key'},
-  plugins:{installed:'Installed',catalog:'Catalog',suggestions:'Suggestions',profiles:'Profiles'},
+  plugins:{installed:'Sources',catalog:'Plugin catalog',suggestions:'Suggestions',profiles:'Profiles'},
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
 };
 const detailPages=new Set(['libraries','providers']);
@@ -164,7 +164,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Plugin':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -223,7 +223,7 @@ function Console(){
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
     if(page==='plugins')return view.pluginId?<><Notice notice={notice}/><div className="stack"><Plugins key={view.pluginId} id={view.pluginId} {...props}/></div></>:<>
-      <header className="page-heading"><h1>Plugins</h1></header>{tabsFor('#plugins',tab)}<Notice notice={notice}/>
+      <header className="page-heading"><h1>Metadata sources</h1></header>{tabsFor('#plugins',tab)}<Notice notice={notice}/>
       <div className="stack">{tab==='profiles'?<ProfileCatalog {...props}/>:<Plugins key={tab} tab={tab} {...props}/>}</div></>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>

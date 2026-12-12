@@ -29,7 +29,7 @@ export function AccessList({lib,state,save}) {
     const users=kind==='user', rows=users?state.users:state.providers, grants=users?state.userGrants:state.grants;
     return <section key={kind} className="group"><h2>{users?'Users':'API keys'}</h2>
       <p className="hint">{users?'Users with read access can browse and play this library. Administrators need a grant as well.':
-        'Scripts and agents with write access create videos and assign discovered files. Plugins are enabled on the Plugins tab.'}</p>
+        'Scripts and agents with write access create videos and assign discovered files. Connect services and enable plugins under Metadata sources.'}</p>
       {rows.length?<div className="access-list">{rows.map(row=>{
         const grant=grants.find(g=>g.id===row.id&&g.library===lib.id);
         return <AccessRow key={row.id} row={row} kind={kind} value={grant?(grant.writable?'write':'read'):'none'} save={save}/>;
@@ -69,8 +69,8 @@ export function Overview({state,lib}) {
       <div><dt>Catalog videos</dt><dd>{lib.videoCount}</dd></div>
     </dl>
     <p className="overview-links"><a href={"#catalog/"+lib.id}>Browse the catalog</a>{lib.discovered>lib.assigned&&<> · <a href={"#catalog/"+lib.id+"/unassigned"}>{lib.discovered-lib.assigned} without video</a></>}</p>
-    {lib.discovered>lib.assigned&&!lib.pluginCount&&<p className="callout">{lib.discovered-lib.assigned} discovered {lib.discovered-lib.assigned===1?'file is':'files are'} not assigned to a video yet. The file name plugin creates videos from folder and file names; other plugins and API keys add richer metadata. <a href={'#libraries/'+lib.id+'/plugins'}>Set up plugins</a></p>}
-    {lib.unowned>0&&<p className="hint">{lib.unowned} {lib.unowned===1?'video has':'videos have'} no owner. <a href={'#libraries/'+lib.id+'/plugins'}>Hand them to a plugin</a></p>}
+    {lib.discovered>lib.assigned&&!lib.pluginCount&&<p className="callout">{lib.discovered-lib.assigned} discovered {lib.discovered-lib.assigned===1?'file is':'files are'} not assigned to a video yet. The file name plugin creates videos from folder and file names; other sources and API keys add richer metadata. <a href={'#libraries/'+lib.id+'/plugins'}>Set up metadata sources</a></p>}
+    {lib.unowned>0&&<p className="hint">{lib.unowned} {lib.unowned===1?'video has':'videos have'} no owner. <a href={'#libraries/'+lib.id+'/plugins'}>Hand them to a source</a></p>}
     <section className="group"><div className="heading"><h2>Media folders</h2><a href={'#libraries/'+lib.id+'/folders'}>Manage folders</a></div>
       {folders.length?<ul className="cards">{folders.map(f=><li key={f.id}><strong className="path">{f.path}</strong>{folderStatus(f)}
         {f.lastSuccessfulScan>0&&<small>Last successful scan · {formatDate(f.lastSuccessfulScan)}</small>}</li>)}</ul>:

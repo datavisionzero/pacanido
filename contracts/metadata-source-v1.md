@@ -1,0 +1,161 @@
+# Metadata source API v1 draft
+
+An external metadata service implements discovery and at least one of hash lookup, catalog browsing, search or synchronization. A client such as pacanido connects to it. The [metadata management API](README.md) runs in the other direction and has separate credentials.
+
+The [OpenAPI 3.1 document](metadata-source-v1.json) references the shared [sidecar definitions](sidecar-v1.schema.json). Keep both JSON files in the same directory.
+
+## Transport and access
+
+The administrator supplies a base URL, for example `https://metadata.example/api/`. Append paths under this base, retaining any path prefix. A trailing slash on the base is optional. Use HTTPS. For local development pacanido also allows loopback HTTP. Credentials, query strings and fragments are excluded from the base URL. Clients do not follow redirects or share cookies between sources.
+
+Use UTF-8 JSON with case-sensitive member names. A public service accepts anonymous requests. A protected service requires `Authorization: Bearer <key>` on every operation, including discovery, and returns HTTP 401 or 403 for invalid credentials. Keys contain 1–4000 printable ASCII characters without spaces. Keep keys out of response bodies, URLs and logs.
+
+## Discover a service
+
+`GET v1/capabilities` returns HTTP 200 with a response of up to 64 KiB.
+
+```json
+{
+  "apiVersion": "1",
+  "name": "Signal archive",
+  "authentication": "none",
+  "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync"],
+  "maxBatchSize": 50,
+  "syncCollections": ["people", "studios", "videos"],
+  "collections": ["people", "studios"],
+  "hashAlgorithms": ["oshash", "sha256"],
+  "profiles": ["*"]
+}
+```
+
+Required fields are `apiVersion` (the string `"1"`), `name` (1–100 characters), `authentication` (`none` or `bearer`), `capabilities` and `profiles`. Unknown capabilities are ignored. A service can offer a single collection without any lookup support.
+
+| Capability | Additional fields | Operation |
+| --- | --- | --- |
+| `hashLookup` | `hashAlgorithms` including `oshash` or `sha256` | `POST v1/lookup` |
+| `batchLookup` | Requires `hashLookup` and `maxBatchSize` from 2 through 100 | `POST v1/lookup/batch` |
+| `catalog` | `collections` | `POST v1/catalog` |
+| `search` | `collections` | `POST v1/search` |
+| `sync` | `syncCollections` | `POST v1/sync` |
+| `artwork` | Opaque image IDs in records | `GET v1/artwork/{id}` |
+
+List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Imports use the current compatible local revision.
+
+Discovery is cached so the server can start offline. **Verify and refresh** checks access and refreshes the cache. A replacement key is verified before it is saved. Incompatible changes leave the last configuration intact. Deselect all libraries before switching a connection between catalog-only and hash lookup modes.
+
+## Look up one file
+
+`POST v1/lookup` takes a JSON object with the intersection of available and supported hashes. OSHash is 16 lowercase hexadecimal digits and SHA-256 is 64. If the intersection is empty the client skips the request. The client sends no paths, file names, media bytes, library IDs or user details.
+
+```json
+{"hashes":{"oshash":"e1cd9aff5da0dca5"}}
+```
+
+Return HTTP 404 for an unknown file. For a match return HTTP 200 with a response of up to 2 MiB.
+
+```json
+{
+  "confidence": "exact",
+  "note": "Known version of the sample clip",
+  "document": {
+    "schemaVersion": "1",
+    "video": {"id": "v1", "title": "Signal study"},
+    "people": [{"id": "p1", "name": "Signal operator"}],
+    "credits": [{"videoId": "v1", "personId": "p1", "role": "Director"}],
+    "studios": [{"id": "s1", "name": "Signal works"}],
+    "associatedIds": ["s1"],
+    "versions": [{"hashes": {"oshash": "e1cd9aff5da0dca5"}, "versionLabel": "320 px"}]
+  }
+}
+```
+
+- `confidence` is required. Use `exact` for a single certain identification and `probable` for a candidate that needs review. The optional `note` explains the match. The administrator decides whether to automatically import exact matches. Existing ownership, priority and lock rules apply.
+- The document uses the video, record and association fields of [sidecar v1](sidecar-v1.schema.json) with a lookup-specific envelope. Supply a title and exactly one version. Its nonempty `hashes` must be a subset of the submitted hashes with identical values. Omit file paths. The client discards any returned paths and binds the result to the file it queried.
+- Standard fields can omit profile ID and revision. Custom fields, codes and external IDs require an advertised `profileId` matching the library. The server validates imports against the library's current profile revision. A service cannot change a lock. The client ignores arbitrary asset URLs.
+
+## Look up a batch
+
+When both lookup modes are available the client uses `POST v1/lookup/batch`, even for a final batch of one. Send 1 through `maxBatchSize` items from one library, with a unique integer `id` from 0 to 99 for each item. IDs are local to the request. Limit request bodies to 64 KiB.
+
+```json
+{"items":[{"id":0,"hashes":{"oshash":"e1cd9aff5da0dca5"}},{"id":1,"hashes":{"oshash":"0000000000000000"}}]}
+```
+
+Return HTTP 200 with up to 8 MiB. Include one result per submitted ID in any order. A `match` carries a complete single-file response. Use `missing` for unknown hashes, `retry` for a temporary failure and `error` for a permanent item failure. The client treats duplicate and missing IDs as errors for the affected items.
+
+```json
+{"results":[{"id":1,"status":"missing"},{"id":0,"status":"match","match":{"confidence":"exact","document":{"schemaVersion":"1","video":{"id":"signal","title":"Signal study"},"versions":[{"hashes":{"oshash":"e1cd9aff5da0dca5"}}]}}}]}
+```
+
+### Failure handling
+
+JSON requests have a 20-second deadline. For lookup transport failures, HTTP 429, 502, 503 or 504 and item status `retry`, pacanido defers that connection without blocking other sources. It waits at least two seconds and then four seconds before the third and final attempt. A longer `Retry-After` delay or HTTP date takes precedence up to 24 hours. Successful items, including misses, leave the queue immediately. Other HTTP statuses, malformed JSON and incompatible responses fail without automatic retries. HTTP error bodies are discarded. Five consecutive fully failed lookup requests after retries stop that connection. Retry timing is held in memory. Completed results survive restarts.
+
+## Browse and search
+
+Collections currently supported are `people`, `studios`, `categories`, `genres`, `tags`, `sources` and `videos`. For `POST v1/catalog` supply `collection` and a `limit` from 1 to 100. For `POST v1/search` also supply a nonempty `query` of up to 200 characters. Both operations accept an optional opaque `cursor` of up to 1024 characters. Repeat the original selection and query with the returned cursor to get the next page.
+
+```json
+{"collection":"people","limit":20,"query":"Signal"}
+```
+
+Return HTTP 200 with up to 2 MiB. Named records follow the matching sidecar definition. Video items use the same video document as synchronization, including stable version IDs. Give each record a stable ID within its collection and source. IDs contain 1–200 characters. Return at most the requested number of records and omit `nextCursor` on the last page.
+
+```json
+{"items":[{"id":"p1","name":"Signal operator","portrait":"operator"}]}
+```
+
+The administration preview reads live pages. It never writes these records to the library.
+
+## Synchronize a collection
+
+Advertise `sync` and the supported `syncCollections`. This list is independent of live browsing. It accepts any of the collections above. A service may offer sync alone. Send `POST v1/sync` with one collection, an optional opaque cursor and a limit of 1–100. The first request omits the cursor.
+
+```json
+{"collection":"people","limit":1}
+```
+
+Return HTTP 200 with up to 8 MiB. A snapshot represents one consistent revision. Pin it until its final page, even if the collection changes in the meantime. Subsequent requests echo the returned `nextCursor`. Use a new cursor on each nonempty intermediate page. On the final page return only a `checkpoint` in place of the cursor. Both kinds of token are nonempty strings of at most 1024 characters, scoped to the collection and authorized dataset. Replaying a request must be safe.
+
+```json
+{"mode":"snapshot","items":[{"id":"p1","name":"Signal operator","portrait":"operator"}],"deleted":[],"nextCursor":"people-rev1-1"}
+```
+
+```json
+{"mode":"snapshot","items":[{"id":"p2","name":"Archive curator"}],"deleted":[],"checkpoint":"people-rev1"}
+```
+
+Start the next update with the previous checkpoint as `cursor`. Return `changes` covering all changes since that revision up to a new consistent checkpoint. Supply complete replacements and deleted record IDs. The last page may be empty and its checkpoint may be unchanged. The following example illustrates a later revision.
+
+```json
+{"mode":"changes","items":[{"id":"p1","name":"Operator"}],"deleted":["p2"],"checkpoint":"people-rev2"}
+```
+
+- Always include both arrays. Together they contain at most `limit` entries per page. Snapshots have no deletions. Each ID appears at most once across the entire snapshot or change set, including deletions. IDs are case-sensitive, stable, nonblank, at most 200 characters and free of control characters. Never reuse an ID for a different entity.
+- Named records use the same sidecar definitions as live browsing. Each video item uses the lookup `document` shape with 1–100 versions, each carrying a stable `id` unique within the video and nonempty `hashes`. Use lowercase OSHash or SHA-256 values. Omit local paths. A video replacement includes all remaining versions. A deleted video removes all its versions and hashes. Return a change when an associated image changes.
+- For an expired or unknown cursor return HTTP 410. The client discards unfinished pages and retries once from an empty cursor. A second expiry in that run reports an error. Transient failures use the lookup backoff, persisted per collection. A scheduled or manual retry continues from the last committed page. Request a fresh snapshot to discard unfinished work explicitly.
+- pacanido publishes pages together at the final checkpoint. The last complete local copy remains searchable while a new one is pending or paused. A sync request contains no library identifiers, file hashes or search terms. Optional local artwork uses the person portrait or the primary video preview (first preview if unspecified), up to 4 MiB each and eight records per page. Missing images do not block updates.
+
+## Artwork
+
+When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in each person's `portrait` or each preview image's `path`. The client requests only the configured base URL plus `v1/artwork/{id}` using the connection's credential. It ignores remote path components, redirects and third-party URLs. Return HTTP 200 with JPEG, PNG or static WebP and the corresponding image content type, or HTTP 404. The client fetches up to eight distinct IDs when applying a match, with a ten-second timeout per request, 16 MiB per file and 32 MiB of retained artwork per match. A missing or invalid image leaves the metadata import usable.
+
+## Implement and test a service
+
+Run `python3 examples/metadata-source/service.py` from the repository root and connect to `http://127.0.0.1:8787/` from a server on the same host. The example uses only the Python standard library and the [Signal fixture](../examples/metadata-source/fixture.json). Set `METADATA_SOURCE_KEY` to require Bearer access. Loopback refers to the client's own network namespace, including when running under Docker.
+
+With `jsonschema`, `referencing` and `openapi-spec-validator` installed, run the following checks.
+
+```sh
+python3 -m openapi_spec_validator contracts/metadata-source-v1.json
+python3 tests/metadata-source-contract.py
+python3 tests/metadata-source-contract.py --url http://127.0.0.1:8787/
+```
+
+The default suite checks this guide and starts the example in public and protected modes. With `--url` it tests the advertised modules of another implementation serving the same fixture. Set the key in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
+
+## Compatibility and releases
+
+The protocol is versioned independently of the server. Draft revisions carry a prerelease suffix. Publish the guide, OpenAPI file, referenced sidecar schema, fixtures, example and passing conformance tests together. Add optional fields and opt-in capabilities in minor releases. Reserve patch releases for compatible clarifications and fixes. Clients ignore unknown optional fields. Announce deprecations in the guide and release notes, maintain the old operation through its major version and introduce incompatible changes under a new major path. Keep the existing single-file operation available to v1 clients.
+
+See the [roadmap](../ROADMAP.md) for subsequent modules.

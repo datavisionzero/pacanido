@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.20 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.21 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.20) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.21) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.20
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.20 pacanido:0.1.0-rc.20
+docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.21
+docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.21 pacanido:0.1.0-rc.21
 docker compose up --no-build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
@@ -20,7 +20,7 @@ docker compose up --build -d
 docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
 
-Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Plugins** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
+Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata sources** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
 
 The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose binds the HTTP port to loopback by default. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
 
@@ -65,7 +65,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.20 .
+docker build -t pacanido:0.1.0-rc.21 .
 sh tests/docker-playback.sh
 ```
 
@@ -109,9 +109,27 @@ Every video belongs to one plugin or API key, which alone changes it unless anot
 
 Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. Use `examples/import-sidecar.py` to stage the assets, match the files by OSHash and validate an import. Pass `--bindings` for explicit reuse or update decisions and `--commit` to apply a plan. The destination library must already have the matching profile.
 
+## Metadata sources
+
+Open **Metadata sources → Sources → Add an API source** and enter a compatible service's base URL, optional key and libraries. Each connection is independent and starts immediately. Choose its priority under **Metadata sources** in each library. Services with hash lookup receive supported file hashes, in batches when available. Catalog-only services receive no file hashes. Review matches under **Suggestions** or opt into automatic imports for exact matches. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
+
+Open a connection to verify its credentials, refresh capabilities or preview available records. **Catalog preview** sends search terms to the service and leaves your library unchanged.
+
+For a service advertising `sync`, choose a library and collection under **Local reference catalog**. Select manual, hourly, daily or weekly updates and choose **Save and sync now**. Repeat for each collection you want. People and videos can include portraits and covers if the service supports artwork. **Search locally** works with the service offline. Use a partial name, an exact source or external ID, or a full video file hash. These records stay out of library lists and playback. File matching still uses the connection's separate lookup capability.
+
+Each update keeps the last complete copy available. Pause to preserve progress and suspend the schedule. Resume to continue from the last saved page, or request a fresh snapshot to start over. The size shown counts JSON and image bytes, including pending pages. Allow extra space for indexes, large updates and backups. The SQLite database includes these copies, schedules and cursors. Clearing a collection frees space for reuse within SQLite.
+
+Disabling the whole source suspends downloads and keeps local copies. Removing its library access clears that library's copies and schedules. Removing the source clears them for every library. Existing library metadata remains available.
+
+In the video editor or when creating a video for an unassigned file, expand **Find metadata in a source**. Select a local copy or a live service, then choose a collection. Only a live query sends search terms to the service. Select **Review** to compare identities, field values and credits. Choose whether to create a record or reuse a possible match. Existing shared fields are kept unless you explicitly select replacements. Previews show available portraits and covers. Choosing **Use in draft** leaves the library untouched until you save the video. Reopen the search if a selection expires or another editor changes a selected record.
+
+Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. The [web editor extension](contracts/editor-sources.md) is optional for native clients.
+
+See the [source API draft](contracts/metadata-source-v1.md), [Python example](examples/metadata-source/service.py) and [roadmap](ROADMAP.md) for the protocol, compatibility tests and local matching plans.
+
 ## Plugins
 
-Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Install them under **Plugins** in the admin console from the catalog or as a package file, then restart the server from the console. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.
+Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Install them under **Metadata sources** in the admin console from the catalog or as a package file, then restart the server from the console. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.
 
 Plugin packages and plugin data live in the data volume and are part of its backup.
 

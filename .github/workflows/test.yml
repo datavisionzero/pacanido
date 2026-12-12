@@ -18,6 +18,8 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet test tests/Pacanido.Tests
       - run: python3 tests/migration.py
+      - run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: python3 tests/metadata-sources.py
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -26,6 +28,8 @@ jobs:
       - run: docker build -t pacanido:ci .
       - run: python3 -m pip install --user --break-system-packages jsonschema openapi-spec-validator
       - run: python3 -m openapi_spec_validator contracts/editor-v1.json
+      - run: python3 -m openapi_spec_validator contracts/metadata-source-v1.json
+      - run: python3 tests/metadata-source-contract.py
       - name: Published API contract
         run: sh tests/openapi.sh pacanido:ci "$RUNNER_TEMP/openapi-v1.json"
       - name: Editor contract and file identity

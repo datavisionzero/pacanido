@@ -1,0 +1,1106 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Metadata source API",
+    "version": "1.0.0-draft.4",
+    "description": "External catalog service called by a metadata client. Retain the configured base path. Use either anonymous access or a service-issued Bearer key for all operations."
+  },
+  "security": [
+    {},
+    {
+      "sourceKey": []
+    }
+  ],
+  "paths": {
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "responses": {
+          "200": {
+            "description": "Service description up to 64 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        }
+      }
+    },
+    "/v1/lookup": {
+      "post": {
+        "operationId": "lookupFile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Lookup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One candidate up to 2 MiB. Every returned hash must match a submitted hash of the same algorithm.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Match"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Unknown file"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          }
+        }
+      }
+    },
+    "/v1/lookup/batch": {
+      "post": {
+        "operationId": "lookupFiles",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchLookup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per submitted ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          }
+        }
+      }
+    },
+    "/v1/catalog": {
+      "post": {
+        "operationId": "listRecords",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Catalog"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "post": {
+        "operationId": "searchRecords",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          }
+        }
+      }
+    },
+    "/v1/artwork/{id}": {
+      "get": {
+        "operationId": "downloadArtwork",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image up to 16 MiB",
+            "content": {
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/png": {}
+            }
+          },
+          "404": {
+            "description": "Image unavailable"
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        }
+      }
+    },
+    "/v1/sync": {
+      "post": {
+        "operationId": "syncCollection",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Snapshot or incremental page up to 8 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          },
+          "410": {
+            "description": "Cursor expired or unknown. Restart with a fresh snapshot."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sourceKey": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "apiVersion",
+          "name",
+          "authentication",
+          "capabilities",
+          "profiles"
+        ],
+        "properties": {
+          "apiVersion": {
+            "const": "1"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "authentication": {
+            "enum": [
+              "none",
+              "bearer"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "contains": {
+              "enum": [
+                "hashLookup",
+                "catalog",
+                "search",
+                "sync"
+              ]
+            }
+          },
+          "hashAlgorithms": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "maxBatchSize": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 100
+          },
+          "collections": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "profileRevisions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "syncCollections": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "capabilities"
+              ],
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "enum": [
+                      "hashLookup"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "hashAlgorithms"
+              ],
+              "properties": {
+                "hashAlgorithms": {
+                  "contains": {
+                    "enum": [
+                      "oshash",
+                      "sha256"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "capabilities"
+              ],
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "enum": [
+                      "batchLookup"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "maxBatchSize"
+              ],
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "const": "hashLookup"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "capabilities"
+              ],
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "enum": [
+                      "catalog",
+                      "search"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "collections"
+              ],
+              "properties": {
+                "collections": {
+                  "contains": {
+                    "$ref": "#/components/schemas/Collection"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "const": "sync"
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "syncCollections"
+              ],
+              "properties": {
+                "syncCollections": {
+                  "contains": {
+                    "$ref": "#/components/schemas/SyncCollection"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Hashes": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "oshash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Lookup": {
+        "type": "object",
+        "required": [
+          "hashes"
+        ],
+        "properties": {
+          "hashes": {
+            "$ref": "#/components/schemas/Hashes"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Match": {
+        "type": "object",
+        "required": [
+          "confidence",
+          "document"
+        ],
+        "properties": {
+          "confidence": {
+            "enum": [
+              "exact",
+              "probable"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/Document"
+          }
+        }
+      },
+      "Document": {
+        "type": "object",
+        "required": [
+          "schemaVersion",
+          "video",
+          "versions"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "1"
+          },
+          "profileId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "video": {
+            "$ref": "sidecar-v1.schema.json#/$defs/video"
+          },
+          "people": {
+            "$ref": "sidecar-v1.schema.json#/properties/people"
+          },
+          "credits": {
+            "$ref": "sidecar-v1.schema.json#/properties/credits"
+          },
+          "studios": {
+            "$ref": "sidecar-v1.schema.json#/properties/studios"
+          },
+          "sources": {
+            "$ref": "sidecar-v1.schema.json#/properties/sources"
+          },
+          "genres": {
+            "$ref": "sidecar-v1.schema.json#/properties/genres"
+          },
+          "tags": {
+            "$ref": "sidecar-v1.schema.json#/properties/tags"
+          },
+          "categories": {
+            "$ref": "sidecar-v1.schema.json#/properties/categories"
+          },
+          "associatedIds": {
+            "$ref": "sidecar-v1.schema.json#/properties/associatedIds"
+          },
+          "versions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "hashes"
+              ],
+              "properties": {
+                "hashes": {
+                  "$ref": "#/components/schemas/Hashes"
+                },
+                "versionLabel": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "profileRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "previewImages": {
+            "$ref": "sidecar-v1.schema.json#/properties/previewImages"
+          }
+        },
+        "additionalProperties": false,
+        "dependentRequired": {
+          "profileRevision": [
+            "profileId"
+          ]
+        }
+      },
+      "BatchLookup": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "hashes"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "hashes": {
+                  "$ref": "#/components/schemas/Hashes"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "BatchResponse": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status",
+                    "match"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 99
+                    },
+                    "status": {
+                      "const": "match"
+                    },
+                    "match": {
+                      "$ref": "#/components/schemas/Match"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 99
+                    },
+                    "status": {
+                      "enum": [
+                        "missing",
+                        "error",
+                        "retry"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Collection": {
+        "enum": [
+          "people",
+          "studios",
+          "categories",
+          "genres",
+          "tags",
+          "sources",
+          "videos"
+        ]
+      },
+      "Catalog": {
+        "type": "object",
+        "required": [
+          "collection",
+          "limit"
+        ],
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/Collection"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "Search": {
+        "type": "object",
+        "required": [
+          "collection",
+          "limit",
+          "query"
+        ],
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/Collection"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "Page": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/person"
+                },
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/studio"
+                },
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/category"
+                },
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/genre"
+                },
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/tag"
+                },
+                {
+                  "$ref": "sidecar-v1.schema.json#/$defs/source"
+                },
+                {
+                  "$ref": "#/components/schemas/SyncVideo"
+                }
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncCollection": {
+        "enum": [
+          "people",
+          "studios",
+          "categories",
+          "genres",
+          "tags",
+          "sources",
+          "videos"
+        ]
+      },
+      "Sync": {
+        "type": "object",
+        "required": [
+          "collection",
+          "limit"
+        ],
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/SyncCollection"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f]).*\\S"
+      },
+      "SyncVideo": {
+        "type": "object",
+        "required": [
+          "schemaVersion",
+          "video",
+          "versions"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": "1"
+          },
+          "profileId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "video": {
+            "allOf": [
+              {
+                "$ref": "sidecar-v1.schema.json#/$defs/video"
+              },
+              {
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/RecordId"
+                  }
+                }
+              }
+            ]
+          },
+          "people": {
+            "$ref": "sidecar-v1.schema.json#/properties/people"
+          },
+          "credits": {
+            "$ref": "sidecar-v1.schema.json#/properties/credits"
+          },
+          "studios": {
+            "$ref": "sidecar-v1.schema.json#/properties/studios"
+          },
+          "sources": {
+            "$ref": "sidecar-v1.schema.json#/properties/sources"
+          },
+          "genres": {
+            "$ref": "sidecar-v1.schema.json#/properties/genres"
+          },
+          "tags": {
+            "$ref": "sidecar-v1.schema.json#/properties/tags"
+          },
+          "categories": {
+            "$ref": "sidecar-v1.schema.json#/properties/categories"
+          },
+          "associatedIds": {
+            "$ref": "sidecar-v1.schema.json#/properties/associatedIds"
+          },
+          "versions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "hashes",
+                "id"
+              ],
+              "properties": {
+                "hashes": {
+                  "$ref": "#/components/schemas/Hashes"
+                },
+                "versionLabel": {
+                  "type": "string"
+                },
+                "id": {
+                  "$ref": "#/components/schemas/RecordId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "profileRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "previewImages": {
+            "$ref": "sidecar-v1.schema.json#/properties/previewImages"
+          }
+        },
+        "additionalProperties": false,
+        "dependentRequired": {
+          "profileRevision": [
+            "profileId"
+          ]
+        }
+      },
+      "SyncPage": {
+        "type": "object",
+        "required": [
+          "mode",
+          "items",
+          "deleted"
+        ],
+        "description": "One stable page. At most limit changes total. Return exactly one of nextCursor and checkpoint.",
+        "properties": {
+          "mode": {
+            "enum": [
+              "snapshot",
+              "changes"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/person"
+                        },
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/studio"
+                        },
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/category"
+                        },
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/genre"
+                        },
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/tag"
+                        },
+                        {
+                          "$ref": "sidecar-v1.schema.json#/$defs/source"
+                        }
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/RecordId"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/SyncVideo"
+                }
+              ]
+            }
+          },
+          "deleted": {
+            "type": "array",
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "checkpoint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "nextCursor"
+            ]
+          },
+          {
+            "required": [
+              "checkpoint"
+            ]
+          }
+        ],
+        "if": {
+          "properties": {
+            "mode": {
+              "const": "snapshot"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "deleted": {
+              "maxItems": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

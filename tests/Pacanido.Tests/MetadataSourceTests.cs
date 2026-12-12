@@ -1,0 +1,231 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Pacanido.Plugins;
+using Xunit;
+
+public class MetadataSourceTests
+{
+    const string Discovery = """
+        {"apiVersion":"1","name":"Demo","authentication":"none","capabilities":["hashLookup"],"hashAlgorithms":["oshash"],"profiles":["*"]}
+        """;
+    const string Match = """
+        {"confidence":"probable","document":{"schemaVersion":"1","video":{"id":"a","title":"Clip"},"versions":[{"hashes":{"oshash":"0123456789abcdef"}}]}}
+        """;
+    static readonly Dictionary<string, string> Hashes = new() { ["oshash"] = "0123456789abcdef" };
+
+    sealed class Client(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(MetadataSource.Client, name);
+            return new(this, disposeHandler: false);
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    static Task<MetadataSource> Discover(string json = Discovery) =>
+        MetadataSource.Discover(new Client(request =>
+        {
+            Assert.Equal("https://example.test/services/v1/capabilities", request.RequestUri!.AbsoluteUri);
+            Assert.Null(request.Headers.Authorization);
+            return new(HttpStatusCode.OK) { Content = new StringContent(json) };
+        }), "https://example.test/services", null, default);
+
+    [Theory]
+    [InlineData("http://example.test")]
+    [InlineData("https://user:password@example.test/")]
+    [InlineData("https://example.test/a?token=key")]
+    [InlineData("https://example.test/#fragment")]
+    [InlineData("file:///data/example")]
+    public async Task InvalidEndpointIsRejectedBeforeContact(string endpoint)
+    {
+        var client = new Client(_ => throw new InvalidOperationException());
+        Assert.Equal(400, (await Assert.ThrowsAsync<ApiError>(() => MetadataSource.Discover(client, endpoint, null, default))).Status);
+    }
+
+    [Theory]
+    [InlineData("hashLookup", "search")]
+    [InlineData("oshash", "unknown")]
+    [InlineData("none", "bearer")]
+    [InlineData("none", "other")]
+    [InlineData("1", "2")]
+    public async Task UnsupportedServiceIsRejected(string from, string to) =>
+        await Assert.ThrowsAsync<ApiError>(() => Discover(Discovery.Replace(from, to)));
+
+    [Fact]
+    public async Task PublicServiceUsesOnlyAdvertisedHashesAndSkipsMissingHashes()
+    {
+        using var store = new TestStore();
+        int calls = 0;
+        var client = new Client(request =>
+        {
+            ++calls;
+            Assert.Null(request.Headers.Authorization);
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://example.test/services/v1/lookup", request.RequestUri!.AbsoluteUri);
+            return new(HttpStatusCode.NotFound);
+        });
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        var source = host.AddSource(await Discover(), "Public", null, [], false);
+        var matcher = Assert.Single(source.Matchers);
+        var file = new MediaFileInfo("id", "private.mp4", null, 123, null, null, null, Hashes, "/private");
+        Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file), default));
+        Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file with { Hashes = new Dictionary<string, string> { ["sha256"] = "unused" } }), default));
+        Assert.Equal(1, calls);
+        host.RemoveSource(source.Id);
+    }
+
+    [Fact]
+    public async Task RemotePathsLocksAndAssetsAreIgnored()
+    {
+        var payload = JsonNode.Parse(Match)!.AsObject();
+        payload["locked"] = false;
+        payload["assets"] = new JsonObject { ["x"] = "http://example.test" };
+        payload["document"]!["versions"]![0]!["fileName"] = "another.mp4";
+        var match = (await Discover()).ParseMatch(payload, Hashes, Profiles.Standard);
+        Assert.Equal(MatchConfidence.Probable, match.Confidence);
+        Assert.Null(match.Locked);
+        Assert.Empty(match.Assets);
+        Assert.Null(match.Document["versions"]![0]!["fileName"]);
+    }
+
+    [Theory]
+    [InlineData("0123456789abcdef", "ffffffffffffffff")]
+    [InlineData("oshash", "sha256")]
+    [InlineData("probable", "maybe")]
+    [InlineData("schemaVersion", "obsolete")]
+    [InlineData("\"id\":\"a\"", "\"id\":\"a\",\"externalId1\":\"a\"")]
+    [InlineData("\"versions\":[", "\"versions\":[{},")]
+    public async Task RejectsUnsafeOrIncompatibleResults(string from, string to)
+    {
+        var source = await Discover();
+        var result = JsonNode.Parse(Match.Replace(from, to))!.AsObject();
+        Assert.Throws<ApiError>(() => source.ParseMatch(result, Hashes, Profiles.Standard));
+    }
+
+    [Fact]
+    public async Task InvalidGrantRollsBackTheConnection()
+    {
+        using var store = new TestStore();
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        var source = await Discover(Discovery.Replace("*", "org.example.other"));
+        using var db = store.Open();
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
+        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(source, "Demo", null, ["lib"], false)).Code);
+        Assert.Empty(host.Plugins);
+        Assert.Empty(db.Rows("SELECT * FROM providers"));
+        Assert.Empty(db.Rows("SELECT * FROM metadataSources"));
+    }
+
+    [Theory]
+    [InlineData("catalog")]
+    [InlineData("search")]
+    public async Task ReferenceSourceHasNoMatcher(string operation)
+    {
+        var source = await Discover(Discovery.Replace("\"hashLookup\"", "\"" + operation + "\"")
+            .Replace("\"hashAlgorithms\":[\"oshash\"]", "\"collections\":[\"people\"]"));
+        using var store = new TestStore();
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        var plugin = host.AddSource(source, "Reference", null, [], false);
+        Assert.Empty(plugin.Matchers);
+        host.RemoveSource(plugin.Id);
+    }
+
+    [Fact]
+    public async Task RefreshChecksMinimumRevisionBeforeChangingAnEnabledSource()
+    {
+        using var store = new TestStore();
+        using var db = store.Open();
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('l','Library','org.pacanido.standard')");
+        var next = Discovery.Replace("\"*\"", "\"org.pacanido.standard\"")
+            .Replace("\"profiles\"", "\"profileRevisions\":{\"org.pacanido.standard\":2},\"profiles\"");
+        var client = new Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(next) });
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        var original = host.AddSource(await Discover(), "Public", null, ["l"], false);
+        var error = await Assert.ThrowsAsync<ApiError>(() => host.RefreshSource(original.Id, null, null, default));
+        Assert.Equal("profile_unsupported", error.Code);
+        Assert.Same(original, host.Find(original.Id));
+        db.Run("UPDATE profiles SET revision=2 WHERE id='org.pacanido.standard'");
+        await host.RefreshSource(original.Id, null, null, default);
+        Assert.Equal(original.ProviderId, host.Find(original.Id)!.ProviderId);
+        host.RemoveSource(original.Id);
+    }
+
+    [Fact]
+    public async Task BatchIsolatesMissingDuplicateAndInvalidItems()
+    {
+        using var store = new TestStore();
+        var source = await Discover(Discovery.Replace("\"hashLookup\"", "\"hashLookup\",\"batchLookup\"")
+            .Replace("\"profiles\"", "\"maxBatchSize\":6,\"profiles\""));
+        var client = new Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(
+            """{"results":[{"id":2,"status":"missing"},{"id":1,"status":"retry"},{"id":2,"status":"error"},{"id":3,"status":"match","match":{}},{"id":0,"status":"match","match":"""
+            + Match + "},{\"id\":5,\"status\":\"missing\"}]}") });
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        var plugin = host.AddSource(source, "Public", null, [], false);
+        var matcher = Assert.IsType<MetadataSource.Matcher>(Assert.Single(plugin.Matchers));
+        var files = Enumerable.Range(0, 6).Select(i => new MetadataSource.LookupFile(i.ToString(), Profiles.Standard, null, Hashes)).ToArray();
+        var answers = await matcher.Lookup(files, default);
+        Assert.Equal(MatchConfidence.Probable, answers[0].Match!.Confidence);
+        Assert.True(answers[1].Retry);
+        Assert.True(matcher.RetryAt > Scanner.Now);
+        Assert.All(answers[2..5], a => Assert.NotNull(a.Error));
+        Assert.Equal(new MetadataSource.Answer(), answers[5]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => matcher.Lookup(files, new CancellationToken(true)));
+        host.RemoveSource(plugin.Id);
+    }
+
+    [Fact]
+    public async Task ArtworkStaysOnTheServiceAndEnforcesItsLimit()
+    {
+        using var store = new TestStore();
+        var source = await Discover(Discovery.Replace("\"hashLookup\"", "\"hashLookup\",\"artwork\""));
+        var calls = 0;
+        var client = new Client(request =>
+        {
+            ++calls;
+            Assert.Equal("https://example.test/services/v1/artwork/cover", request.RequestUri!.AbsoluteUri);
+            var content = new ByteArrayContent(new byte[101]);
+            content.Headers.ContentType = new("image/png");
+            return new(HttpStatusCode.OK) { Content = content };
+        });
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        foreach (var token in new[] { "../cover", "https://cdn.example/image", "file:///image", "%2e%2e", "cover" })
+            Assert.Null(await source.Artwork(host, "source", token, 100, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task MigrationPreservesVideosLocksAndPriorityAndRejectsCustomTemplates()
+    {
+        using var store = new TestStore();
+        using var db = store.Open();
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        var legacy = new LoadedPlugin(new PluginManifest(LegacyLookup.Id, "Legacy", "1.0.0", "test.dll", 1), "");
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('l','Library','org.pacanido.standard')");
+        PluginAdmin.EnableForLibrary(db, legacy, "l", true);
+        void Set(string url) => db.Run("UPDATE plugins SET settings=$json WHERE id=$old",
+            ("json", new JsonObject { ["urlTemplate"] = url, ["apiKey"] = "old-secret" }.ToJsonString()), ("old", legacy.Id));
+        Set("https://example.test/custom/{fileName}");
+        Assert.Null(LegacyLookup.Read(db));
+        Set("https://example.test/services/lookup/{oshash}");
+        var plan = LegacyLookup.Read(db)!;
+        Assert.Equal("https://example.test/services/", plan.Endpoint);
+        db.Run("""
+            UPDATE libraryPlugins SET priority=9 WHERE plugin=$old;
+            INSERT INTO videos(id,library,title,createdAt,locked,owner) SELECT 'v','l','Manual title','',1,provider FROM plugins WHERE id=$old
+            """, ("old", legacy.Id));
+        var source = (await Discover()).Restrict(plan.Algorithm);
+        var next = host.AddSource(source, "New", null, [], false, plan);
+        Assert.Null(MetadataSource.Key(host, next.Id));
+        Assert.False(host.Enabled(legacy.Id));
+        Assert.Equal(9L, Assert.Single(db.Rows("SELECT priority FROM libraryPlugins WHERE plugin=$id", ("id", next.Id)))["priority"]);
+        Assert.Single(db.Rows("SELECT 1 FROM videos WHERE id='v' AND owner=$owner AND locked AND title='Manual title'", ("owner", next.ProviderId)));
+        Assert.Single(db.Rows("SELECT 1 FROM providerAccess WHERE library='l' AND provider=$owner", ("owner", next.ProviderId)));
+        Assert.Throws<ApiError>(() => host.AddSource(source, "Duplicate", null, [], false, plan));
+        Assert.Single(host.Plugins);
+        Assert.Single(db.Rows("SELECT * FROM metadataSources"));
+        host.RemoveSource(next.Id);
+    }
+}

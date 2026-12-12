@@ -101,6 +101,8 @@ static class Ownership
             Access.User(ctx, db, true);
             if (db.Rows("SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", body.Plugin)).Count == 0)
                 throw new ApiError(400, "plugin_not_enabled", "Enable the plugin for this library first.", "plugin");
+            if (app.Services.GetService<PluginHost>()?.Find(body.Plugin) is { Source: not null, Matchers.Length: 0 })
+                throw new ApiError(400, "lookup_unsupported", "A catalog-only source cannot take over videos.", "plugin");
             var videos = body.Unowned
                 ? db.Rows("SELECT id FROM videos WHERE library=$lib AND owner IS NULL AND NOT locked", ("lib", library)).Select(r => (string)r["id"]!).ToList()
                 : (body.Videos ?? []).Distinct().ToList();

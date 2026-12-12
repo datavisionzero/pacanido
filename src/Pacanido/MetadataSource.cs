@@ -1,0 +1,149 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Pacanido.Plugins;
+
+/// <summary>Public connection information. The API key lives in the instance's secret settings.</summary>
+sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabilities, long? VerifiedAt = null, string? RestrictHash = null)
+{
+    public const string Client = "metadata-source";
+    public const string Prefix = "org.pacanido.remote.";
+    static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    public bool SupportsProfile(SqliteConnection db, string profile)
+    {
+        if (!Capabilities.Profiles.Contains("*") && !Capabilities.Profiles.Contains(profile)) return false;
+        return Capabilities.ProfileRevisions?.TryGetValue(profile, out var minimum) != true
+            || db.Rows("SELECT 1 FROM profiles WHERE id=$id AND revision>=$min", ("id", profile), ("min", minimum)).Count > 0;
+    }
+
+    public static string? Key(PluginHost host, string id) => new PluginSettings(host.Settings(id)).GetString("apiKey");
+
+    static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    static HttpRequestMessage Post(Uri url, object body) => new(HttpMethod.Post, url)
+        { Content = new StringContent(JsonSerializer.Serialize(body, Json), System.Text.Encoding.UTF8, "application/json") };
+
+    static ApiError Invalid(string message) => new(502, "invalid_source", message);
+
+    public static void CheckKey(string? key)
+    {
+        if (key is not { Length: > 0 and <= 4000 } || key.Any(c => c < '!' || c > '~'))
+            throw new ApiError(400, "invalid_field", "Enter a valid API key without spaces.", "apiKey");
+    }
+
+    public static async Task<MetadataSource> Discover(IHttpClientFactory factory, string? endpoint, string? key, CancellationToken cancel)
+    {
+        if (endpoint is not { Length: > 0 and <= 2000 } || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+            || uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)
+            || uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "")
+            throw new ApiError(400, "invalid_field", "Use an HTTPS base URL without credentials, query or fragment. HTTP is allowed on loopback.", "endpoint");
+        if (key != null) CheckKey(key);
+        uri = new Uri(uri.AbsoluteUri.TrimEnd('/') + "/");
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(uri, "v1/capabilities"));
+        var result = await Send(factory, request, key, 64 * 1024, cancel);
+        SourceCapabilities? info;
+        try { info = result?.Deserialize<SourceCapabilities>(Json); }
+        catch (JsonException) { throw Invalid("Invalid discovery document."); }
+        if (info?.ApiVersion != "1" || string.IsNullOrWhiteSpace(info.Name) || info.Name.Length > 100
+            || info.Authentication is not ("none" or "bearer") || info.Profiles is not { Length: > 0 and <= 100 }
+            || info.Profiles.Any(p => string.IsNullOrWhiteSpace(p) || p.Length > 100))
+            throw Invalid("The service must describe its name, authentication and profiles for API version 1.");
+        if (info.Capabilities == null || info.Capabilities.Any(string.IsNullOrWhiteSpace)
+            || !info.Capabilities.Any(c => c is "hashLookup" or "catalog" or "search" or "sync"))
+            throw Invalid("Expected hashLookup, catalog, search or sync support.");
+        if (info.HasLookup && (info.HashAlgorithms?.Any(h => h is "oshash" or "sha256") != true
+            || info.HashAlgorithms.Any(string.IsNullOrWhiteSpace)))
+            throw Invalid("Hash lookup requires OSHash or SHA-256.");
+        if (info.HasBatch && (!info.HasLookup || info.MaxBatchSize is not (>= 2 and <= 100)))
+            throw Invalid("Batch lookup requires hashLookup and maxBatchSize between 2 and 100.");
+        if (info.HasCatalog && (info.Collections is not { Length: > 0 } || !info.Collections.Any(SourceCapabilities.SyncCollection)
+            || info.Collections.Any(string.IsNullOrWhiteSpace)))
+            throw Invalid("A catalog or search service must list supported collections.");
+        if (info.Capabilities.Contains("sync") && (info.SyncCollections is not { Length: > 0 and <= 100 }
+            || !info.SyncCollections.Any(SourceCapabilities.SyncCollection) || info.SyncCollections.Any(string.IsNullOrWhiteSpace)))
+            throw Invalid("Synchronization requires supported syncCollections.");
+        if (info.ProfileRevisions?.Any(p => p.Key == "*" || !info.Profiles.Contains(p.Key) || p.Value < 1) == true)
+            throw Invalid("Minimum revisions must refer to an advertised profile.");
+        if ((info.Authentication == "bearer") != (key != null))
+            throw new ApiError(400, "invalid_field", key == null ? "This service requires an API key." : "This service uses public access. Leave the key blank.", "apiKey");
+        return new(uri, info, Scanner.Now);
+    }
+
+    static async Task<JsonObject?> Send(IHttpClientFactory factory, HttpRequestMessage request, string? key, long limit, CancellationToken cancel, bool lookup = false, bool single = false, bool sync = false)
+    {
+        using var client = factory.CreateClient(Client);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        if (key != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (single && response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (sync && response.StatusCode == HttpStatusCode.Gone)
+                throw new ApiError(410, "expired_cursor", "The catalog cursor expired.");
+            if ((lookup || sync) && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+            {
+                var retry = response.Headers.RetryAfter;
+                throw new SourceBusy(retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow);
+            }
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new ApiError(400, "source_authentication", "The service requires a valid API key.", "apiKey");
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw Invalid($"The metadata service returned HTTP {(int)response.StatusCode}.");
+            var bytes = await PluginAdmin.ReadLimited(response, limit, timeout.Token) ?? throw Invalid("The metadata response is too large.");
+            return JsonNode.Parse(bytes, documentOptions: new() { AllowDuplicateProperties = false }) as JsonObject ?? throw Invalid("Expected a JSON object.");
+        }
+        catch (JsonException) { throw Invalid("The service returned invalid JSON."); }
+        catch (Exception e) when (!cancel.IsCancellationRequested && e is HttpRequestException or IOException or OperationCanceledException)
+        {
+            if (lookup || sync) throw new SourceBusy(null);
+            throw new ApiError(502, "source_unavailable", "The metadata service could not be reached in time.");
+        }
+    }
+
+    internal MatchResult ParseMatch(JsonObject result, Dictionary<string, string> hashes, string? profile)
+    {
+        if (result["document"] is not JsonObject doc || Text(doc["schemaVersion"]) != "1"
+            || doc["video"] is not JsonObject video || string.IsNullOrWhiteSpace(Text(video["id"]))
+            || string.IsNullOrWhiteSpace(Text(video["title"])) || Text(video["title"])!.Length > 255
+            || doc["versions"] is not JsonArray { Count: 1 } versions || versions[0] is not JsonObject version
+            || version["hashes"] is not JsonObject { Count: > 0 } returned
+            || returned.Any(h => !hashes.TryGetValue(h.Key, out var sent) || Text(h.Value) != sent))
+            throw Invalid("Expected a video with one version matching the requested hashes.");
+        if (doc.ContainsKey("providerProfileId") || doc.ContainsKey("profileId") && Text(doc["profileId"]) != profile
+            || Profiles.UsesProfileData(doc) && (profile == null || Text(doc["profileId"]) != profile || !Capabilities.Profiles.Contains(profile)))
+            throw Invalid("The response does not match the library profile.");
+        if (doc.ContainsKey("profileRevision") && (doc["profileRevision"] is not JsonValue rev
+            || !rev.TryGetValue<long>(out var revision) || revision < 1 || Text(doc["profileId"]) == null))
+            throw Invalid("Expected a profile ID and positive profile revision.");
+        // The remote service cannot select local paths, add other versions or change a lock.
+        version.Remove("fileName");
+        version.Remove("relativeDirectory");
+        return new MatchResult
+        {
+            Document = doc,
+            Confidence = Text(result["confidence"]) switch
+            {
+                "exact" => MatchConfidence.Exact,
+                "probable" => MatchConfidence.Probable,
+                _ => throw Invalid("Expected exact or probable confidence.")
+            },
+            Note = Text(result["note"])
+        };
+    }
+}
+
+sealed record SourceCapabilities(string ApiVersion, string Name, string Authentication, string[] Profiles, string[] Capabilities,
+    string[]? HashAlgorithms = null, int? MaxBatchSize = null, string[]? Collections = null, Dictionary<string, long>? ProfileRevisions = null,
+    string[]? SyncCollections = null)
+{
+    internal static bool SyncCollection(string? kind) => SupportedCollection(kind) || kind == "videos";
+    internal bool CanSync(string kind) => Capabilities.Contains("sync") && SyncCollection(kind) && SyncCollections?.Contains(kind) == true;
+    internal bool HasLookup => Capabilities.Contains("hashLookup");
+    internal bool HasBatch => Capabilities.Contains("batchLookup");
+    internal bool HasCatalog => Capabilities.Contains("catalog") || Capabilities.Contains("search");
+    internal static bool SupportedCollection(string? kind) => kind is "people" or "studios" or "categories" or "genres" or "tags" or "sources";
+}
+sealed record AddSource(string? Endpoint, string? ApiKey, string? Name, string[]? Libraries, bool AutoApply = false);

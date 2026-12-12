@@ -36,6 +36,7 @@ sealed record PluginManifest(string Id, string Name, string Version, string Asse
     static ApiError Invalid(string message) => new(400, "invalid_plugin", message, "plugin.json");
     void Validate()
     {
+        if (Id?.StartsWith(MetadataSource.Prefix, StringComparison.Ordinal) == true) throw Invalid("This ID is reserved for metadata sources.");
         if (!ValidId(Id)) throw Invalid("Use a lowercase dotted plugin ID such as org.example.lookup.");
         if (Name is not { Length: >= 1 and <= 100 }) throw Invalid("Give the plugin a name of up to 100 characters.");
         if (!SemanticVersion.TryParse(Version, out _)) throw Invalid("Use a semantic version such as 1.0.0.");
@@ -239,6 +240,9 @@ sealed class LoadedPlugin(PluginManifest manifest, string directory)
     public bool Endpoints { get; set; }
     /// <summary>True for the file name plugin that ships with the server.</summary>
     public bool Builtin { get; init; }
+    public MetadataSource? Source { get; init; }
+    public bool SupportsProfile(Microsoft.Data.Sqlite.SqliteConnection db, string profile) =>
+        Source?.SupportsProfile(db, profile) ?? Manifest.Supports(profile);
     /// <summary>Problems with the profiles in the plugin package.</summary>
     public List<string> ProfileErrors { get; } = [];
 }
@@ -293,7 +297,10 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
 {
     public Database Store => store;
     public bool SafeMode { get; } = Environment.GetEnvironmentVariable("PACANIDO_SAFE_MODE") is "1" or "true";
-    public IReadOnlyList<LoadedPlugin> Plugins { get; private set; } = [];
+    // Publish immutable snapshots so the matching worker can enumerate during connection changes.
+    readonly object sourceLock = new();
+    volatile LoadedPlugin[] activePlugins = [];
+    public IReadOnlyList<LoadedPlugin> Plugins => activePlugins;
     public Uri? LocalAddress { get; private set; }
     readonly ILogger log = logs.CreateLogger("Pacanido.Plugins");
     readonly Dictionary<string, IReadOnlyDictionary<string, JsonNode?>> settings = new();
@@ -347,7 +354,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         // The file name plugin is part of the server and runs in safe mode as well.
         var builtin = new LoadedPlugin(FileNames.Manifest, AppContext.BaseDirectory) { Builtin = true };
         StartBuiltin(builtin);
-        Plugins = [builtin];
+        activePlugins = [builtin];
         app.Lifetime.ApplicationStarted.Register(() => LocalAddress = Loopback(app.Urls));
         if (SafeMode) { log.LogWarning("Safe mode: plugins are not loaded."); return; }
         try { PluginPackages.ApplyPending(log); }
@@ -358,6 +365,13 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         // Development: plugin build output directories, separated like PATH.
         directories.AddRange((Environment.GetEnvironmentVariable("PACANIDO_PLUGIN_PATHS") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         var plugins = new List<LoadedPlugin> { builtin };
+        using (var read = store.Open())
+        using (var tx = read.BeginTransaction())
+        {
+            foreach (var row in read.Rows("SELECT p.id,p.name,s.connection FROM metadataSources s JOIN plugins p ON p.id=s.plugin"))
+                plugins.Add(StartSource(read, (string)row["id"]!, (string)row["name"]!, JsonSerializer.Deserialize<MetadataSource>((string)row["connection"]!)!));
+            tx.Commit();
+        }
         // Plugins whose directory is still there but whose manifest cannot be read keep their videos and libraries.
         var unreadable = new List<string>();
         bool keepData = false;
@@ -386,7 +400,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
                 log.LogError(e, "Plugin {Plugin} could not be loaded", manifest.Id);
             }
         }
-        Plugins = plugins;
+        activePlugins = plugins.ToArray();
         if (keepData) { log.LogWarning("A plugin could not be read; data of removed plugins is kept until the next start"); return; }
         // A removed plugin leaves its videos without an owner and its libraries; its profiles stay in the catalog.
         using var db = store.Open();
@@ -396,24 +410,121 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             DELETE FROM libraryPlugins WHERE plugin NOT IN(SELECT value FROM json_each($installed));
             """, ("installed", JsonSerializer.Serialize(plugins.Select(p => p.Id).Concat(unreadable))));
     }
-    // The built-in plugin is an ordinary plugin with its own provider identity, without an assembly to load.
-    void StartBuiltin(LoadedPlugin plugin)
+    void StartInternal(Microsoft.Data.Sqlite.SqliteConnection db, LoadedPlugin plugin, IMetadataMatcher? matcher)
     {
         string token = Access.Token();
-        using (var db = store.Open())
-        {
-            using var tx = db.BeginTransaction();
-            plugin.ProviderId = Register(db, plugin.Manifest);
-            db.Run("UPDATE providers SET token=$token,active=1 WHERE id=$p", ("token", Access.Digest(token)), ("p", plugin.ProviderId));
-            // It cannot be switched off as a whole, only for each library.
-            db.Run("UPDATE plugins SET version=$version,enabled=1,disabledReason=NULL WHERE id=$id", ("version", plugin.Manifest.Version), ("id", plugin.Id));
-            tx.Commit();
-        }
+        plugin.ProviderId = Register(db, plugin.Manifest);
+        db.Run("UPDATE providers SET token=$token,active=1 WHERE id=$p; UPDATE plugins SET version=$version WHERE id=$id",
+            ("token", Access.Digest(token)), ("p", plugin.ProviderId), ("version", plugin.Manifest.Version), ("id", plugin.Id));
         var client = new HttpClient(new LoopbackHandler(this, token)) { BaseAddress = LoopbackHandler.Placeholder, Timeout = TimeSpan.FromMinutes(2) };
         plugin.Context = new PluginContext(this, plugin, logs.CreateLogger("Plugin." + plugin.Id), client);
-        plugin.Matchers = [new FileNames.Matcher(store)];
+        plugin.Matchers = matcher == null ? [] : [matcher];
         plugin.Loaded = true;
     }
+
+    void StartBuiltin(LoadedPlugin plugin)
+    {
+        using var db = store.Open();
+        using var tx = db.BeginTransaction();
+        StartInternal(db, plugin, new FileNames.Matcher(store));
+        // The file name fallback can only be switched off per library.
+        db.Run("UPDATE plugins SET enabled=1,disabledReason=NULL WHERE id=$id", ("id", plugin.Id));
+        tx.Commit();
+    }
+
+    LoadedPlugin StartSource(Microsoft.Data.Sqlite.SqliteConnection db, string id, string name, MetadataSource source, LoadedPlugin? previous = null)
+    {
+        var info = source.Capabilities;
+        var manifest = new PluginManifest(id, name, info.ApiVersion, "", PluginApi.Major,
+            Settings: info.Authentication == "bearer" ? [new("apiKey", "API key", "secret", true)] : [], Profiles: info.Profiles);
+        var plugin = new LoadedPlugin(manifest, AppContext.BaseDirectory) { Source = source };
+        var matcher = info.HasLookup ? new MetadataSource.Matcher(source, this, id) : null;
+        if (previous == null) StartInternal(db, plugin, matcher);
+        else
+        {
+            // A capability refresh must not invalidate an import already using the local provider client.
+            plugin.ProviderId = previous.ProviderId;
+            plugin.Context = new PluginContext(this, plugin, previous.Context!.Logger, previous.Context.ProviderApi);
+            plugin.Matchers = matcher == null ? [] : [matcher];
+            plugin.Loaded = true;
+        }
+        return plugin;
+    }
+
+    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, LegacyLookup? migration = null)
+    {
+        lock (sourceLock)
+        {
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var id = MetadataSource.Prefix + Guid.NewGuid().ToString("N");
+            var plugin = StartSource(db, id, name, source);
+            var secrets = new JsonObject();
+            if (key != null) secrets["apiKey"] = key;
+            db.Run("""
+                INSERT INTO metadataSources(plugin,connection) VALUES($id,$source);
+                UPDATE plugins SET settings=$settings,autoApply=$auto WHERE id=$id
+                """, ("id", id), ("source", JsonSerializer.Serialize(source)), ("settings", secrets.ToJsonString()), ("auto", autoApply));
+            if (migration != null) migration.Transfer(db, plugin);
+            else foreach (var library in libraries.Distinct()) PluginAdmin.EnableForLibrary(db, plugin, library, true);
+            tx.Commit();
+            activePlugins = [.. activePlugins, plugin];
+            return plugin;
+        }
+    }
+
+    public async Task<MetadataSource> RefreshSource(string id, string? newKey, bool? autoApply, CancellationToken cancel)
+    {
+        var old = Find(id);
+        if (old?.Source == null) throw new ApiError(404, "unknown_source", "Metadata source was not found.");
+        var key = string.IsNullOrEmpty(newKey) ? MetadataSource.Key(this, id) : newKey;
+        var source = await MetadataSource.Discover(http, old.Source.Endpoint.AbsoluteUri, key, cancel);
+        lock (sourceLock)
+        {
+            if (Find(id) != old) throw new ApiError(409, "source_changed", "Reload the connection before updating it.");
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            var libraries = db.Rows("SELECT profile FROM libraries l JOIN libraryPlugins lp ON lp.library=l.id WHERE lp.plugin=$id", ("id", id));
+            if (libraries.Any(l => !source.SupportsProfile(db, (string)l["profile"]!)))
+                throw new ApiError(409, "profile_unsupported", "The updated service requires a different or newer profile for an enabled library.");
+            if (source.Capabilities.HasLookup != old.Source.Capabilities.HasLookup && libraries.Count > 0)
+                throw new ApiError(409, "source_changed", "Hash lookup availability changed. Deselect the libraries before refreshing.");
+            if (old.Source.RestrictHash != null) source = source.Restrict(old.Source.RestrictHash);
+            var plugin = StartSource(db, id, old.Manifest.Name, source, old);
+            var settings = new JsonObject();
+            if (key != null) settings["apiKey"] = key;
+            db.Run("""
+                UPDATE metadataSources SET connection=$connection WHERE plugin=$id;
+                UPDATE plugins SET settings=$settings,autoApply=coalesce($auto,autoApply) WHERE id=$id
+                """, ("connection", JsonSerializer.Serialize(source)), ("id", id), ("settings", settings.ToJsonString()), ("auto", autoApply));
+            tx.Commit();
+            SettingsChanged(id);
+            activePlugins = activePlugins.Select(p => p == old ? plugin : p).ToArray();
+            return source;
+        }
+    }
+
+    public void RemoveSource(string id)
+    {
+        lock (sourceLock)
+        {
+            var plugin = Find(id);
+            if (plugin?.Source == null) throw new ApiError(404, "unknown_source", "Metadata source was not found.");
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            db.Run("""
+                UPDATE videos SET owner=NULL WHERE owner=$p;
+                DELETE FROM providerAccess WHERE provider=$p;
+                DELETE FROM plugins WHERE id=$id;
+                DELETE FROM providers WHERE id=$p
+                """, ("p", plugin.ProviderId), ("id", id));
+            tx.Commit();
+            activePlugins = activePlugins.Where(p => p != plugin).ToArray();
+            SettingsChanged(id);
+            plugin.Context!.ProviderApi.Dispose();
+        }
+    }
+
     /// <summary>Registers the profiles in the package's profiles directory, or their new revisions.</summary>
     void RegisterProfiles(LoadedPlugin plugin)
     {

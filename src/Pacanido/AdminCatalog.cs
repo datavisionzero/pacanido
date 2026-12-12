@@ -69,6 +69,8 @@ static class AdminCatalog
     /// </summary>
     static void Apply(SqliteConnection db, string library, string video, JsonObject body, JsonObject original, bool creating)
     {
+        var references = new SourceSelections(db, library);
+        references.Resolve(body);
         foreach (var (key, _) in body)
             if (key is not ("fields" or "newSource" or "associations" or "primaryPreviewImageId" or "versions" or "files" or "locked" or "checked")
                 || key == (creating ? "versions" : "files"))
@@ -130,6 +132,7 @@ static class AdminCatalog
         else
             db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data,locked=$locked WHERE id=$id",
                 ("id", video), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()), ("locked", locked));
+        references.LinkVideo(video);
         db.Run("DELETE FROM associations WHERE video=$id", ("id", video));
         foreach (var (record, role, sort) in links)
             db.Run("INSERT INTO associations(video,record,role,sortOrder) VALUES($video,$record,$role,$sort)", ("video", video), ("record", record), ("role", role), ("sort", sort));
@@ -377,7 +380,8 @@ static class AdminCatalog
                 versions = Files(db, library, "f.video=$video", ("video", id)),
                 suggestions = Suggestions(db, "m.file IN(SELECT id FROM files WHERE video=$video)", ("video", id)),
                 handover,
-                plugins = db.Rows("SELECT lp.plugin AS id,coalesce(p.name,p.id) AS name FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE lp.library=$lib ORDER BY lp.priority", ("lib", library)),
+                plugins = db.Rows("SELECT lp.plugin AS id,coalesce(p.name,p.id) AS name FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE lp.library=$lib ORDER BY lp.priority", ("lib", library))
+                    .Where(p => app.Services.GetService<PluginHost>()?.Find((string)p["id"]!) is not { Source: not null, Matchers.Length: 0 }),
                 profile = Profile(db, library)
             });
         });
@@ -748,6 +752,7 @@ static class AdminCatalog
                                 AND json_extract(data,'$.name')=$name COLLATE NOCASE AND id NOT IN(SELECT value FROM json_each($others))
                                 """, ("lib", library), ("target", target), ("name", child["name"]), ("others", otherIds)).FirstOrDefault()?["id"] is not string sibling) continue;
                             db.Run("""
+                                UPDATE sourceLinks SET record=$sibling WHERE record=$child;
                                 INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$sibling,role,sortOrder FROM associations WHERE record=$child;
                                 UPDATE records SET revision=revision+1 WHERE id=$sibling
                                 """, ("sibling", sibling), ("child", child["id"]));
@@ -764,6 +769,7 @@ static class AdminCatalog
                         watched=CASE WHEN excluded.watchedAt>coalesce(watchedAt,0) THEN excluded.watched ELSE watched END,watchedAt=max(coalesce(watchedAt,0),coalesce(excluded.watchedAt,0))
                         """, ("id", id), ("target", target));
                     db.Run("""
+                        UPDATE sourceLinks SET record=$target WHERE record=$id;
                         INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$target,role,sortOrder FROM associations WHERE record=$id;
                         UPDATE videos SET data=json_set(data,'$.sourceId',$target),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
                         UPDATE records SET data=json_set(data,'$.ownerPersonId',$target),revision=revision+1 WHERE library=$lib AND kind='studios' AND json_extract(data,'$.ownerPersonId')=$id;

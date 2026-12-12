@@ -1,0 +1,172 @@
+"""Validate the protocol guide against the OpenAPI schemas and shared sidecar definitions."""
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+
+contracts = Path(__file__).resolve().parents[1] / "contracts"
+spec = json.loads((contracts / "metadata-source-v1.json").read_text())
+sidecar = json.loads((contracts / "sidecar-v1.schema.json").read_text())
+base = "https://example.test/contracts/"
+registry = Registry().with_resources([
+    (base + "metadata-source-v1.json", Resource(spec, DRAFT202012)),
+    (base + "sidecar-v1.schema.json", Resource.from_contents(sidecar)),
+    (sidecar["$id"], Resource.from_contents(sidecar)),
+])
+
+def validator_for(name):
+    schema = {"$ref": base + "metadata-source-v1.json#/components/schemas/" + name}
+    return Draft202012Validator(schema, registry=registry)
+
+
+guide = (contracts / "metadata-source-v1.md").read_text()
+examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
+names = ["Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Sync", "SyncPage", "SyncPage", "SyncPage"]
+assert len(examples) == len(names)
+for name, example in zip(names, examples):
+    validator = validator_for(name)
+    validator.validate(example)
+    assert not validator.is_valid({})
+assert examples[1]["hashes"] == examples[2]["document"]["versions"][0]["hashes"]
+print("Metadata source v1 examples passed.")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+example = contracts.parent / "examples/metadata-source"
+fixture = json.loads((example / "fixture.json").read_text())
+
+
+def conform(url, key):
+    parsed = urlsplit(url)
+    assert parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))
+    assert parsed.hostname and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
+    client = build_opener(NoRedirect)
+
+    def call(path, schema=None, data=None, expected=(200,), credential=key, limit=2 * 1024 * 1024):
+        headers = {"Content-Type": "application/json"}
+        if credential:
+            headers["Authorization"] = "Bearer " + credential
+        request = Request(url.rstrip("/") + "/v1/" + path, json.dumps(data).encode() if data else None, headers)
+        try:
+            response = client.open(request, timeout=20)
+        except HTTPError as error:
+            response = error
+        with response:
+            assert response.status in expected, (path, response.status)
+            if response.status != 200:
+                return
+            body = response.read(limit + 1)
+            assert len(body) <= limit
+            if schema is None:
+                assert response.headers.get_content_type() in ("image/jpeg", "image/png", "image/webp") and body
+                return
+            value = json.loads(body)
+            validator_for(schema).validate(value)
+            return value
+
+    info = call("capabilities", "Capabilities", limit=65536)
+    assert info["authentication"] == ("bearer" if key else "none")
+    features = info["capabilities"]
+    if key:
+        call("capabilities", credential=None, expected=(401, 403))
+    if "hashLookup" in features:
+        hashes = {k: v for k, v in fixture["hashes"].items() if k in info["hashAlgorithms"]}
+        known = {"hashes": hashes}
+        missing = {"hashes": {k: "0" * len(v) for k, v in hashes.items()}}
+        match = call("lookup", "Match", known)
+        assert match["document"]["versions"][0]["hashes"].items() <= hashes.items()
+        call("lookup", data=missing, expected=(404,))
+        if key:
+            call("lookup", data=known, credential=None, expected=(401, 403))
+        if "artwork" in features:
+            images = match["document"]["previewImages"]
+            token = images[0]["path"]
+            assert re.fullmatch("[a-zA-Z0-9_-]{1,128}", token)
+            call("artwork/" + token, limit=16 * 1024 * 1024)
+            if key:
+                call("artwork/" + token, credential=None, expected=(401, 403))
+        if "batchLookup" in features:
+            size = info["maxBatchSize"]
+            body = {"items": [{"id": i, **(known if i % 2 else missing)} for i in range(size)]}
+            validator_for("BatchLookup").validate(body)
+            results = call("lookup/batch", "BatchResponse", body, limit=8 * 1024 * 1024)["results"]
+            assert sorted(r["id"] for r in results) == list(range(size))
+            for result in results:
+                assert result["status"] == ("match" if result["id"] % 2 else "missing")
+                if result["status"] == "match":
+                    assert result["match"]["document"]["versions"][0]["hashes"].items() <= hashes.items()
+            call("lookup/batch", data={"items": body["items"] + [{"id": size, **missing}]}, expected=(400, 413))
+    for op in ("catalog", "search"):
+        if op not in features:
+            continue
+        for collection in set(info["collections"]) & {"people", "studios", "videos"}:
+            body = {"collection": collection, "limit": 1}
+            if op == "search":
+                body["query"] = "Signal"
+            validator_for(op.title()).validate(body)
+            first = call(op, "Page", body)
+            assert len(first["items"]) == 1
+            if collection == "videos":
+                assert first["items"][0]["video"]["id"] == "signal"
+            elif op == "search":
+                assert "signal" in first["items"][0]["name"].casefold()
+            elif collection == "people":
+                second = call(op, "Page", dict(body, cursor=first["nextCursor"]))
+                assert len(second["items"]) == 1 and second["items"][0]["id"] != first["items"][0]["id"]
+    if "sync" in features:
+        for collection in set(info["syncCollections"]) & {"people", "studios", "videos"}:
+            body = {"collection": collection, "limit": 1}
+            validator_for("Sync").validate(body)
+            if key:
+                call("sync", data=body, credential=None, expected=(401, 403))
+            records = {}
+            while True:
+                page = call("sync", "SyncPage", body, limit=8 * 1024 * 1024)
+                assert page["mode"] == "snapshot" and len(page["items"]) <= 1
+                for item in page["items"]:
+                    entry = item["video"] if collection == "videos" else item
+                    assert entry["id"] not in records
+                    records[entry["id"]] = item
+                if "checkpoint" in page:
+                    break
+                assert page["items"] and len(records) < 10 and page["nextCursor"] != body.get("cursor")
+                body["cursor"] = page["nextCursor"]
+            if collection == "videos":
+                assert records["signal"]["versions"][0]["hashes"] == fixture["hashes"]
+            else:
+                assert set(records) == {item["id"] for item in fixture[collection]}
+            delta = call("sync", "SyncPage", dict(body, cursor=page["checkpoint"]))
+            assert delta["mode"] == "changes" and not delta["items"] and not delta["deleted"] and delta["checkpoint"]
+            call("sync", data=dict(body, cursor="expired-fixture-cursor"), expected=(410,))
+    print("Source conformance passed for", info["authentication"], features)
+
+
+parser = argparse.ArgumentParser(description="Check a source serving the Signal fixture, or run the bundled example.")
+parser.add_argument("--url")
+args = parser.parse_args()
+if args.url:
+    conform(args.url, os.environ.get("METADATA_SOURCE_KEY"))
+else:
+    for secret in ("", secrets.token_hex(24)):
+        process = subprocess.Popen([sys.executable, str(example / "service.py"), "--port", "0"],
+                                   env=dict(os.environ, METADATA_SOURCE_KEY=secret), stdout=subprocess.PIPE, text=True)
+        try:
+            conform(process.stdout.readline().strip(), secret)
+        finally:
+            process.terminate()
+            process.wait(timeout=10)

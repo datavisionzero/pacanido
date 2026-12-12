@@ -20,6 +20,8 @@ with tempfile.TemporaryDirectory() as temp:
         current=db.execute("PRAGMA user_version").fetchone()[0]
         server=db.execute("SELECT id FROM installation").fetchone()[0]
         db.execute("DROP TRIGGER sync_folder_state")
+        for table in ("sourceLinks", "sourceHashes", "sourcePayloads", "sourceRecords", "sourceSync", "metadataSources"):
+            db.execute(f"DROP TABLE {table}")
         db.execute("DROP TABLE editorPaths")
         db.execute("DROP TABLE editorItems")
         db.execute("DROP TABLE editorOperations")
@@ -38,7 +40,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert db.execute("SELECT id FROM installation").fetchone()[0]==server
         assert db.execute("PRAGMA user_version").fetchone()[0]==current
         assert [row[1] for row in db.execute("PRAGMA table_info(libraryPreferences)")] == ["user","library","videoCardSecondaryField"]
-        assert all(db.execute(f"PRAGMA table_info({table})").fetchall() for table in ("editorOperations", "editorItems", "editorPaths"))
+        assert all(db.execute(f"PRAGMA table_info({table})").fetchall() for table in ("editorOperations", "editorItems", "editorPaths", "metadataSources", "sourceSync", "sourceRecords", "sourceHashes", "sourcePayloads", "sourceLinks"))
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))
         db.execute(f"PRAGMA user_version={current+1}")

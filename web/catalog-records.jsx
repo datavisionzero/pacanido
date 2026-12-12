@@ -1,3 +1,4 @@
+import {Provenance} from './catalog-references.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {Badge,Button,Glyph} from './actions.jsx';
 import {request,flash,takeFlash,catalogHash,listHash,openedFrom,leaveEditor,schemas,kinds,roleLabel,documented,label,toInput,fromInput,plural,duration} from './catalog-model.jsx';
@@ -37,6 +38,7 @@ export function RecordView({lib,kind,id}){
       <div className="hero-body">
         <p className="eyebrow">{k.singular[0].toUpperCase()+k.singular.slice(1)}{data.parent?' in '+data.parent.name:''}</p>
         <h2 id="detail-title">{record.name}</h2>
+        <Provenance lib={libId} kind={kind} id={id}/>
         {record.handle&&<p className="hint">@{record.handle}</p>}
         <div className="detail-badges"><Badge tone={data.videoCount?'accent':'neutral'}>{plural(data.videoCount,'video','videos')}</Badge>
           {data.credits.map(c=><Badge key={c.role}>{roleLabel(profile,c.role)} · {c.count}</Badge>)}</div>

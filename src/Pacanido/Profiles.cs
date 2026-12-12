@@ -160,7 +160,7 @@ static class Profiles
         if ((string?)current["profile"] == profile) return;
         var enabled = db.Rows("SELECT plugin FROM libraryPlugins WHERE library=$lib", ("lib", library)).Select(r => (string)r["plugin"]!).ToHashSet();
         foreach (var plugin in plugins ?? [])
-            if (enabled.Contains(plugin.Id) && !plugin.Manifest.Supports(profile))
+            if (enabled.Contains(plugin.Id) && !plugin.SupportsProfile(db, profile))
                 throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the profile " + profile + ". Disable it for the library first.", "profileId");
         var dependent = ProfileDependentRecords(db, library);
         if (dependent > 0)

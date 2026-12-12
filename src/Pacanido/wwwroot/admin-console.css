@@ -615,3 +615,11 @@ label.bulk-lock { margin: 1rem 0 .5rem }
 .library-switch { white-space: nowrap }
 .video-table td[data-label=Owner] { white-space: nowrap }
 .video-table td[data-label=Studio] { min-width: 8rem }
+
+.reference-panel summary { cursor: pointer; font-weight: 650 }
+.reference-panel[open] summary, .reference-panel .field-grid, .reference-panel > label { margin-bottom: 1rem }
+.reference-panel img { flex: none; object-fit: cover; border-radius: 6px }
+.reference-review, .reference-entry { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem }
+.reference-entry .heading { justify-content: flex-start }
+.reference-entry .options { margin-top: 1rem }
+.reference-panel select { min-width: 0; max-width: 100% }

@@ -32,6 +32,7 @@ static class VideoLifecycle
     {
         var args = new (string, object?)[] { ("id", id), ("target", target), ("locked", locked) };
         db.Run("""
+            UPDATE sourceLinks SET video=$target WHERE video=$id;
             UPDATE files SET video=$target,revision=revision+1 WHERE video=$id;
             UPDATE playlists SET revision=revision+1 WHERE id IN(SELECT playlist FROM entries WHERE video=$id);
             UPDATE entries SET video=$target WHERE video=$id;
