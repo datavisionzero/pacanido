@@ -135,7 +135,13 @@ Building a service? See the [Metadata Source API guide](contracts/metadata-sourc
 
 Open **Metadata sources → Sources → Add an API source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority under **Metadata sources** in each library. Review matches under **Suggestions** or opt into automatic imports for exact matches. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
 
-Choose **File matching** for each source and library. New connections in the console start with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
+To replace a plugin in one library, open **Libraries → [library] → Metadata sources → Switch to API**. Choose an existing connection or enter the API endpoint and key. For a new connection, check the automatic import option, which starts with the plugin's setting. Existing connections keep their own import policy. Choose **Verify and switch** to check the service and enable remote lookup at the plugin's priority. This sends supported file hashes to the service.
+
+The plugin stays installed for other libraries. Switching removes its settings for this library only. Resolve any open suggestions from that plugin in this library first. Matching runs in the background. Existing videos keep their metadata until a match is accepted. Locked videos stay locked. If verification fails, the library keeps its original configuration.
+
+If different person IDs in one API result would map to the same person by name, the match waits under **Suggestions**. Accepting it creates separate records for the people who lack an ID match. Check the existing records first to avoid duplicates.
+
+Choose **File matching** for each source and library. **Add an API source** starts with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
 
 | Mode | What to sync first | Requests during matching and import |
 | --- | --- | --- |

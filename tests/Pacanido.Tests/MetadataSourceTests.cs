@@ -274,6 +274,46 @@ public class MetadataSourceTests
     }
 
     [Fact]
+    public async Task SwitchChecksProfileHashesAndSuggestionsAndChangesOnlyOneLibrary()
+    {
+        using var store = new TestStore();
+        using var db = store.Open();
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        var old = new LoadedPlugin(new PluginManifest("example.matcher", "Installed", "1.0.0", "test.dll", 1), "");
+        db.Run("""
+            INSERT INTO libraries(id,name,profile) VALUES('a','First','org.pacanido.standard'),('b','Second','org.pacanido.standard');
+            INSERT INTO folders(id,library,path) VALUES('d','a','/media/a'),('e','b','/media/b');
+            INSERT INTO videos(id,library,title,createdAt) VALUES('v','a','Original',''),('w','b','Other','');
+            INSERT INTO files(id,folder,rel,size,modified,observed,video) VALUES('f','d','a.mp4',1,1,1,'v'),('g','e','b.mp4',1,1,1,'w');
+            """);
+        foreach (var lib in new[] { "a", "b" }) PluginAdmin.EnableForLibrary(db, old, lib, true);
+        db.Run("""
+            UPDATE libraryPlugins SET priority=5,settings='{"option":true}' WHERE plugin=$old;
+            INSERT INTO handovers VALUES('v',$old,'pending',1),('w',$old,'pending',1);
+            INSERT INTO pluginMatches(plugin,file,state,at) VALUES($old,'f','suggested',1),($old,'g','suggested',1);
+            """, ("old", old.Id));
+        var change = new LibrarySourceSwitch("a", old, false);
+        LoadedPlugin Switch(MetadataSource source) => host.AddSource(source, "New", null, [], false, change);
+        var incompatible = await Discover(Discovery.Replace("\"*\"", "\"another.profile\""));
+        var shaOnly = await Discover(Discovery.Replace("oshash", "sha256"));
+        var lookup = await Discover();
+        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => Switch(incompatible)).Code);
+        Assert.Equal("hash_unsupported", Assert.Throws<ApiError>(() => Switch(shaOnly)).Code);
+        Assert.Equal("open_suggestions", Assert.Throws<ApiError>(() => Switch(lookup)).Code);
+        Assert.Empty(host.Plugins);
+        Assert.Empty(db.Rows("SELECT * FROM metadataSources"));
+        Assert.Equal(2, db.Rows("SELECT * FROM libraryPlugins WHERE plugin=$old", ("old", old.Id)).Count);
+        db.Run("UPDATE pluginMatches SET state='dismissed' WHERE file='f'");
+        var next = Switch(lookup);
+        Assert.Single(db.Rows("SELECT 1 FROM libraryPlugins WHERE library='a' AND plugin=$id AND priority=5 AND matchMode='remote'", ("id", next.Id)));
+        Assert.Single(db.Rows("SELECT 1 FROM libraryPlugins WHERE library='b' AND plugin=$old AND priority=5 AND json_extract(settings,'$.option')", ("old", old.Id)));
+        Assert.Single(db.Rows("SELECT 1 FROM handovers WHERE video='v' AND plugin=$id AND state='pending'", ("id", next.Id)));
+        Assert.Single(db.Rows("SELECT 1 FROM handovers WHERE video='w' AND plugin=$old", ("old", old.Id)));
+        Assert.Single(db.Rows("SELECT 1 FROM pluginMatches WHERE file='g' AND state='suggested' AND plugin=$old", ("old", old.Id)));
+        Assert.Single(db.Rows("SELECT 1 FROM plugins WHERE id=$id AND NOT autoApply", ("id", next.Id)));
+    }
+
+    [Fact]
     public async Task MigrationPreservesVideosLocksAndPriorityAndRejectsCustomTemplates()
     {
         using var store = new TestStore();

@@ -454,7 +454,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         return plugin;
     }
 
-    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, LegacyLookup? migration = null, string? matchMode = null)
+    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, ISourceMigration? migration = null, string? matchMode = null)
     {
         lock (sourceLock)
         {
@@ -473,6 +473,24 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             tx.Commit();
             activePlugins = [.. activePlugins, plugin];
             return plugin;
+        }
+    }
+
+    public async Task<LoadedPlugin> UseExistingSource(string id, LibrarySourceSwitch change, CancellationToken cancel)
+    {
+        var target = Find(id);
+        if (target?.Source == null || !target.Loaded || !Enabled(id))
+            throw new ApiError(409, "source_unavailable", "Choose a running API source.");
+        // Check the saved credentials without refreshing shared settings in other libraries.
+        var verified = await MetadataSource.Discover(http, target.Source.Endpoint.AbsoluteUri, MetadataSource.Key(this, id), cancel);
+        lock (sourceLock)
+        {
+            if (Find(id) != target) throw new ApiError(409, "source_changed", "Reload the connection before switching.");
+            using var db = store.Open();
+            using var tx = db.BeginTransaction();
+            change.Transfer(db, target, verified);
+            tx.Commit();
+            return target;
         }
     }
 

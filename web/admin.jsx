@@ -218,7 +218,7 @@ function Console(){
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
       <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
-        plugins:<LibraryPlugins key={id} {...props} lib={entity}/>,
+        plugins:<LibraryPlugins key={id} {...props} lib={entity} notice={notice}/>,
         access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
     return <>
       <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>API keys</a><h1>{entity.name}</h1></header>

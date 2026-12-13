@@ -13,7 +13,7 @@ sealed partial record MetadataSource
 }
 
 /// <summary>Explicit conversion of the reference plugin's simple lookup template. Never copy a credential.</summary>
-sealed record LegacyLookup(string Endpoint, string Algorithm)
+sealed record LegacyLookup(string Endpoint, string Algorithm) : ISourceMigration
 {
     public const string Id = "org.pacanido.hash-lookup";
     public static ApiError Changed() => new(409, "migration_unavailable", "The HTTP lookup configuration is unavailable or has changed. Reload its settings.");

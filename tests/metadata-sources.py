@@ -38,6 +38,15 @@ class Service(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(body).encode())
 
     def do_GET(self):
+        if self.path.startswith("/test/lookup/"):
+            return self.reply({"confidence": "exact", "document": {"schemaVersion": "1",
+                              "video": {"id": "v", "title": "Original"},
+                              "people": [{"id": "old", "name": "Alex"}],
+                              "credits": [{"videoId": "v", "personId": "old", "role": "Actor"}],
+                              "versions": [{"hashes": {"oshash": self.path.split("/")[-1]}}]}})
+        if self.path == "/names/v1/capabilities":
+            return self.reply({"name": "Names", "apiVersion": "1", "authentication": "none",
+                               "profiles": ["org.pacanido.standard"], "capabilities": ["hashLookup"], "hashAlgorithms": ["oshash"]})
         if self.path == "/sync/v1/capabilities":
             return self.reply({"name": "Sync", "apiVersion": "1", "authentication": "none",
                                "profiles": ["*"], "capabilities": ["sync"], "syncCollections": ["people"]})
@@ -57,6 +66,11 @@ class Service(BaseHTTPRequestHandler):
         key = self.headers.get("Authorization")
         source = next((name for name, value in keys.items() if key == "Bearer " + value), None)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/names/v1/lookup":
+            return self.reply({"confidence": "exact", "document": {"schemaVersion": "1", "profileId": "org.pacanido.standard",
+                               "video": {"id": "v", "title": "New credits"}, "versions": [{"hashes": body["hashes"]}],
+                               "people": [{"id": p, "name": "Alex", "externalId1": p} for p in ("alice", "alex")],
+                               "credits": [{"videoId": "v", "personId": p, "role": "Actor"} for p in ("alice", "alex")]}})
         if self.path == "/sync/v1/sync":
             assert body["collection"] == "people" and set(body) <= {"collection", "limit", "cursor"}
             cursor = body.get("cursor")
@@ -684,14 +698,69 @@ def check_migration(directory, endpoint):
     subprocess.run(["dotnet", "build", "plugins/HashLookup", "--nologo"], check=True)
     media = directory / "media"
     media.mkdir()
+    for folder in ("first", "second", "keep", "names"):
+        (media / folder).mkdir()
+    shutil.copy("samples/library/signal-320.mp4", media / "first")
     env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
                PACANIDO_PLUGIN_PATHS=str(Path("plugins/HashLookup/bin/Debug/net10.0").resolve()), PACANIDO_SAFE_MODE="0")
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     legacy = "org.pacanido.hash-lookup"
     with running(env) as call:
-        library = call("/admin/libraries", "POST", {"name": "Migration", "folders": [str(media)]})["id"]
+        first, second, library = [call("/admin/libraries", "POST", {"name": name, "folders": [str(media / name)]})["id"]
+                                  for name in ("first", "second", "keep")]
         call(f"/admin/plugins/{legacy}", "PATCH", {"settings": {"urlTemplate": endpoint + "/lookup/{oshash}", "apiKey": keys["two"]}})
-        call(f"/admin/plugins/{legacy}/libraries/{library}", "PUT", {"enabled": True})
+        for lib in (first, second, library):
+            call(f"/admin/plugins/{legacy}/libraries/{lib}", "PUT", {"enabled": True})
+        switch = lambda lib: f"/admin/libraries/{lib}/plugins/{legacy}/switch-to-api"
+        def grants(lib):
+            return {p["id"]: p for p in call(f"/admin/libraries/{lib}/plugins")["plugins"] if p["enabled"]}
+        with sqlite3.connect(directory / "data" / "pacanido.sqlite") as db:
+            wait(lambda: db.execute("SELECT id FROM files").fetchone())
+            db.execute("UPDATE files SET observed=observed-60")
+            db.commit()
+            wait(lambda: grants(first)[legacy]["ownedVideos"] == 1)
+            video, = db.execute("SELECT id FROM videos WHERE title='Original'").fetchone()
+            call(f"/admin/libraries/{first}/videos/{video}/lock", "PUT", {"locked": True})
+            previous = grants(first)[legacy]
+            assert previous["autoApply"]
+            call(switch(first), "POST", {"endpoint": endpoint, "apiKey": "bad"}, 400)
+            call(switch(first), "POST", {"endpoint": endpoint.removesuffix("/test") + "/catalog"}, 409)
+            assert grants(first)[legacy] == previous and not db.execute("SELECT 1 FROM metadataSources").fetchone()
+            source = call(switch(first), "POST", {"endpoint": endpoint, "apiKey": keys["one"],
+                                                  "name": "New API", "autoApply": True})["id"]
+            assert list(grants(first)) == [source] and list(grants(second)) == [legacy]
+            api = grants(first)[source]
+            assert api["priority"] == previous["priority"] and api["matchMode"] == "remote" and api["autoApply"]
+            assert db.execute("SELECT title,locked FROM videos WHERE id=?", (video,)).fetchone() == ("Original", 1)
+            call(f"/admin/libraries/{first}/videos/{video}/lock", "PUT", {"locked": False})
+            wait(lambda: grants(first)[source]["ownedVideos"] == 1)
+            assert db.execute("SELECT id,title FROM videos").fetchall() == [(video, "one")]
+            assert not call("/admin/plugins/suggestions")
+            call(switch(first), "POST", {"endpoint": endpoint, "apiKey": keys["one"]}, 409)
+            call(switch(second), "POST", {"sourceId": source, "autoApply": False}, 409)
+            assert list(grants(second)) == [legacy]
+            assert call(switch(second), "POST", {"sourceId": source, "autoApply": True})["id"] == source
+            assert list(grants(second)) == [source] and list(grants(library)) == [legacy]
+            assert db.execute("SELECT count(*) FROM metadataSources").fetchone() == (1,)
+            assert db.execute("SELECT library FROM providerAccess WHERE provider=(SELECT provider FROM plugins WHERE id=?)",
+                              (legacy,)).fetchall() == [(library,)]
+        # A name-only plugin binding cannot silently combine two incoming API identities.
+        shutil.copy("samples/library/signal-320.mp4", media / "names")
+        names = call("/admin/libraries", "POST", {"name": "Names", "folders": [str(media / "names")]})["id"]
+        call(f"/admin/plugins/{legacy}/libraries/{names}", "PUT", {"enabled": True})
+        with sqlite3.connect(directory / "data" / "pacanido.sqlite") as db:
+            wait(lambda: db.execute("SELECT id FROM files WHERE folder IN (SELECT id FROM folders WHERE library=?)", (names,)).fetchone())
+            db.execute("UPDATE files SET observed=observed-60 WHERE folder IN (SELECT id FROM folders WHERE library=?)", (names,))
+            db.commit()
+            wait(lambda: grants(names)[legacy]["ownedVideos"] == 1)
+            new = call(switch(names), "POST", {"endpoint": endpoint.removesuffix("/test") + "/names", "autoApply": True})["id"]
+            suggestion, = wait(lambda: call("/admin/plugins/suggestions"))
+            assert suggestion["plugin"] == new and "Different person IDs" in suggestion["error"]
+            assert grants(names)[new]["suggestions"] == 1
+            assert db.execute("SELECT title FROM videos WHERE library=?", (names,)).fetchone() == ("Original",)
+            call(f"/admin/plugins/suggestions/{new}/{suggestion['file']}", "POST", {"accept": True})
+            assert db.execute("""SELECT json_extract(r.data,'$.externalId1') FROM records r JOIN associations a ON r.id=a.record
+                                 WHERE r.library=? AND r.kind='people' ORDER BY 1""", (names,)).fetchall() == [("alex",), ("alice",)]
         original = next(p for p in call("/admin/plugins")["plugins"] if p["id"] == legacy)
         assert original["status"] == "running" and original["migration"]["endpoint"] == endpoint + "/"
         call("/admin/metadata-sources/migrate", "POST", {"endpoint": endpoint + "/"}, 400)
@@ -699,6 +768,7 @@ def check_migration(directory, endpoint):
         target = call("/admin/metadata-sources/migrate", "POST", {"endpoint": endpoint + "/", "apiKey": keys["one"]})["id"]
     with running(env) as call:
         state = {p["id"]: p for p in call("/admin/plugins")["plugins"]}
+        assert set(state[source]["libraries"]) == {first, second} and state[source]["autoApply"]
         assert not state[legacy]["enabled"] and not state[legacy]["libraries"]
         assert state[target]["libraries"] == [library] and state[target]["enabled"] and not state[target]["autoApply"]
         assert state[target]["connection"]["restrictHash"] == "oshash"

@@ -250,7 +250,7 @@ static class PluginMatching
             if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
             // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.
             var bound = new Dictionary<string, string>();
-            var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data)>();
+            var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data, bool ByExternalId)>();
             foreach (var kind in Kinds)
                 foreach (var item in (doc[kind] as JsonArray ?? []).OfType<JsonObject>().OrderBy(r => r["parentId"] != null))
                 {
@@ -259,7 +259,8 @@ static class PluginMatching
                     if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external && !string.IsNullOrWhiteSpace(external))
                         matches = db.Rows("SELECT id,revision,data FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.externalId1')=$ext ORDER BY id LIMIT 2",
                             ("lib", library), ("kind", kind), ("ext", external));
-                    if (matches.Count == 0)
+                    var byExternalId = matches.Count > 0;
+                    if (!byExternalId)
                     {
                         string? parent = Text(item["parentId"], kind + ".parentId");
                         if (parent != null && !bound.TryGetValue(parent, out parent)) continue;
@@ -274,12 +275,25 @@ static class PluginMatching
                     bound[local] = id;
                     var binding = new JsonObject { ["id"] = id, ["revision"] = (long)match["revision"]!, ["action"] = "reuse" };
                     bindings[local] = binding;
-                    if (kind == "people") people.Add((id, item, binding, matches.Count == 1 ? (string?)match["data"] : null));
+                    if (kind == "people") people.Add((id, item, binding, matches.Count == 1 ? (string?)match["data"] : null, byExternalId));
                 }
             // A person must be unambiguous in both the library and this result.
             foreach (var group in people.GroupBy(p => p.Id))
-                foreach (var (id, person, binding, data) in group)
+            {
+                // A plugin may have supplied names without IDs. Never collapse two API
+                // identities into a single credit through a name-only binding.
+                var collision = plugin.Source != null && group.Count() > 1 &&
+                    group.Select(p => Text(p.Person["externalId1"], "people.externalId1"))
+                        .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().Skip(1).Any();
+                if (collision && !confirmed)
+                    throw new MatchSuggestion("Different person IDs match the same name. Accept to create separate records for people without an ID match.");
+                foreach (var (id, person, binding, data, byExternalId) in group)
                 {
+                    if (collision && !byExternalId)
+                    {
+                        bindings.Remove((string)person["id"]!);
+                        continue;
+                    }
                     if (group.Count() != 1 || data == null || !PreparePersonUpdate(person, JsonNode.Parse(data)!.AsObject()))
                     {
                         person.Remove("portrait");
@@ -290,6 +304,7 @@ static class PluginMatching
                     if (person.Any(field => field.Key is not ("id" or "portrait"))) binding["action"] = "update";
                     else if (Text(person["portrait"], "people.portrait") is { } path) portraitOnly.Add((binding, path));
                 }
+            }
         }
         plan["bindings"] = bindings;
         plan["versions"] = planVersions;

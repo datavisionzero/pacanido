@@ -47,6 +47,18 @@ function RestartNotice({data,api,run,reload}){
   </section>;
 }
 
+export function SourceFields(){
+  return (
+    <div>
+      <label>API endpoint<input type="url" name="endpoint" placeholder="https://metadata.example/api/" required maxLength={2000}/>
+        <small>Use HTTPS or a local loopback address without credentials.</small></label>
+      <label>API key<input type="password" autoComplete="off" name="apiKey" maxLength={4000}/>
+        <small>Leave blank for public services. A key is sent to this endpoint during setup.</small></label>
+      <label>Display name<input name="name" maxLength={100} placeholder="Use the service name"/></label>
+    </div>
+  );
+}
+
 function ConnectSource({state,api,run,done}){
   return <>
     <p>Connect a service that supports the <a href={sourceGuide} target="_blank" rel="noreferrer">Metadata Source API v1</a>. The server checks its capabilities before saving.</p>
@@ -55,13 +67,7 @@ function ConnectSource({state,api,run,done}){
         libraries:form.getAll('libraries'),matchMode:form.get('matchMode'),autoApply:form.has('autoApply')});
       await done();
     },'Metadata source connected.'))}>
-      <div>
-        <label>API endpoint<input type="url" name="endpoint" placeholder="https://metadata.example/api/" required maxLength={2000}/>
-          <small>Use HTTPS or a local loopback address without credentials.</small></label>
-        <label>API key<input type="password" autoComplete="off" name="apiKey" maxLength={4000}/>
-          <small>Leave blank for public services. A key is sent to this endpoint during setup.</small></label>
-        <label>Display name<input name="name" maxLength={100} placeholder="Use the service name"/></label>
-      </div>
+      <SourceFields/>
       <div>
         {state.libraries.length>0&&<>
           <fieldset className="options"><legend>Libraries</legend>

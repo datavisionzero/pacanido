@@ -1,7 +1,7 @@
 import {MatchingMode} from './matching-mode.jsx';
 import React,{useEffect,useState} from 'react';
-import {Action,Badge,Button,onSubmit} from './actions.jsx';
-import {SettingField} from './plugins.jsx';
+import {Action,Badge,Button,Drawer,onSubmit} from './actions.jsx';
+import {SettingField,SourceFields} from './plugins.jsx';
 
 const FILENAMES='org.pacanido.filenames';
 const templates=[['fileName','File name only'],['studioTitle','Studio / title'],['folderTitle','Folder as title'],
@@ -98,8 +98,52 @@ function GenericSettings({lib,plugin,api,run,reload}){
   </form>;
 }
 
-export function LibraryPlugins({lib,state,api,run,report}){
+function SwitchToApi({lib,plugin,plugins,busy,notice,close,submit}){
+  const [id,setId]=useState('');
+  const sources=plugins.filter(p=>p.remote);
+  const target=sources.find(p=>p.id===id);
+  const reason=p=>!p.running?'Not running':!p.supported?'Incompatible profile':
+    !p.matchingModes.includes('remote')?'No remote lookup':'';
+  if(plugin.suggestions>0)return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
+    <p>{plugin.name} has {plural(plugin.suggestions,'open suggestion','open suggestions')} in {lib.name}.
+      Accept or dismiss them before switching this library.</p>
+    <div><Button primary icon="next" label="Review suggestions" href="#plugins/suggestions"/></div>
+  </Drawer>;
+  return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
+    <p>Replace <strong>{plugin.name}</strong> in <strong>{lib.name}</strong> at the same priority.
+      The plugin stays installed and other libraries keep their settings.
+      {' '}The service must support the <a href={'#libraries/'+lib.id+'/general'}>{lib.profileId} profile</a>.</p>
+    <form onSubmit={onSubmit(form=>submit(target?{sourceId:target.id,autoApply:target.autoApply}:{
+      endpoint:form.get('endpoint'),apiKey:form.get('apiKey'),name:form.get('name'),autoApply:form.has('autoApply')
+    }))}>
+      {sources.length>0&&<label>API source
+        <select value={id} onChange={event=>setId(event.target.value)}>
+          <option value="">Connect a new API source</option>
+          {sources.map(p=><option key={p.id} value={p.id} disabled={!!reason(p)}>
+            {p.name} · {p.endpoint}{reason(p)&&' · '+reason(p)}
+          </option>)}
+        </select>
+      </label>}
+      {target?<p className="callout">{target.autoApply?'This connection imports exact matches automatically.':'This connection sends all matches to Suggestions for review.'}
+        {' '}<a href={'#plugins/'+encodeURIComponent(target.id)}>Manage connection</a></p>:<>
+        <SourceFields/>
+        <label><input type="checkbox" name="autoApply" defaultChecked={plugin.autoApply}/><span>Import exact matches automatically
+          <small>Starts with the plugin’s setting. Leave unchecked to review all matches under Suggestions.</small></span></label>
+      </>}
+      <p className="hint">Remote lookup sends supported file hashes to the service. Accepted matches can replace existing metadata.
+        Locked videos and unmatched videos keep their metadata.</p>
+      {plugin.settings.length>0&&<p className="hint">Switching clears the plugin’s settings for this library.</p>}
+      <div className="actions">
+        <Button primary icon="next" label="Verify and switch" disabled={busy}/>
+        <Button type="button" label="Cancel" disabled={busy} onClick={close}/>
+      </div>
+    </form>
+  </Drawer>;
+}
+
+export function LibraryPlugins({lib,state,api,run,report,busy,notice}){
   const [data,setData]=useState(null);
+  const [switching,setSwitching]=useState(null);
   async function load(){try{setData(await api('libraries/'+lib.id+'/plugins'));}catch(e){report(e.message,'error');}}
   useEffect(()=>{load();},[lib.id]);
   if(!data)return <p>Loading metadata sources …</p>;
@@ -113,6 +157,11 @@ export function LibraryPlugins({lib,state,api,run,report}){
   const move=(index,step)=>{const ids=enabled.map(p=>p.id);const [item]=ids.splice(index,1);ids.splice(index+step,0,item);order(ids);};
   const owners=[...enabled.filter(p=>p.matches),...(filenames?.enabled?[filenames]:[])];
   return <>
+    {switching&&<SwitchToApi lib={lib} plugin={switching} plugins={data.plugins} busy={busy} notice={notice}
+      close={()=>setSwitching(null)} submit={body=>run(async()=>{
+        await api('libraries/'+lib.id+'/plugins/'+encodeURIComponent(switching.id)+'/switch-to-api','POST',body);
+        setSwitching(null);await load();
+      },'Switched to API. Matching runs in the background.')}/>}
     <section className="group"><h2>Sources in order of priority</h2>
       <p className="hint">Higher-priority sources can replace metadata from lower-priority sources. Locked videos and videos owned by an API key require review.</p>
       {enabled.length||filenames?.enabled?<ul className="cards">
@@ -123,6 +172,7 @@ export function LibraryPlugins({lib,state,api,run,report}){
             <a href={'#plugins/'+encodeURIComponent(p.id)}>Manage source and sync collections</a></>:
           <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details>}</div>
           <div className="actions">
+            {!p.remote&&<Button icon="next" label="Switch to API…" onClick={()=>{report('');setSwitching(p);}}/>}
             <Action type="button" icon="back" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
             <Action type="button" icon="next" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
             <Button icon="power" label="Disable" onClick={()=>toggle(p,false)}/></div></li>)}
