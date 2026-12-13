@@ -1,6 +1,12 @@
 # Using the public interfaces
 
-The v1 OpenAPI document lists HTTP operations and security schemes. A provider key and a signed-in user session are separate Bearer credentials. The libraries supplied in these paths are stable UUIDs. Server-side paths and the provider keys of other applications are administration data.
+## Choose a metadata interface
+
+- **Offer your catalog to pacanido.** Implement the [Metadata Source API v1 draft](metadata-source-v1.md). pacanido calls your service and uses a key you issue if you require authentication. Start with the [Python example](../examples/metadata-source/README.md) or the [source OpenAPI document](metadata-source-v1.json).
+- **Read or edit a pacanido library from your application.** Follow the [provider workflow](#provider-workflow) below. A pacanido administrator issues your provider key and grants library access.
+- **Run code inside pacanido.** Use the [.NET plugin API](../PLUGINS.md#writing-a-plugin) for custom matching, hash algorithms or scheduled tasks.
+
+The [pacanido server OpenAPI document](openapi-v1.json) lists HTTP operations and security schemes for the provider and media clients below. A provider key and a signed-in user session are separate Bearer credentials. The libraries supplied in these paths are stable UUIDs. Server-side paths and the provider keys of other applications are administration data.
 
 ## LAN server discovery
 

@@ -30,25 +30,30 @@ def validator_for(name):
     return Draft202012Validator(schema, registry=registry)
 
 
+example = contracts.parent / "examples/metadata-source"
+fixture = json.loads((example / "fixture.json").read_text())
 guide = (contracts / "metadata-source-v1.md").read_text()
 examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
-names = ["Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Sync", "SyncPage", "SyncPage", "SyncPage", "HashIndexRecord", "VideoFetch"]
+names = [
+    "Capabilities", "Lookup", "Match",  # Two-endpoint quick start
+    "Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page",
+    "Sync", "SyncPage", "SyncPage", "SyncPage", "HashIndexRecord", "VideoFetch",
+]
 assert len(examples) == len(names)
-for name, example in zip(names, examples):
+for name, payload in zip(names, examples):
     validator = validator_for(name)
-    validator.validate(example)
+    validator.validate(payload)
     assert not validator.is_valid({})
-assert examples[1]["hashes"] == examples[2]["document"]["versions"][0]["hashes"]
+    if name == "Lookup":
+        assert payload["hashes"] == {"oshash": fixture["hashes"]["oshash"]}
+    if name == "Match":
+        assert payload["document"]["versions"][0]["hashes"] == {"oshash": fixture["hashes"]["oshash"]}
 print("Metadata source v1 examples passed.")
 
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
-
-
-example = contracts.parent / "examples/metadata-source"
-fixture = json.loads((example / "fixture.json").read_text())
 
 
 def conform(url, key):

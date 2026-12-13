@@ -12,6 +12,7 @@ function Status({plugin}){
   return <Badge tone={tone}>{label}</Badge>;
 }
 const developerGuide='https://github.com/datavisionzero/pacanido/blob/main/PLUGINS.md#writing-a-plugin';
+const sourceGuide='https://github.com/datavisionzero/pacanido/blob/main/contracts/metadata-source-v1.md';
 function plural(n,one,many){return n+' '+(n===1?one:many);}
 
 /** Loads the plugin overview and reloads it after each change. */
@@ -42,7 +43,7 @@ function RestartNotice({data,api,run,reload}){
 
 function ConnectSource({state,api,run,reload}){
   return <section className="group"><h2>Add an API source</h2>
-    <p>Connect a service that supports metadata source API v1. The server checks its capabilities before saving.</p>
+    <p>Connect a service that supports the <a href={sourceGuide} target="_blank" rel="noreferrer">Metadata Source API v1</a>. The server checks its capabilities before saving.</p>
     <form onSubmit={onSubmit((form,element)=>run(async()=>{
       await api('metadata-sources','POST',{endpoint:form.get('endpoint'),name:form.get('name'),apiKey:form.get('apiKey'),
         libraries:form.getAll('libraries'),matchMode:form.get('matchMode'),autoApply:form.has('autoApply')});

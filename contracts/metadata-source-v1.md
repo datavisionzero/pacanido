@@ -1,8 +1,65 @@
-# Metadata source API v1 draft
+# Metadata Source API v1 draft
 
-An external metadata service implements discovery and at least one of hash lookup, catalog browsing, search or synchronization. A client such as pacanido connects to it. The [metadata management API](README.md) runs in the other direction and has separate credentials.
+Run a metadata service that pacanido can query over HTTPS. Implement discovery and at least one of hash lookup, catalog browsing, search or synchronization. To manage an existing pacanido library from your application, see the [Provider API](README.md#provider-workflow).
 
-The [OpenAPI 3.1 document](metadata-source-v1.json) references the shared [sidecar definitions](sidecar-v1.schema.json). Keep both JSON files in the same directory.
+The [OpenAPI 3.1 document](metadata-source-v1.json) references the shared [sidecar definitions](sidecar-v1.schema.json). Keep both JSON files in the same directory. See [protocol release notes](#protocol-release-notes) for the draft supported by each server release.
+
+## Getting started in 5 minutes
+
+[Run the Python example](../examples/metadata-source/README.md) to try all modules, or implement these two endpoints in your own service. For a base URL of `https://metadata.example/api/`, the first request goes to `https://metadata.example/api/v1/capabilities`.
+
+**1. Advertise a public OSHash lookup.** Return HTTP 200 and this JSON from `GET v1/capabilities`.
+
+```json
+{
+  "apiVersion": "1",
+  "name": "Signal lookup",
+  "authentication": "none",
+  "profiles": ["*"],
+  "capabilities": ["hashLookup"],
+  "hashAlgorithms": ["oshash"]
+}
+```
+
+**2. Identify one file.** Accept `POST v1/lookup` with a JSON body. This request contains the [OSHash](#calculate-oshash) of the [sample MP4](../samples/library/signal-320.mp4).
+
+```json
+{"hashes":{"oshash":"e1cd9aff5da0dca5"}}
+```
+
+Return HTTP 404 for an unknown hash. For the sample return HTTP 200 with a title, a stable video ID and one version that echoes the matching hash.
+
+```json
+{
+  "confidence": "exact",
+  "document": {
+    "schemaVersion": "1",
+    "video": {"id": "signal", "title": "Signal study"},
+    "versions": [{"hashes": {"oshash": "e1cd9aff5da0dca5"}}]
+  }
+}
+```
+
+**3. Try it in pacanido.** Add the sample MP4 to a test library, then open **Metadata sources → Sources → Add an API source**. Enter your base URL, select the library and choose **Remote lookup**. Leave automatic import off. After scanning, check **Suggestions** for *Signal study*. See the [example walkthrough](../examples/metadata-source/README.md#connect-pacanido) for Docker and local setup.
+
+**For a protected service**, set `authentication` to `bearer` and give the administrator a service key to enter in **API key**. Require the Authorization header even on the first request. Set `METADATA_SOURCE_KEY` in your shell and substitute your own discovery URL in this command.
+
+```sh
+curl -fsS -H "Authorization: Bearer $METADATA_SOURCE_KEY" https://metadata.example/api/v1/capabilities
+```
+
+### Choose additional capabilities
+
+| What users can do | What your service advertises |
+| --- | --- |
+| Browse or search a single collection in the editor | [`catalog` or `search`](#browse-and-search) with `collections`, for example `["people"]`. Either can stand alone. |
+| Identify multiple files per request | [`batchLookup`](#look-up-a-batch) alongside `hashLookup` |
+| Search a local reference catalog | [`sync`](#synchronize-a-collection) with the desired `syncCollections` |
+| Match locally and fetch only the selected video by ID | [`sync` with `hashIndex` and `videoFetch`](#local-matching-and-selective-fetch) |
+| Match and import offline | [`sync` with `videos`](#local-matching-and-selective-fetch), including versions and associations |
+| Display covers or portraits | [`artwork`](#artwork) with image IDs in the records |
+
+Both local matching modes work independently of `hashLookup`. [Check your implementation](#implement-and-test-a-service) against the sample data before sharing your base URL.
 
 ## Transport and access
 
@@ -43,6 +100,17 @@ Required fields are `apiVersion` (the string `"1"`), `name` (1–100 characters)
 List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Imports use the current compatible local revision.
 
 Discovery is cached so the server can start offline. **Verify and refresh** checks access and refreshes the cache. A replacement key is verified before it is saved. Incompatible changes leave the last configuration intact. If the service drops a matching capability, switch affected libraries to reference only before refreshing.
+
+## Calculate OSHash
+
+Start with the file size in bytes. Read the first and last 65,536 bytes as unsigned 64-bit little-endian integers and add them to the size, wrapping modulo 2⁶⁴. Format the result as 16 lowercase hexadecimal digits, including leading zeros. pacanido skips OSHash for files smaller than 131,072 bytes.
+
+| Test file | Bytes | OSHash |
+| --- | ---: | --- |
+| [signal-320.mp4](../samples/library/signal-320.mp4) | 672100 | `e1cd9aff5da0dca5` |
+| [signal-480.webm](../samples/library/signal-480.webm) | 1267803 | `875f31b11a0ff60a` |
+
+The [sample manifest](../samples/manifest.json) also includes the SHA-256 digests. The [example service](../examples/metadata-source/service.py) recognizes only the MP4.
 
 ## Look up one file
 
@@ -163,9 +231,15 @@ When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in 
 
 ## Implement and test a service
 
-Run `python3 examples/metadata-source/service.py` from the repository root and connect to `http://127.0.0.1:8787/` from a server on the same host. The example uses only the Python standard library and the [Signal fixture](../examples/metadata-source/fixture.json). Set `METADATA_SOURCE_KEY` to require Bearer access. Loopback refers to the client's own network namespace, including when running under Docker.
+Use this checklist before connecting a library.
 
-With `jsonschema`, `referencing` and `openapi-spec-validator` installed, run the following checks.
+- [ ] Discovery lists only supported operations, profiles and algorithms. Test the configured base path, including any prefix.
+- [ ] A protected service rejects missing or invalid keys on every endpoint, including discovery and artwork.
+- [ ] Lookup returns one matching version for a known hash and HTTP 404 for an unknown hash. Use `probable` for uncertain matches.
+- [ ] For sync, verify that a snapshot ends with a checkpoint, changes include deletions and expired cursors return HTTP 410.
+- [ ] For selective fetch, verify that IDs, versions and hashes agree between the index and the fetched document.
+
+Run the [conformance suite](../tests/metadata-source-contract.py) from the repository root in a Python environment with `jsonschema`, `referencing` and `openapi-spec-validator` installed. The first two commands check the specification, guide and bundled example. The last checks a running implementation serving the [Signal fixture](../examples/metadata-source/fixture.json). [Start the example](../examples/metadata-source/README.md) or replace the URL with your own test service.
 
 ```sh
 python3 -m openapi_spec_validator contracts/metadata-source-v1.json
@@ -173,10 +247,17 @@ python3 tests/metadata-source-contract.py
 python3 tests/metadata-source-contract.py --url http://127.0.0.1:8787/
 ```
 
-The default suite checks this guide and starts the example in public and protected modes. With `--url` it tests the advertised modules of another implementation serving the same fixture. Set the key in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
+The default suite starts the example in public and protected modes. With `--url` it selects tests by advertised capability. Set `METADATA_SOURCE_KEY` in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available when offered and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
 
 ## Compatibility and releases
 
 The protocol is versioned independently of the server. Draft revisions carry a prerelease suffix. Publish the guide, OpenAPI file, referenced sidecar schema, fixtures, example and passing conformance tests together. Add optional fields and opt-in capabilities in minor releases. Reserve patch releases for compatible clarifications and fixes. Clients ignore unknown optional fields. Announce deprecations in the guide and release notes, maintain the old operation through its major version and introduce incompatible changes under a new major path. Keep the existing single-file operation available to v1 clients.
 
-See the [roadmap](../ROADMAP.md) for subsequent modules.
+### Protocol release notes
+
+Both drafts use `"apiVersion": "1"` in discovery.
+
+- **1.0.0-draft.5 · pacanido 0.1.0-rc.22** adds [local matching](#local-matching-and-selective-fetch). To support selective fetch, add the `hashIndex` sync collection and `videoFetch`. Services already syncing complete `videos` can support offline matching without a new endpoint. Existing lookup services need no changes.
+- **1.0.0-draft.4 · pacanido 0.1.0-rc.21** introduces discovery, single and batch lookup, catalog browsing, search, artwork and synchronization. Existing HTTP lookup plugin users can [switch compatible configurations](../PLUGINS.md#switching-from-http-lookup).
+
+See the [roadmap](../ROADMAP.md) for implementation and test coverage.

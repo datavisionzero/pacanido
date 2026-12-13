@@ -2,6 +2,10 @@
 
 A self-hosted video catalog and Direct Play server. The 0.1.0-rc.22 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
+**Using a metadata service?** [Connect a source](#metadata-sources) to search its catalog, match files by hash or work offline.
+
+**Running a metadata service?** [Implement the Metadata Source API](contracts/metadata-source-v1.md) to make your catalog available to pacanido users. You can start with two HTTP endpoints.
+
 ## Install the pilot candidate
 
 The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.22) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
@@ -101,6 +105,22 @@ Open the database only through the server. The server replaces SQLite's `NOCASE`
 
 ## Developer interfaces
 
+### Choose a metadata integration
+
+| What you want to build | Interface | How it connects |
+| --- | --- | --- |
+| A service that offers metadata to pacanido users | [Metadata Source API v1 draft](contracts/metadata-source-v1.md) | pacanido calls your HTTPS service. |
+| An application that reads or updates a pacanido library | [Provider API](contracts/README.md#provider-workflow) | Your application calls pacanido with a provider key. |
+| A .NET extension for matching, hashing or scheduled tasks | [Plugin API](PLUGINS.md#writing-a-plugin) | Your code runs inside the pacanido server. |
+
+### Implement the Metadata Source API
+
+Start with [discovery and a single lookup](contracts/metadata-source-v1.md#getting-started-in-5-minutes), or offer just a searchable collection such as people. Each service advertises its own capabilities. Administrators can connect it without installing a plugin or restarting the server.
+
+Use the [OpenAPI document](contracts/metadata-source-v1.json) with its [sidecar schema](contracts/sidecar-v1.schema.json). [Run the Python example](examples/metadata-source/README.md) and [check your service](contracts/metadata-source-v1.md#implement-and-test-a-service) with the [conformance tests](tests/metadata-source-contract.py).
+
+### Editor, provider and media clients
+
 Native administrators can use the [editor API](contracts/editor.md) to review catalog edits and reconcile changes on read-only media shares. The [editor contract](contracts/editor-v1.json) is served at `/openapi/editor-v1.json`.
 
 The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
@@ -111,7 +131,9 @@ Use `examples/export-sidecar.py` to write a video document and download its refe
 
 ## Metadata sources
 
-Open **Metadata sources → Sources → Add an API source** and enter a compatible service's base URL, optional key and libraries. Each connection is independent and starts immediately. Choose its priority under **Metadata sources** in each library. Review matches under **Suggestions** or opt into automatic imports for exact matches. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
+Building a service? See the [Metadata Source API guide](contracts/metadata-source-v1.md).
+
+Open **Metadata sources → Sources → Add an API source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority under **Metadata sources** in each library. Review matches under **Suggestions** or opt into automatic imports for exact matches. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
 
 Choose **File matching** for each source and library. New connections in the console start with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
 
@@ -138,7 +160,7 @@ In the video editor or when creating a video for an unassigned file, expand **Fi
 
 Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. The [web editor extension](contracts/editor-sources.md) is optional for native clients.
 
-See the [source API draft](contracts/metadata-source-v1.md), [Python example](examples/metadata-source/service.py) and [roadmap](ROADMAP.md) for the protocol, compatibility tests and local matching plans.
+See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 
 ## Plugins
 
@@ -156,12 +178,14 @@ For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/READM
 
 | GitHub Actions workflow | When it runs | What it does |
 | --- | --- | --- |
-| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests alongside a Docker build and checks of both OpenAPI contracts and an editor integration test with read-only media. |
+| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build, OpenAPI checks and an editor integration test with read-only media. |
 | Nightly acceptance | Daily at 01:17 UTC on `main`, or manually for a selected ref | Runs integration, Chromium and SDK suites in parallel. Each job builds its own image from the same commit. |
 | Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel. Download both artifacts from the same run for the GitHub release. Packaging is independent of the nightly result. |
 | Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
 
 For a candidate that needs a full check, run **Nightly acceptance** on its tag. The [pilot acceptance record](ACCEPTANCE.md) describes the scenarios tested for earlier candidates. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
+
+When the Metadata Source API changes, include the protocol version, new capabilities and any migration steps in the GitHub release notes. Link to the [protocol release notes](contracts/metadata-source-v1.md#protocol-release-notes) at the release tag so service authors can check the matching specification.
 
 ## Package a candidate locally
 
