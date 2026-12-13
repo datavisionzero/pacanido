@@ -275,6 +275,65 @@ def check_modules(directory, endpoint):
             assert not db.execute("SELECT * FROM sourceHashes").fetchall()
 
 
+def check_artwork(directory):
+    """Keep the entire gallery and cast, even when the cover comes last."""
+    import runpy
+    sample = runpy.run_path("examples/metadata-source/service.py")
+    images = [f"image-{i}" for i in range(8)]
+    portraits = [f"person-{i}" for i in range(10)]
+    requested = []
+
+    class Gallery(sample["Service"]):
+        def do_GET(self):
+            if not self.path.startswith("/v1/artwork/"):
+                return super().do_GET()
+            token = self.path.split("/")[-1]
+            requested.append(token)
+            if token == "missing":
+                return self.reply({}, 404)
+            mime, name = sample["images"]["operator" if token in portraits else "signal"]
+            self.reply((sample["artwork"] / name).read_bytes(), mime=mime)
+
+        def do_POST(self):
+            assert self.path == "/v1/lookup/batch"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            result = sample["batch"](body["items"])
+            doc = result["results"][0]["match"]["document"]
+            doc["people"] = [{"id": p, "name": p, "portrait": p} for p in portraits]
+            doc["credits"] = [{"videoId": "signal", "personId": p, "role": "Actor"} for p in portraits]
+            doc["previewImages"] = [{"id": p, "path": p} for p in ["missing", *images]]
+            doc["previewImages"].insert(1, {"id": "copy", "path": images[0]})
+            doc["video"]["primaryPreviewImageId"] = images[-1]
+            self.reply(result)
+
+    media = directory / "media"
+    media.mkdir()
+    shutil.copy("samples/library/signal-320.mp4", media)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Gallery) as service, running(env) as call:
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        try:
+            library = call("/admin/libraries", "POST", {"name": "Gallery", "folders": [str(media)]})["id"]
+            source = call("/admin/metadata-sources", "POST", {"endpoint": f"http://127.0.0.1:{service.server_port}",
+                          "libraries": [library], "autoApply": True})["id"]
+            with sqlite3.connect(directory / "data" / "pacanido.sqlite") as db:
+                wait(lambda: db.execute("SELECT id FROM files").fetchone())
+                db.execute("UPDATE files SET observed=observed-60")
+                db.commit()
+                wait(lambda: db.execute("SELECT state FROM pluginMatches WHERE plugin=?", (source,)).fetchone())
+                assert db.execute("SELECT state,error FROM pluginMatches WHERE plugin=?", (source,)).fetchone() == ("applied", None)
+                assert requested[0] == images[-1]
+                assert sorted(requested) == sorted(["missing", *images, *portraits]), requested
+                assert db.execute("SELECT count(*) FROM portraits").fetchone()[0] == len(portraits)
+                previews = db.execute("SELECT id FROM previews WHERE origin='uploaded' ORDER BY rowid").fetchall()
+                assert len(previews) == len(images) + 1
+                assert db.execute("SELECT preview FROM covers").fetchone() == previews[-1]
+        finally:
+            service.shutdown()
+
+
 def check_matching(directory):
     """Match the same file against an index and an offline copy, with no lookup fallback."""
     import runpy
@@ -623,6 +682,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     threading.Thread(target=service.serve_forever, daemon=True).start()
     try:
         base_url = f"http://127.0.0.1:{service.server_port}"
+        with tempfile.TemporaryDirectory() as gallery_dir:
+            check_artwork(Path(gallery_dir).resolve())
         with tempfile.TemporaryDirectory() as matching_dir:
             check_matching(Path(matching_dir).resolve())
         with tempfile.TemporaryDirectory() as editor_dir:

@@ -227,7 +227,9 @@ Local comparison requires at least one common algorithm. All shared hashes must 
 
 ## Artwork
 
-When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in each person's `portrait` or each preview image's `path`. The client requests only the configured base URL plus `v1/artwork/{id}` using the connection's credential. It ignores remote path components, redirects and third-party URLs. Return HTTP 200 with JPEG, PNG or static WebP and the corresponding image content type, or HTTP 404. The client fetches up to eight distinct IDs when applying a remote lookup match, with a ten-second timeout per request, 16 MiB per file and 32 MiB of retained artwork per match. A missing or invalid image leaves the metadata import usable.
+When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in each person's `portrait` or each preview image's `path`. The client requests only the configured base URL plus `v1/artwork/{id}` using the connection's credential. It ignores remote path components, redirects and third-party URLs. Return HTTP 200 with JPEG, PNG or static WebP and the corresponding image content type, or HTTP 404.
+
+Include the full gallery and one available portrait per person. Set `video.primaryPreviewImageId` to the `id` of the preferred preview. When applying a remote match, pacanido requests the cover first, then missing portraits and the remaining previews in document order. It fetches each distinct artwork ID once, up to 128 IDs and 256 MiB per match. Each request has a ten-second timeout and a 16 MiB file limit. Missing or invalid images do not block the rest of the import. These client limits do not change the [offline cache](#synchronize-a-collection).
 
 ## Implement and test a service
 

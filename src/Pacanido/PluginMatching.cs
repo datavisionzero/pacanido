@@ -19,6 +19,8 @@ static class PluginMatching
     static readonly string[] Kinds = ["people", "studios", "sources", "genres", "tags", "categories"];
     static readonly string[] SocialLinks = ["customSocialUrl1", "customSocialUrl2", "customSocialUrl3"];
     public const long MaxAssetSize = 16 * 1024 * 1024;
+    const int MaxSourceImages = 128;
+    const long MaxSourceImageBytes = 256L * 1024 * 1024;
 
     /// <summary>The stored form of a result: the document and its assets as URLs or base64 content.</summary>
     public static JsonObject Serialize(MatchResult result)
@@ -294,14 +296,21 @@ static class PluginMatching
 
         var staged = new JsonObject();
         var paths = new List<string>();
+        // Fetch the cover first even if the source puts it at the end of a large gallery.
+        var previews = (doc["previewImages"] as JsonArray ?? []).OfType<JsonObject>();
+        if (plugin.Source != null && Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } primary
+            && previews.FirstOrDefault(image => Text(image["id"], "previewImages.id") == primary) is { } cover
+            && Text(cover["path"], "previewImages.path") is { } coverPath)
+            paths.Add(coverPath);
         foreach (var person in (doc["people"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(person["portrait"], "people.portrait") is { } p) paths.Add(p);
-        foreach (var image in (doc["previewImages"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(image["path"], "previewImages.path") is { } p) paths.Add(p);
+        foreach (var image in previews) if (Text(image["path"], "previewImages.path") is { } p) paths.Add(p);
         foreach (var version in (doc["versions"] as JsonArray ?? []).OfType<JsonObject>())
             foreach (var sheet in (version["spriteSheets"] as JsonArray ?? []).OfType<JsonObject>())
                 foreach (var image in (sheet["images"] as JsonArray ?? []).OfType<JsonObject>()) if (Text(image["path"], "spriteSheets.images.path") is { } p) paths.Add(p);
         var assets = stored["assets"] as JsonObject ?? [];
-        var remaining = 32L * 1024 * 1024;
-        foreach (var path in paths.Distinct().Take(plugin.Source == null ? int.MaxValue : 8))
+        var remaining = MaxSourceImageBytes;
+        var requested = 0;
+        foreach (var path in paths.Distinct())
         {
             var asset = assets[path] as JsonObject;
             if (plugin.Source == null && asset == null) continue;
@@ -310,14 +319,22 @@ static class PluginMatching
             {
                 if (plugin.Source != null)
                 {
-                    if (remaining <= 0 || !host.Enabled(plugin.Id) || host.Find(plugin.Id) != plugin) break;
+                    if (scope!.Mode == "index") break;
+                    if (requested >= MaxSourceImages || remaining <= 0)
+                    {
+                        plugin.Context!.Logger.LogWarning("Artwork limit reached for source {Source} after {Count} distinct images", plugin.Id, requested);
+                        break;
+                    }
+                    if (!host.Enabled(plugin.Id) || host.Find(plugin.Id) != plugin) break;
+                    requested++;
                     using (var db = host.Store.Open())
                     {
-                        if (!scope!.Current(db)) throw new MatchApplyException("This source match is out of date.");
+                        if (!scope.Current(db)) throw new MatchApplyException("This source match is out of date.");
                         if (scope.Mode == "offline") bytes = scope.Image(db, doc, path);
                     }
                     if (scope.Mode == "remote")
                         bytes = await plugin.Source.Artwork(host, plugin.Id, path, Math.Min(MaxAssetSize, remaining), cancel);
+                    if (bytes?.Length > remaining) continue;
                     remaining -= bytes?.Length ?? 0;
                 }
                 else if (Text(asset!["content"], "assets.content") is { } content) bytes = Convert.FromBase64String(content);
