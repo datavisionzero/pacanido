@@ -133,6 +133,121 @@ public class PluginMatchApplyTests
     }
 
     [Fact]
+    public async Task LaterMatchesFillPersonGapsOnceAndKeepManualEdits()
+    {
+        await using var server = await EndpointServer.Start(Sidecars.Map);
+        using var db = server.Seed();
+        Files(db);
+        var (host, plugin) = Plugin(server.Test.Store, server.Client);
+        Authorize(server, db, plugin);
+        db.Run("""
+            INSERT INTO records VALUES('person','lib','people',
+              '{"name":"Sam","description":"  ","customBoolean1":false,"customInteger1":0,"customSocialUrl1":"https://example.org/manual"}',3);
+            INSERT INTO portraits VALUES('original','person','jpeg',10,10,10);
+            INSERT INTO records VALUES('studio','lib','studios','{"name":"Studio"}',1);
+            """);
+        var stored = JsonNode.Parse("""
+            {"document":{"video":{"title":"First"},"people":[{"id":"p","name":"SAM","externalId1":"42",
+              "description":"Biography","websiteUrl":"https://example.org","birthDate":"1992-03-04",
+              "customSocialUrl1":"https://example.org/new","customSocialUrl2":"https://example.org/manual",
+              "customSocialUrl3":"https://example.org/new","portrait":"photo.jpg","genderId":1,
+              "customBoolean1":true,"customInteger1":2,"handle":"   ","customString1":null}],
+              "credits":[{"videoId":"video","personId":"p","role":"Actor"}],
+              "studios":[{"id":"s","name":"Studio","description":"Ignored"}]}}
+            """)!.AsObject();
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        var row = db.Rows("SELECT data,revision FROM records WHERE kind='people'").Single();
+        Assert.Equal(4L, row["revision"]);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse((string)row["data"]!), JsonNode.Parse("""
+            {"name":"Sam","description":"Biography","websiteUrl":"https://example.org","birthDate":"1992-03-04",
+             "customSocialUrl1":"https://example.org/manual","customSocialUrl2":"https://example.org/new",
+             "customBoolean1":false,"customInteger1":0,"externalId1":"42","genderId":1}
+            """)));
+        Assert.Equal("original", db.Rows("SELECT id FROM portraits WHERE person='person'").Single()["id"]);
+        Assert.Equal(1L, db.Rows("SELECT revision FROM records WHERE id='studio'").Single()["revision"]);
+        Assert.Single(db.Rows("SELECT 1 FROM changes WHERE kind='people' AND id='person' AND json_extract(data,'$.description')='Biography'"));
+
+        // The external ID finds the same person even after a rename. No extra write or duplicate link.
+        var incoming = stored["document"]!["people"]![0]!;
+        incoming["name"] = "New name";
+        incoming["description"] = "Replacement";
+        incoming["websiteUrl"] = null;
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None));
+        Assert.Equal(4L, db.Rows("SELECT revision FROM records WHERE kind='people'").Single()["revision"]);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE record='person'").Count);
+    }
+
+    [Fact]
+    public async Task UncertainIdentitiesAndMissingPortraitsLeavePeopleUntouched()
+    {
+        await using var server = await EndpointServer.Start(Sidecars.Map);
+        using var db = server.Seed();
+        Files(db);
+        var (host, plugin) = Plugin(server.Test.Store, server.Client);
+        Authorize(server, db, plugin);
+        db.Run("""
+            INSERT INTO records VALUES
+              ('a','lib','people','{"name":"Alex","externalId1":"1"}',1),
+              ('b','lib','people','{"name":"Blair","birthDate":"1990-01-01"}',1),
+              ('c','lib','people','{"name":"Chris","externalId1":"3"}',1),
+              ('d','lib','people','{"name":"Chris","externalId1":"3"}',1),
+              ('e','lib','people','{"name":"Eli"}',1),
+              ('f','lib','people','{"name":"Fran"}',1);
+            """);
+        var stored = JsonNode.Parse("""
+            {"document":{"video":{"title":"Test"},"people":[
+              {"id":"p1","name":"Alex","externalId1":"2","description":"Another person"},
+              {"id":"p2","name":"Blair","birthDate":"1991-01-01","description":"Different birthday"},
+              {"id":"p3","name":"Chris","description":"Duplicate name"},
+              {"id":"p4","name":"Eli","description":"First"},
+              {"id":"p5","name":"Eli","description":"Second"},
+              {"id":"p6","name":"Fran","portrait":"unavailable.jpg"}]}}
+            """)!.AsObject();
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        stored["document"]!["people"]![2]!["externalId1"] = "3";
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None));
+        Assert.Empty(db.Rows("SELECT 1 FROM records WHERE revision<>1 OR json_extract(data,'$.description') IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task MissingPortraitIsAddedOnlyOnceAndConcurrentEditsWin()
+    {
+        int uploads = 0;
+        await using var server = await EndpointServer.Start((app, store) =>
+        {
+            Sidecars.Map(app, store);
+            app.MapPost("/api/provider/libraries/lib/staged", () =>
+            {
+                using var db = store.Open();
+                var id = "image" + ++uploads;
+                db.Run("""
+                    INSERT INTO staged SELECT $id,'lib',provider,'jpeg',10,10,10,$expires FROM plugins WHERE id='org.example.test'
+                    """, ("id", id), ("expires", Scanner.Now + 600));
+                if (uploads == 1)
+                    db.Run("""UPDATE records SET data='{"name":"Sam","description":"Manual"}',revision=revision+1 WHERE id='sam'""");
+                return new { id };
+            });
+        });
+        using var db = server.Seed();
+        Files(db);
+        var (host, plugin) = Plugin(server.Test.Store, server.Client);
+        Authorize(server, db, plugin);
+        db.Run("""INSERT INTO records VALUES('sam','lib','people','{"name":"Sam"}',1)""");
+        var stored = JsonNode.Parse("""
+            {"document":{"video":{"title":"Test"},"people":[{"id":"p","name":"Sam","description":"Plugin","portrait":"photo"}]},
+             "assets":{"photo":{"content":"AQ=="}}}
+            """)!.AsObject();
+        Assert.Contains("Refresh the binding", await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        Assert.Empty(db.Rows("SELECT 1 FROM portraits"));
+        Assert.Empty(db.Rows("SELECT 1 FROM videos"));
+        foreach (var file in new[] { "a", "b" })
+            Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", file, stored, CancellationToken.None));
+        Assert.Equal(2, uploads);
+        Assert.Equal("image2", db.Rows("SELECT id FROM portraits WHERE person='sam'").Single()["id"]);
+        Assert.Single(db.Rows("SELECT 1 FROM records WHERE id='sam' AND revision=3 AND json_extract(data,'$.description')='Manual'"));
+    }
+
+    [Fact]
     public async Task VideoOfAnApiKeyWaitsForTheAdministrator()
     {
         await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));

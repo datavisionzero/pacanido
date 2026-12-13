@@ -147,7 +147,8 @@ public sealed class MatchResult
     /// <c>profileId</c> may be left out. A document of another profile is accepted when it uses no custom fields,
     /// coded fields or external IDs. <c>versions</c> lists the files of the video by hash or by relative path;
     /// when it is left out, the matched file becomes the only version. Records are reused when the library already
-    /// has one with the same <c>externalId1</c>, or otherwise the same name.
+    /// has one with the same <c>externalId1</c>, or otherwise the same name. For an unambiguous person,
+    /// include details on every match so the server can fill missing fields and a missing portrait.
     /// </summary>
     public required JsonObject Document { get; init; }
     /// <summary>How certain the match is.</summary>

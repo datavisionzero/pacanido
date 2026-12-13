@@ -17,6 +17,7 @@ sealed class MatchSuggestion(string message) : Exception(message);
 static class PluginMatching
 {
     static readonly string[] Kinds = ["people", "studios", "sources", "genres", "tags", "categories"];
+    static readonly string[] SocialLinks = ["customSocialUrl1", "customSocialUrl2", "customSocialUrl3"];
     public const long MaxAssetSize = 16 * 1024 * 1024;
 
     /// <summary>The stored form of a result: the document and its assets as URLs or base64 content.</summary>
@@ -115,6 +116,35 @@ static class PluginMatching
         return "The video belongs to the plugin " + (row["ownerName"] ?? other) + ", which has the same or a higher priority.";
     }
 
+    // Keep only additions in the update. The import checks the original revision after downloading images.
+    static bool PreparePersonUpdate(JsonObject person, JsonObject existing)
+    {
+        static bool Empty(JsonNode? value) => value == null ||
+            value is JsonValue scalar && scalar.TryGetValue<string>(out var text) && string.IsNullOrWhiteSpace(text);
+        bool Conflicts(string key) => !Empty(existing[key]) && !Empty(person[key]) && !JsonNode.DeepEquals(existing[key], person[key]);
+        var byName = Empty(person["externalId1"]) || Empty(existing["externalId1"]);
+        if (Conflicts("externalId1") || Conflicts("externalId2") || byName && Conflicts("birthDate"))
+            return false;
+
+        var links = SocialLinks.Select(key => Text(person[key], "people." + key)?.Trim()).ToArray();
+        foreach (var key in person.Select(field => field.Key).ToArray())
+            if (key != "id" && (Empty(person[key]) || !Empty(existing[key]) || SocialLinks.Contains(key)))
+                person.Remove(key);
+
+        // Social links can arrive in a different order with each match.
+        var known = SocialLinks.Append("websiteUrl").Select(key => ((string?)existing[key])?.Trim()).ToHashSet();
+        if (Text(person["websiteUrl"], "people.websiteUrl") is { } website && !known.Add(website.Trim()))
+            person.Remove("websiteUrl");
+        foreach (var link in links)
+        {
+            if (string.IsNullOrWhiteSpace(link) || !known.Add(link)) continue;
+            var slot = SocialLinks.FirstOrDefault(key => Empty(existing[key]) && person[key] == null);
+            if (slot == null) break;
+            person[slot] = link;
+        }
+        return true;
+    }
+
     /// <summary>
     /// Imports a stored result for a file and returns the video it now belongs to with all its files. A result for
     /// a file of an existing video replaces that video's metadata and makes the plugin its owner. Without
@@ -152,6 +182,7 @@ static class PluginMatching
         var plan = new JsonObject { ["document"] = doc, ["acceptMissing"] = true, ["replace"] = true };
         scope?.Stamp(plan);
         var bindings = new JsonObject();
+        var portraitOnly = new List<(JsonObject Binding, string Path)>();
         var planVersions = new JsonObject();
         var assigned = new List<string>();
         string? target;
@@ -217,26 +248,45 @@ static class PluginMatching
             if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
             // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.
             var bound = new Dictionary<string, string>();
+            var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data)>();
             foreach (var kind in Kinds)
                 foreach (var item in (doc[kind] as JsonArray ?? []).OfType<JsonObject>().OrderBy(r => r["parentId"] != null))
                 {
                     if (Text(item["id"], kind + ".id") is not { } local || Text(item["name"], kind + ".name") is not { } name) continue;
-                    Dictionary<string, object?>? match = null;
-                    if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external)
-                        match = db.Rows("SELECT id,revision FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.externalId1')=$ext ORDER BY id LIMIT 1",
-                            ("lib", library), ("kind", kind), ("ext", external)).FirstOrDefault();
-                    if (match == null)
+                    List<Dictionary<string, object?>> matches = [];
+                    if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external && !string.IsNullOrWhiteSpace(external))
+                        matches = db.Rows("SELECT id,revision,data FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.externalId1')=$ext ORDER BY id LIMIT 2",
+                            ("lib", library), ("kind", kind), ("ext", external));
+                    if (matches.Count == 0)
                     {
                         string? parent = Text(item["parentId"], kind + ".parentId");
                         if (parent != null && !bound.TryGetValue(parent, out parent)) continue;
-                        match = db.Rows("""
-                            SELECT id,revision FROM records WHERE library=$lib AND kind=$kind AND lower(json_extract(data,'$.name'))=lower($name)
-                            AND ($kind<>'categories' OR json_extract(data,'$.parentId') IS $parent) ORDER BY id LIMIT 1
-                            """, ("lib", library), ("kind", kind), ("name", name), ("parent", parent)).FirstOrDefault();
+                        matches = db.Rows("""
+                            SELECT id,revision,data FROM records WHERE library=$lib AND kind=$kind AND lower(json_extract(data,'$.name'))=lower($name)
+                            AND ($kind<>'categories' OR json_extract(data,'$.parentId') IS $parent) ORDER BY id LIMIT 2
+                            """, ("lib", library), ("kind", kind), ("name", name), ("parent", parent));
                     }
-                    if (match == null) continue;
-                    bound[local] = (string)match["id"]!;
-                    bindings[local] = new JsonObject { ["id"] = (string)match["id"]!, ["revision"] = (long)match["revision"]!, ["action"] = "reuse" };
+                    if (matches.Count == 0) continue;
+                    var match = matches[0];
+                    var id = (string)match["id"]!;
+                    bound[local] = id;
+                    var binding = new JsonObject { ["id"] = id, ["revision"] = (long)match["revision"]!, ["action"] = "reuse" };
+                    bindings[local] = binding;
+                    if (kind == "people") people.Add((id, item, binding, matches.Count == 1 ? (string?)match["data"] : null));
+                }
+            // A person must be unambiguous in both the library and this result.
+            foreach (var group in people.GroupBy(p => p.Id))
+                foreach (var (id, person, binding, data) in group)
+                {
+                    if (group.Count() != 1 || data == null || !PreparePersonUpdate(person, JsonNode.Parse(data)!.AsObject()))
+                    {
+                        person.Remove("portrait");
+                        continue;
+                    }
+                    if (person["portrait"] != null && db.Rows("SELECT 1 FROM portraits WHERE person=$id", ("id", id)).Count != 0)
+                        person.Remove("portrait");
+                    if (person.Any(field => field.Key is not ("id" or "portrait"))) binding["action"] = "update";
+                    else if (Text(person["portrait"], "people.portrait") is { } path) portraitOnly.Add((binding, path));
                 }
         }
         plan["bindings"] = bindings;
@@ -286,6 +336,9 @@ static class PluginMatching
             // An unusable image is left out like a missing one; the metadata is still imported.
             catch (MatchApplyException e) { plugin.Context!.Logger.LogWarning("Image {Path} was rejected: {Reason}", path, e.Message); }
         }
+        // A missing image alone should not advance a person's revision.
+        foreach (var (binding, path) in portraitOnly)
+            if (staged[path] != null) binding["action"] = "update";
         plan["assets"] = staged;
         var outcome = await Send(client, HttpMethod.Post, root + "/imports", JsonContent.Create(plan), cancel);
         var videoId = (string?)outcome?["mapping"]?[videoLocal] ?? target ?? throw new MatchApplyException("The import returned no video.");
