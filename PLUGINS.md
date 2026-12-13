@@ -4,7 +4,7 @@ Plugins are .NET assemblies that run inside the pacanido server. They can identi
 
 A plugin has the same access as the server: the data volume, the database, the media folders and the network. Install only plugins you trust, ideally open source ones whose code you can read.
 
-For compatible services use **Metadata sources → Sources → Add an API source**. The [built-in API client](contracts/metadata-source-v1.md) gives each connection a separate identity in the matching and ownership system. Existing API clients see these owners as kind `plugin`. Each connection defaults to manual review. The HTTP hash lookup plugin remains available for services with custom templates.
+For compatible services use **Metadata sources → Sources → Add an API source**. The [built-in API client](contracts/metadata-source-v1.md) gives each connection a separate identity in the matching and ownership system. Existing API clients see these owners as kind `plugin`. Each connection defaults to manual review. Choose [how each library matches files](README.md#metadata-sources) separately. A source enabled only for reference stays available in the editor and cannot take over videos. The HTTP hash lookup plugin remains available for services with custom templates.
 
 ## Using plugins
 

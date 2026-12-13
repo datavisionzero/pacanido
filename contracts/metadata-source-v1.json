@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Metadata source API",
-    "version": "1.0.0-draft.4",
+    "version": "1.0.0-draft.5",
     "description": "External catalog service called by a metadata client. Retain the configured base path. Use either anonymous access or a service-issued Bearer key for all operations."
   },
   "security": [
@@ -317,6 +317,55 @@
           }
         }
       }
+    },
+    "/v1/video": {
+      "post": {
+        "operationId": "fetchVideo",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoFetch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Complete video up to 8 MiB with all indexed versions and hashes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncVideo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid service key"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Unknown video ID"
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -529,6 +578,34 @@
                 "syncCollections": {
                   "contains": {
                     "$ref": "#/components/schemas/SyncCollection"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "const": "videoFetch"
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "syncCollections"
+              ],
+              "properties": {
+                "capabilities": {
+                  "contains": {
+                    "const": "sync"
+                  }
+                },
+                "syncCollections": {
+                  "contains": {
+                    "const": "hashIndex"
                   }
                 }
               }
@@ -871,7 +948,8 @@
           "genres",
           "tags",
           "sources",
-          "videos"
+          "videos",
+          "hashIndex"
         ]
       },
       "Sync": {
@@ -1051,6 +1129,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SyncVideo"
+                },
+                {
+                  "$ref": "#/components/schemas/HashIndexRecord"
                 }
               ]
             }
@@ -1100,6 +1181,52 @@
             }
           }
         }
+      },
+      "VideoFetch": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HashIndexRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "versions"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "versions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "hashes",
+                "id"
+              ],
+              "properties": {
+                "hashes": {
+                  "$ref": "#/components/schemas/Hashes"
+                },
+                "id": {
+                  "$ref": "#/components/schemas/RecordId"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

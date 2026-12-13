@@ -124,6 +124,7 @@ static class PluginMatching
     {
         var client = plugin.Context?.ProviderApi ?? throw new MatchApplyException("The plugin is not loaded.");
         var doc = (stored["document"] as JsonObject ?? throw new MatchApplyException("The match has no document.")).DeepClone().AsObject();
+        var scope = plugin.Source == null ? null : SourceMatching.From(library, plugin.Id, stored);
         var root = "/api/provider/libraries/" + library;
         bool? locked = stored["locked"] is JsonValue lockValue && lockValue.TryGetValue<bool>(out var l) ? l : null;
         using (var db = host.Store.Open())
@@ -149,6 +150,7 @@ static class PluginMatching
         video["id"] = videoLocal;
 
         var plan = new JsonObject { ["document"] = doc, ["acceptMissing"] = true, ["replace"] = true };
+        scope?.Stamp(plan);
         var bindings = new JsonObject();
         var planVersions = new JsonObject();
         var assigned = new List<string>();
@@ -165,6 +167,8 @@ static class PluginMatching
             if (plugin.Source != null && (versions.Count != 1 || versions[0]?["hashes"] is not JsonObject { Count: > 0 } expected
                 || expected.Any(h => !self.Hashes.TryGetValue(h.Key, out var value) || value != Text(h.Value, "versions.hashes"))))
                 throw new MatchApplyException("The file no longer matches the source's hashes.");
+            if (scope != null && (!scope.Current(db) || scope.Mode != "remote" && scope.Find(db, self.Hashes)?.Id != videoLocal))
+                throw new MatchApplyException("This source match is out of date.");
             if (!versions.Any(Covers))
             {
                 var hashes = new JsonObject();
@@ -257,7 +261,13 @@ static class PluginMatching
                 if (plugin.Source != null)
                 {
                     if (remaining <= 0 || !host.Enabled(plugin.Id) || host.Find(plugin.Id) != plugin) break;
-                    bytes = await plugin.Source.Artwork(host, plugin.Id, path, Math.Min(MaxAssetSize, remaining), cancel);
+                    using (var db = host.Store.Open())
+                    {
+                        if (!scope!.Current(db)) throw new MatchApplyException("This source match is out of date.");
+                        if (scope.Mode == "offline") bytes = scope.Image(db, doc, path);
+                    }
+                    if (scope.Mode == "remote")
+                        bytes = await plugin.Source.Artwork(host, plugin.Id, path, Math.Min(MaxAssetSize, remaining), cancel);
                     remaining -= bytes?.Length ?? 0;
                 }
                 else if (Text(asset!["content"], "assets.content") is { } content) bytes = Convert.FromBase64String(content);
@@ -382,29 +392,29 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
     {
         if (plugin.Matchers.Length == 0) return false;
         var remote = plugin.Matchers[0] as MetadataSource.Matcher;
-        if (remote != null && remote.RetryAt > Scanner.Now) return false;
         List<Dictionary<string, object?>> files;
         using (var db = host.Store.Open())
         {
             // The file name plugin waits until every other running matcher of the library has answered for a file.
             var others = host.Plugins.Where(p => p.Loaded && p.Matchers.Length > 0 && p.Id != plugin.Id && host.Enabled(p.Id)).Select(p => p.Id).ToArray();
-            files = db.Rows("SELECT f.id,d.library,l.profile,f.video,f.oshash,f.sha256 " + Ready + """
-                 AND NOT EXISTS(SELECT 1 FROM pluginMatches m WHERE m.plugin=$plugin AND m.file=f.id)
+            files = db.Rows("SELECT f.id,d.library,l.profile,f.video,f.oshash,f.sha256,lp.matchMode,lp.matchGeneration " + Ready + """
+                AND lp.matchMode<>'off' AND ($ready OR lp.matchMode='offline')
+                AND NOT EXISTS(SELECT 1 FROM pluginMatches m WHERE m.plugin=$plugin AND m.file=f.id)
                 AND NOT EXISTS(SELECT 1 FROM json_each($hashes) w WHERE NOT EXISTS(SELECT 1 FROM fileHashes h WHERE h.file=f.id AND h.algorithm=w.value))
                 AND (
                     (f.video IS NULL AND (NOT $builtin OR NOT EXISTS(SELECT 1 FROM libraryPlugins o JOIN json_each($others) a ON a.value=o.plugin
-                        WHERE o.library=l.id AND NOT EXISTS(SELECT 1 FROM pluginMatches m2 WHERE m2.plugin=o.plugin AND m2.file=f.id))))
+                        WHERE o.library=l.id AND o.matchMode<>'off' AND NOT EXISTS(SELECT 1 FROM pluginMatches m2 WHERE m2.plugin=o.plugin AND m2.file=f.id))))
                     OR EXISTS(SELECT 1 FROM handovers h WHERE h.video=f.video AND h.plugin=$plugin AND h.state='pending')
                     OR (NOT $builtin AND EXISTS(SELECT 1 FROM videos v WHERE v.id=f.video AND NOT v.locked AND v.owner IS NOT $provider AND (v.owner IS NULL
                         OR (v.owner IN(SELECT provider FROM plugins) AND coalesce((SELECT o.priority FROM libraryPlugins o JOIN plugins p ON p.id=o.plugin
                             WHERE o.library=l.id AND p.provider=v.owner),$last+1)>lp.priority)))))
                 ORDER BY f.observed,f.id LIMIT $limit
-                """, ("limit", remote?.Limit ?? 5), ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))),
+                """, ("ready", remote == null || remote.RetryAt <= Scanner.Now), ("limit", remote == null ? 5 : Math.Max(20, remote.Limit)), ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))),
                 ("builtin", plugin.Builtin), ("others", JsonSerializer.Serialize(others)), ("last", FileNames.LastPriority));
         }
         if (remote != null && files.Count > 0)
         {
-            await MatchRemote(plugin, remote, files, stop);
+            await MatchSource(plugin, remote, files, stop);
             return true;
         }
         foreach (var row in files)
@@ -422,21 +432,23 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         return files.Count > 0;
     }
 
-    async Task MatchRemote(LoadedPlugin plugin, MetadataSource.Matcher matcher, List<Dictionary<string, object?>> rows, CancellationToken stop)
+    async Task MatchSource(LoadedPlugin plugin, MetadataSource.Matcher matcher, List<Dictionary<string, object?>> rows, CancellationToken stop)
     {
         // Keep a request within one library. Send only the hash projection, never the local file identity.
         var library = (string)rows[0]["library"]!;
         var profile = (string)rows[0]["profile"]!;
         if (host.Find(plugin.Id) != plugin || !host.Enabled(plugin.Id)) return;
+        var scope = new SourceMatching(library, plugin.Id, (string)rows[0]["matchMode"]!, (string)rows[0]["matchGeneration"]!);
+        using (var db = host.Store.Open()) if (!scope.Current(db)) return;
         var requests = new List<MetadataSource.LookupFile>();
-        foreach (var row in rows.Where(row => (string)row["library"]! == library))
+        foreach (var row in rows.Where(row => (string)row["library"]! == library).Take(matcher.BatchSize(scope)))
         {
             var hashes = new Dictionary<string, string>();
             if (row["oshash"] is string oshash) hashes["oshash"] = oshash;
             if (row["sha256"] is string sha256) hashes["sha256"] = sha256;
             requests.Add(new((string)row["id"]!, profile, (string?)row["video"], hashes));
         }
-        var answers = await matcher.Lookup(requests, stop);
+        var answers = await matcher.Lookup(requests, stop, scope);
         var succeeded = false;
         string? failure = null;
         for (int i = 0; i < answers.Length; ++i)
@@ -448,7 +460,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             if (host.Find(plugin.Id) != plugin || !host.Enabled(plugin.Id)) return;
             using (var db = host.Store.Open())
             {
-                if (db.Rows("""
+                if (!scope.Current(db) || db.Rows("""
                     SELECT 1 FROM files f JOIN folders d ON d.id=f.folder JOIN libraries l ON l.id=d.library
                     JOIN libraryPlugins lp ON lp.library=l.id AND lp.plugin=$plugin
                     WHERE f.id=$file AND l.id=$lib AND l.profile=$profile AND f.video IS $video AND NOT f.missing AND NOT d.removed
@@ -460,12 +472,13 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             if (answer.Error != null)
             {
                 failure = answer.Error;
-                Record(plugin.Id, fileId, "failed", error: failure);
+                Record(plugin.Id, fileId, "failed", error: failure, scope: scope);
                 continue;
             }
             succeeded = true;
-            await Complete(plugin, fileId, library, requests[i].VideoId, answer.Match, stop);
+            await Complete(plugin, fileId, library, requests[i].VideoId, answer.Match, stop, scope);
         }
+        if (scope.Mode != "remote") return;
         // Count failed requests, not failed files within a successful batch.
         if (succeeded)
         {
@@ -507,11 +520,11 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         await Complete(plugin, fileId, library, video, result, stop);
     }
 
-    async Task Complete(LoadedPlugin plugin, string fileId, string library, string? video, MatchResult? result, CancellationToken stop)
+    async Task Complete(LoadedPlugin plugin, string fileId, string library, string? video, MatchResult? result, CancellationToken stop, SourceMatching? scope = null)
     {
         if (result == null)
         {
-            Record(plugin.Id, fileId, "none");
+            Record(plugin.Id, fileId, "none", scope: scope);
             // A video handed to the plugin stays as it is when none of its files is recognized; the console reports it.
             using var db = host.Store.Open();
             if (video != null) db.Run("""
@@ -521,9 +534,10 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             return;
         }
         var stored = PluginMatching.Serialize(result);
+        scope?.Stamp(stored);
         bool autoApply;
         using (var db = host.Store.Open()) autoApply = db.Rows("SELECT 1 FROM plugins WHERE id=$id AND autoApply", ("id", plugin.Id)).Count != 0;
-        if (result.Confidence != MatchConfidence.Exact || !autoApply) { Record(plugin.Id, fileId, "suggested", stored); return; }
+        if (result.Confidence != MatchConfidence.Exact || !autoApply) { Record(plugin.Id, fileId, "suggested", stored, scope: scope); return; }
         await ApplyStored(host, plugin, library, fileId, stored, stop);
     }
 
@@ -541,10 +555,13 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         catch (MatchSuggestion e) when (!confirmed)
         {
             using var db = host.Store.Open();
+            using var tx = db.BeginTransaction();
+            if (plugin.Source != null && !SourceMatching.From(library, plugin.Id, stored).Current(db)) return "This source match is out of date.";
             db.Run("""
                 INSERT INTO pluginMatches(plugin,file,state,result,error,at) SELECT $plugin,$file,'suggested',$result,$note,$now WHERE EXISTS(SELECT 1 FROM files WHERE id=$file) AND EXISTS(SELECT 1 FROM plugins WHERE id=$plugin)
                 ON CONFLICT(plugin,file) DO UPDATE SET state='suggested',result=$result,error=$note,video=NULL,at=$now
                 """, ("plugin", plugin.Id), ("file", fileId), ("result", stored.ToJsonString()), ("note", e.Message), ("now", Scanner.Now));
+            tx.Commit();
             return null;
         }
         // Any failure is recorded against the file, so it is not tried again on every pass.
@@ -553,22 +570,28 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             var message = e is MatchApplyException or HttpRequestException or TaskCanceledException ? e.Message : Short(e);
             if (e is not MatchApplyException) plugin.Context?.Logger.LogWarning(e, "Match for file {File} could not be applied", fileId);
             using var db = host.Store.Open();
+            using var tx = db.BeginTransaction();
+            if (plugin.Source != null && !SourceMatching.From(library, plugin.Id, stored).Current(db)) return "This source match is out of date.";
             db.Run("""
                 INSERT INTO pluginMatches(plugin,file,state,result,error,at) SELECT $plugin,$file,'failed',$result,$error,$now WHERE EXISTS(SELECT 1 FROM files WHERE id=$file) AND EXISTS(SELECT 1 FROM plugins WHERE id=$plugin)
                 ON CONFLICT(plugin,file) DO UPDATE SET state=CASE WHEN state='suggested' THEN 'suggested' ELSE 'failed' END,result=$result,error=$error,at=$now
                 WHERE state<>'applied'
                 """, ("plugin", plugin.Id), ("file", fileId), ("result", stored.ToJsonString()), ("error", message), ("now", Scanner.Now));
+            tx.Commit();
             return message;
         }
     }
 
-    void Record(string plugin, string file, string state, JsonObject? result = null, string? error = null)
+    void Record(string plugin, string file, string state, JsonObject? result = null, string? error = null, SourceMatching? scope = null)
     {
         using var db = host.Store.Open();
+        using var tx = db.BeginTransaction();
+        if (scope != null && !scope.Current(db)) return;
         db.Run("""
             INSERT INTO pluginMatches(plugin,file,state,result,error,at) SELECT $plugin,$file,$state,$result,$error,$now WHERE EXISTS(SELECT 1 FROM files WHERE id=$file) AND EXISTS(SELECT 1 FROM plugins WHERE id=$plugin)
             ON CONFLICT(plugin,file) DO UPDATE SET state=$state,result=$result,error=$error,video=NULL,at=$now
             """, ("plugin", plugin), ("file", file), ("state", state), ("result", result?.ToJsonString()), ("error", error), ("now", Scanner.Now));
+        tx.Commit();
     }
 
     // Repeated failures in a row stop the plugin until the administrator enables it again.

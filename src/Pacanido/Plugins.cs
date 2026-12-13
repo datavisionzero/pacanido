@@ -438,7 +438,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         var manifest = new PluginManifest(id, name, info.ApiVersion, "", PluginApi.Major,
             Settings: info.Authentication == "bearer" ? [new("apiKey", "API key", "secret", true)] : [], Profiles: info.Profiles);
         var plugin = new LoadedPlugin(manifest, AppContext.BaseDirectory) { Source = source };
-        var matcher = info.HasLookup ? new MetadataSource.Matcher(source, this, id) : null;
+        var matcher = info.HasMatcher ? new MetadataSource.Matcher(source, this, id) : null;
         if (previous == null) StartInternal(db, plugin, matcher);
         else
         {
@@ -451,7 +451,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         return plugin;
     }
 
-    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, LegacyLookup? migration = null)
+    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, LegacyLookup? migration = null, string? matchMode = null)
     {
         lock (sourceLock)
         {
@@ -466,7 +466,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
                 UPDATE plugins SET settings=$settings,autoApply=$auto WHERE id=$id
                 """, ("id", id), ("source", JsonSerializer.Serialize(source)), ("settings", secrets.ToJsonString()), ("auto", autoApply));
             if (migration != null) migration.Transfer(db, plugin);
-            else foreach (var library in libraries.Distinct()) PluginAdmin.EnableForLibrary(db, plugin, library, true);
+            else foreach (var library in libraries.Distinct()) PluginAdmin.EnableForLibrary(db, plugin, library, true, matchMode);
             tx.Commit();
             activePlugins = [.. activePlugins, plugin];
             return plugin;
@@ -484,11 +484,11 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             if (Find(id) != old) throw new ApiError(409, "source_changed", "Reload the connection before updating it.");
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            var libraries = db.Rows("SELECT profile FROM libraries l JOIN libraryPlugins lp ON lp.library=l.id WHERE lp.plugin=$id", ("id", id));
+            var libraries = db.Rows("SELECT profile,lp.matchMode FROM libraries l JOIN libraryPlugins lp ON lp.library=l.id WHERE lp.plugin=$id", ("id", id));
             if (libraries.Any(l => !source.SupportsProfile(db, (string)l["profile"]!)))
                 throw new ApiError(409, "profile_unsupported", "The updated service requires a different or newer profile for an enabled library.");
-            if (source.Capabilities.HasLookup != old.Source.Capabilities.HasLookup && libraries.Count > 0)
-                throw new ApiError(409, "source_changed", "Hash lookup availability changed. Deselect the libraries before refreshing.");
+            if (libraries.Any(l => !source.Capabilities.Modes.Contains((string)l["matchMode"]!)))
+                throw new ApiError(409, "source_changed", "A matching mode is no longer available. Switch affected libraries to reference only first.");
             if (old.Source.RestrictHash != null) source = source.Restrict(old.Source.RestrictHash);
             var plugin = StartSource(db, id, old.Manifest.Name, source, old);
             var settings = new JsonObject();

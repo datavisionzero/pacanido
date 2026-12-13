@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 18;
+    public const int SchemaVersion = 19;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -51,6 +51,11 @@ sealed class Database
                 AddColumn("sprites", "format", "TEXT NOT NULL DEFAULT 'jpeg'");
             }
             AddColumn("profiles", "revision", "INTEGER NOT NULL DEFAULT 1");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='libraryPlugins'").Count > 0)
+            {
+                AddColumn("libraryPlugins", "matchMode", "TEXT NOT NULL DEFAULT 'remote'");
+                AddColumn("libraryPlugins", "matchGeneration", "TEXT NOT NULL DEFAULT ''");
+            }
             AddColumn("libraries", "scanInterval", "INTEGER NOT NULL DEFAULT 3600");
             AddColumn("libraries", "previewEnabled", "INTEGER NOT NULL DEFAULT 1");
             AddColumn("libraries", "spritesEnabled", "INTEGER NOT NULL DEFAULT 0");
@@ -147,7 +152,8 @@ sealed class Database
                 autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT);
             CREATE TABLE IF NOT EXISTS metadataSources(plugin TEXT PRIMARY KEY REFERENCES plugins ON DELETE CASCADE,connection TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
-                priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(library,plugin));
+                priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',matchMode TEXT NOT NULL DEFAULT 'remote',
+                matchGeneration TEXT NOT NULL DEFAULT '',PRIMARY KEY(library,plugin));
             -- Provenance outlives cached pages, library grants and removal of the remote service.
             CREATE TABLE IF NOT EXISTS sourceLinks(
                 library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,kind TEXT NOT NULL,remoteId TEXT NOT NULL,
@@ -234,6 +240,13 @@ sealed class Database
                 SELECT a.library,p.id,row_number() OVER (PARTITION BY a.library ORDER BY p.id) FROM providerAccess a JOIN plugins p ON p.provider=a.provider WHERE a.writable;
                 """);
         }
+        // Preserve reference-only grants from before local matching was available.
+        if (legacy && version < 19)
+            db.Run("""
+                UPDATE libraryPlugins AS lp SET matchMode='off' WHERE plugin IN (SELECT plugin FROM metadataSources)
+                AND NOT EXISTS(SELECT 1 FROM plugins p JOIN providerAccess a ON a.provider=p.provider
+                    WHERE p.id=lp.plugin AND a.library=lp.library AND a.writable)
+                """);
         Profiles.Seed(db);
         tx.Commit();
     }

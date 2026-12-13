@@ -17,10 +17,11 @@ sealed partial record MetadataSource
     internal static CatalogRecord ReadRecord(string collection, JsonNode? item, string profile)
     {
         if (item is not JsonObject obj) throw Invalid("Expected a catalog record.");
+        bool index = collection == "hashIndex";
         bool video = collection == "videos";
         var fields = video ? obj["video"] as JsonObject : obj;
         var id = Text(fields?["id"]);
-        var name = Text(fields?[video ? "title" : "name"]);
+        var name = index ? id : Text(fields?[video ? "title" : "name"]);
         if (fields == null || !Identifier(id) || string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Contains('\0'))
             throw Invalid("Expected a stable catalog ID and name.");
         string? External(string key) => !fields.ContainsKey(key) ? null :
@@ -34,9 +35,11 @@ sealed partial record MetadataSource
             token = Text(cover?["path"]);
         }
         var record = new CatalogRecord(id!, name, obj.ToJsonString(), External("externalId1"), External("externalId2"), token);
-        if (!video) return record;
+        if (!video && !index) return record;
+        if (index && obj.Any(p => p.Key is not ("id" or "versions")))
+            throw Invalid("A hash index record contains only an ID and versions.");
 
-        if (Text(obj["schemaVersion"]) != "1" || obj["versions"] is not JsonArray { Count: > 0 and <= 100 } versions
+        if (video && Text(obj["schemaVersion"]) != "1" || obj["versions"] is not JsonArray { Count: > 0 and <= 100 } versions
             || obj.ContainsKey("profileId") && Text(obj["profileId"]) != profile
             || obj.ContainsKey("profileRevision") && (obj["profileId"] == null || obj["profileRevision"] is not JsonValue rev
                 || !rev.TryGetValue<long>(out var revision) || revision < 1))
@@ -45,6 +48,7 @@ sealed partial record MetadataSource
         foreach (var node in versions)
         {
             if (node is not JsonObject version || Text(version["id"]) is not string key || !Identifier(key) || !ids.Add(key)
+                || index && version.Any(p => p.Key is not ("id" or "hashes"))
                 || version.ContainsKey("fileName") || version.ContainsKey("relativeDirectory")
                 || version["hashes"] is not JsonObject { Count: > 0 } hashes)
                 throw Invalid("Expected unique version IDs and hashes without local paths.");

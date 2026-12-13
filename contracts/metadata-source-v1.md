@@ -19,9 +19,9 @@ Use UTF-8 JSON with case-sensitive member names. A public service accepts anonym
   "apiVersion": "1",
   "name": "Signal archive",
   "authentication": "none",
-  "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync"],
+  "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync", "videoFetch"],
   "maxBatchSize": 50,
-  "syncCollections": ["people", "studios", "videos"],
+  "syncCollections": ["people", "studios", "videos", "hashIndex"],
   "collections": ["people", "studios"],
   "hashAlgorithms": ["oshash", "sha256"],
   "profiles": ["*"]
@@ -37,11 +37,12 @@ Required fields are `apiVersion` (the string `"1"`), `name` (1–100 characters)
 | `catalog` | `collections` | `POST v1/catalog` |
 | `search` | `collections` | `POST v1/search` |
 | `sync` | `syncCollections` | `POST v1/sync` |
+| `videoFetch` | Requires `sync` with `hashIndex` | `POST v1/video` |
 | `artwork` | Opaque image IDs in records | `GET v1/artwork/{id}` |
 
 List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Imports use the current compatible local revision.
 
-Discovery is cached so the server can start offline. **Verify and refresh** checks access and refreshes the cache. A replacement key is verified before it is saved. Incompatible changes leave the last configuration intact. Deselect all libraries before switching a connection between catalog-only and hash lookup modes.
+Discovery is cached so the server can start offline. **Verify and refresh** checks access and refreshes the cache. A replacement key is verified before it is saved. Incompatible changes leave the last configuration intact. If the service drops a matching capability, switch affected libraries to reference only before refreshing.
 
 ## Look up one file
 
@@ -109,7 +110,7 @@ The administration preview reads live pages. It never writes these records to th
 
 ## Synchronize a collection
 
-Advertise `sync` and the supported `syncCollections`. This list is independent of live browsing. It accepts any of the collections above. A service may offer sync alone. Send `POST v1/sync` with one collection, an optional opaque cursor and a limit of 1–100. The first request omits the cursor.
+Advertise `sync` and the supported `syncCollections`. This list is independent of live browsing. It accepts any of the collections above and the sync-only collection `hashIndex`. A service may offer sync alone. Send `POST v1/sync` with one collection, an optional opaque cursor and a limit of 1–100. The first request omits the cursor.
 
 ```json
 {"collection":"people","limit":1}
@@ -136,9 +137,29 @@ Start the next update with the previous checkpoint as `cursor`. Return `changes`
 - For an expired or unknown cursor return HTTP 410. The client discards unfinished pages and retries once from an empty cursor. A second expiry in that run reports an error. Transient failures use the lookup backoff, persisted per collection. A scheduled or manual retry continues from the last committed page. Request a fresh snapshot to discard unfinished work explicitly.
 - pacanido publishes pages together at the final checkpoint. The last complete local copy remains searchable while a new one is pending or paused. A sync request contains no library identifiers, file hashes or search terms. Optional local artwork uses the person portrait or the primary video preview (first preview if unspecified), up to 4 MiB each and eight records per page. Missing images do not block updates.
 
+## Local matching and selective fetch
+
+A service can support local comparison independently of `hashLookup`. Offer `sync` with `hashIndex` in `syncCollections` and advertise `videoFetch` for selective downloads. Each index item contains only the stable video ID and the complete set of versions. Use the same IDs and hashes as in the video document. The sync rules for replacement, deletion and cursors also apply to this collection.
+
+```json
+{"id":"signal","versions":[{"id":"320","hashes":{"oshash":"e1cd9aff5da0dca5"}}]}
+```
+
+For a unique local match the client sends `POST v1/video` with the video ID alone.
+
+```json
+{"id":"signal"}
+```
+
+Return HTTP 200 and a single complete `SyncVideo` document up to 8 MiB, or HTTP 404 for an unknown ID. Reject extra request fields with HTTP 400. A changed video ID, version set or hash set invalidates the result until the index is updated. The client never retries a local miss as remote lookup.
+
+For offline use, advertise `sync` with `videos` in `syncCollections`. Include the people, credits and other associations needed for import in each video document. Matching and import use the last published copy without contacting the source. Optional covers and portraits must be synchronized separately with their respective collections. No artwork is fetched during an index match or offline import.
+
+Local comparison requires at least one common algorithm. All shared hashes must agree and identify exactly one video version across the collection. A collision, conflicting hashes or a stale fetch produces a file-level error. A missing algorithm or empty catalog yields no match. Only the matching version is bound to the local file. A changed publication invalidates pending suggestions and queues eligible files again. Applied and dismissed matches are retained. The usual priority, ownership and lock checks still apply.
+
 ## Artwork
 
-When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in each person's `portrait` or each preview image's `path`. The client requests only the configured base URL plus `v1/artwork/{id}` using the connection's credential. It ignores remote path components, redirects and third-party URLs. Return HTTP 200 with JPEG, PNG or static WebP and the corresponding image content type, or HTTP 404. The client fetches up to eight distinct IDs when applying a match, with a ten-second timeout per request, 16 MiB per file and 32 MiB of retained artwork per match. A missing or invalid image leaves the metadata import usable.
+When advertising `artwork`, put an opaque ID matching `[A-Za-z0-9_-]{1,128}` in each person's `portrait` or each preview image's `path`. The client requests only the configured base URL plus `v1/artwork/{id}` using the connection's credential. It ignores remote path components, redirects and third-party URLs. Return HTTP 200 with JPEG, PNG or static WebP and the corresponding image content type, or HTTP 404. The client fetches up to eight distinct IDs when applying a remote lookup match, with a ten-second timeout per request, 16 MiB per file and 32 MiB of retained artwork per match. A missing or invalid image leaves the metadata import usable.
 
 ## Implement and test a service
 

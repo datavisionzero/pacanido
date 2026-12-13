@@ -56,6 +56,9 @@ static class PluginAdmin
             id,
             name = manifest.Name,
             connection = plugin?.Source,
+            matchingModes = plugin?.Source?.Capabilities.Modes,
+            libraryModes = plugin?.Source == null ? null : db.Rows("SELECT library,matchMode FROM libraryPlugins WHERE plugin=$id", ("id", id))
+                .ToDictionary(r => (string)r["library"]!, r => (string)r["matchMode"]!),
             retryAt = plugin?.Matchers.FirstOrDefault() is MetadataSource.Matcher matcher && matcher.RetryAt > Scanner.Now ? (long?)matcher.RetryAt : null,
             migration = id == LegacyLookup.Id && plugin != null ? LegacyLookup.Read(db) : null,
             version = plugin?.Manifest.Version,
@@ -145,25 +148,42 @@ static class PluginAdmin
             .OrderByDescending(v => (string)v["version"]!, Comparer<string>.Create(SemanticVersion.Compare)).FirstOrDefault();
 
     /// <summary>Enables or disables a plugin for a library. Enabled plugins write with their own provider identity.</summary>
-    public static void EnableForLibrary(SqliteConnection db, LoadedPlugin plugin, string library, bool enabled)
+    public static void EnableForLibrary(SqliteConnection db, LoadedPlugin plugin, string library, bool enabled, string? matchMode = null)
     {
         var profile = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault()?["profile"]
             ?? throw new ApiError(404, "unknown_library", "Library was not found.");
         var provider = PluginHost.Register(db, plugin.Manifest);
         if (!enabled)
         {
+            if (plugin.Source != null) SourceMatching.Reset(db, library, plugin.Id, stopMatching: true);
             db.Run("DELETE FROM libraryPlugins WHERE plugin=$id AND library=$lib; DELETE FROM providerAccess WHERE provider=$p AND library=$lib", ("id", plugin.Id), ("p", provider), ("lib", library));
             return;
         }
         if (!plugin.SupportsProfile(db, (string)profile))
             throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the current revision of the library's profile " + profile + ".");
+        var previous = (string?)db.Rows("SELECT matchMode FROM libraryPlugins WHERE plugin=$id AND library=$lib",
+            ("id", plugin.Id), ("lib", library)).FirstOrDefault()?["matchMode"];
+        var mode = plugin.Source == null ? "remote" : matchMode ?? previous ?? (plugin.Source.Capabilities.HasLookup ? "remote" : "off");
+        if (plugin.Source != null && !plugin.Source.Capabilities.Modes.Contains(mode))
+            throw new ApiError(400, "unsupported_mode", "This source does not support the requested matching mode.", "matchMode");
         // A new plugin ranks after the plugins already enabled; the file name plugin always ranks last.
         db.Run("""
             INSERT INTO libraryPlugins(library,plugin,priority) SELECT $lib,$id,CASE WHEN $builtin THEN $last ELSE coalesce((SELECT max(priority) FROM libraryPlugins WHERE library=$lib AND priority<$last),0)+1 END
             WHERE NOT EXISTS(SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id);
             INSERT INTO providerAccess VALUES($p,$lib,$write) ON CONFLICT DO UPDATE SET writable=excluded.writable
             """, ("lib", library), ("id", plugin.Id), ("p", provider), ("builtin", plugin.Builtin), ("last", FileNames.LastPriority),
-            ("write", plugin.Source?.Capabilities.HasLookup ?? true));
+            ("write", mode != "off"));
+        if (plugin.Source != null && previous != mode)
+        {
+            db.Run("UPDATE libraryPlugins SET matchMode=$mode WHERE library=$lib AND plugin=$id",
+                ("mode", mode), ("id", plugin.Id), ("lib", library));
+            SourceMatching.Reset(db, library, plugin.Id, stopMatching: mode == "off");
+            if (mode == "offline")
+                db.Run("""
+                    UPDATE sourceSync SET intervalHours=0,due=NULL,revision=revision+1,
+                        state=CASE WHEN state='syncing' THEN 'paused' ELSE state END WHERE library=$lib AND plugin=$id
+                    """, ("lib", library), ("id", plugin.Id));
+        }
     }
 
     public static void Map(WebApplication app, Database store)
@@ -178,7 +198,7 @@ static class PluginAdmin
             var key = string.IsNullOrEmpty(body.ApiKey) ? null : body.ApiKey;
             var source = await MetadataSource.Discover(host.Http, body.Endpoint?.Trim(), key, cancel);
             var name = string.IsNullOrWhiteSpace(body.Name) ? source.Capabilities.Name : body.Name.Trim();
-            var plugin = host.AddSource(source, name, key, body.Libraries ?? [], body.AutoApply);
+            var plugin = host.AddSource(source, name, key, body.Libraries ?? [], body.AutoApply, matchMode: body.MatchMode);
             PluginRunner.Wake();
             return new { plugin.Id, name, connection = source };
         });
@@ -357,13 +377,13 @@ static class PluginAdmin
             PluginRunner.Wake();
             return Results.NoContent();
         });
-        app.MapPut("/admin/plugins/{id}/libraries/{library}", (HttpContext ctx, string id, string library, Grant body) =>
+        app.MapPut("/admin/plugins/{id}/libraries/{library}", (HttpContext ctx, string id, string library, PluginGrant body) =>
         {
             Admin(ctx);
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var plugin = host.Find(id) ?? throw new ApiError(404, "unknown_plugin", "Plugin was not found.");
-            EnableForLibrary(db, plugin, library, body.Enabled);
+            EnableForLibrary(db, plugin, library, body.Enabled, body.MatchMode);
             tx.Commit();
             PluginRunner.Wake();
             return Results.NoContent();
@@ -394,7 +414,7 @@ static class PluginAdmin
                     title = Text((doc?["video"] as JsonObject)?["title"]), description = Text((doc?["video"] as JsonObject)?["description"]),
                     people = (doc?["people"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(10).ToArray(),
                     studios = (doc?["studios"] as JsonArray ?? []).Select(p => Text((p as JsonObject)?["name"])).OfType<string>().Take(5).ToArray(),
-                    confidence = Text(result["confidence"]), note = Text(result["note"]), error = r["error"], at = r["at"], video = r["video"], videoTitle = r["videoTitle"]
+                    matchGeneration = Text(result["matchGeneration"]), confidence = Text(result["confidence"]), note = Text(result["note"]), error = r["error"], at = r["at"], video = r["video"], videoTitle = r["videoTitle"]
                 };
             }).ToArray();
         });
@@ -405,15 +425,20 @@ static class PluginAdmin
             using (var db = store.Open())
                 row = db.Rows("SELECT m.result,d.library FROM pluginMatches m JOIN files f ON f.id=m.file JOIN folders d ON d.id=f.folder WHERE m.plugin=$p AND m.file=$f AND m.state='suggested'",
                     ("p", plugin), ("f", file)).FirstOrDefault() ?? throw new ApiError(404, "unknown_suggestion", "The suggestion is no longer open.");
+            var stored = JsonNode.Parse((string)row["result"]!)!.AsObject();
+            if (body.MatchGeneration != null && body.MatchGeneration != (string?)stored["matchGeneration"])
+                throw new ApiError(409, "stale_match", "This match changed. Review the current suggestion.");
             if (!body.Accept)
             {
                 using var db = store.Open();
-                db.Run("UPDATE pluginMatches SET state='dismissed',at=$now WHERE plugin=$p AND file=$f", ("p", plugin), ("f", file), ("now", Scanner.Now));
+                if (db.Run("UPDATE pluginMatches SET state='dismissed',at=$now WHERE plugin=$p AND file=$f AND state='suggested' AND result=$result",
+                    ("p", plugin), ("f", file), ("now", Scanner.Now), ("result", row["result"])) == 0)
+                    throw new ApiError(409, "stale_match", "This match changed. Review the current suggestion.");
                 return Results.NoContent();
             }
             var loaded = host.Find(plugin) is { Loaded: true } p ? p : throw new ApiError(409, "plugin_unavailable", "The plugin is not running.");
             // Applying a suggestion is the administrator's decision: the plugin takes the video over.
-            if (await PluginRunner.ApplyStored(host, loaded, (string)row["library"]!, file, JsonNode.Parse((string)row["result"]!)!.AsObject(), cancel, confirmed: true) is { } error)
+            if (await PluginRunner.ApplyStored(host, loaded, (string)row["library"]!, file, stored, cancel, confirmed: true) is { } error)
                 throw new ApiError(409, "match_failed", error);
             return Results.NoContent();
         });
@@ -423,7 +448,7 @@ static class PluginAdmin
             using var db = store.Open();
             var profile = (string?)db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault()?["profile"]
                 ?? throw new ApiError(404, "unknown_library", "Library was not found.");
-            var enabled = db.Rows("SELECT plugin,priority,settings FROM libraryPlugins WHERE library=$lib", ("lib", library)).ToDictionary(r => (string)r["plugin"]!);
+            var enabled = db.Rows("SELECT plugin,priority,settings,matchMode FROM libraryPlugins WHERE library=$lib", ("lib", library)).ToDictionary(r => (string)r["plugin"]!);
             var owned = db.Rows("SELECT owner,count(*) AS n FROM videos WHERE library=$lib AND owner IS NOT NULL GROUP BY owner", ("lib", library))
                 .ToDictionary(r => (string)r["owner"]!, r => (long)r["n"]!);
             var plugins = host.Plugins.Select(p =>
@@ -433,7 +458,8 @@ static class PluginAdmin
                 return new
                 {
                     id = p.Id, name = p.Manifest.Name, builtin = p.Builtin, remote = p.Source != null, enabled = row != null, priority = (long?)row?["priority"],
-                    supported = p.SupportsProfile(db, profile), matches = p.Matchers.Length > 0 || !p.Loaded,
+                    supported = p.SupportsProfile(db, profile), matches = (p.Matchers.Length > 0 || !p.Loaded) && (string?)row?["matchMode"] != "off",
+                    matchingModes = p.Source?.Capabilities.Modes, matchMode = p.Source == null ? null : row?["matchMode"],
                     running = p.Loaded && host.Enabled(p.Id), ownedVideos = owned.GetValueOrDefault(p.ProviderId),
                     settings = p.Builtin ? (JsonNode)values : JsonSerializer.SerializeToNode((p.Manifest.LibrarySettings ?? []).Select(s => new
                     {
@@ -502,6 +528,8 @@ record RepositoryInput(string[]? Urls);
 record PluginOrder(string[] Plugins);
 record InstallInput(string Repository, string Id, string? Version = null);
 record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null);
-record SuggestionInput(bool Accept);
+record SuggestionInput(bool Accept, string? MatchGeneration = null);
 record RefreshSourceInput(string? ApiKey = null, bool? AutoApply = null);
 record MigrateLookupInput(string Endpoint, string? ApiKey = null);
+
+sealed record PluginGrant(bool Enabled, string? MatchMode = null);

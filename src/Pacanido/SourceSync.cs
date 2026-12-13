@@ -135,6 +135,8 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
         }
         if (page.Next == null)
         {
+            if (job.Checkpoint == null || page.Records.Count > 0 || job.Cursor != null)
+                SourceMatching.Published(db, job.Id);
             // Replace the previous snapshot, or only records touched by a change set. Remove tombstones before publishing.
             if (job.Checkpoint == null)
                 db.Run("DELETE FROM sourceRecords WHERE job=$id AND pending=0", ("id", job.Id));

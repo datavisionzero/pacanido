@@ -24,7 +24,9 @@ The [open metadata source protocol](contracts/metadata-source-v1.md) is the pref
 Each library can choose how it uses a source.
 
 - **Remote matching.** Send supported file hashes individually or in batches. The administrator can review matches before import. File contents, names and directory paths stay local.
-- **Local matching.** Download a hash index and compare it on the server. Fetching a matching record can still disclose the selection to the service. A fully synchronized catalog allows offline matching.
+- **Local hash index.** Compare hashes on the server and request only the video ID of an unambiguous match. The service learns which record was requested.
+- **Offline copy.** Match and import from a complete video catalog with optional cached artwork. Updates are manual. Neither matching nor import contacts the service.
+- **Reference only.** Keep a source available in the editor with automatic matching turned off.
 - **Catalog and editor.** Select which people, studios, categories, genres, tags, video sources, videos, versions, hashes and images to synchronize. Search the local catalog or query a service directly, even for an unrecognized file. A service can specialize in a single collection such as people.
 
 A synchronized catalog lives separately from library records. Administrators control the collections, update schedules and optional artwork for each source and library. A completed copy remains searchable offline while an update is in progress. Only complete updates become visible. Choosing a person in the editor creates or reuses a library record and links it to the video. Keep the source identity and stable external record ID so subsequent updates can be reviewed and namesakes remain distinct. Incremental synchronization must preserve manual corrections and existing links when a source changes or disappears.

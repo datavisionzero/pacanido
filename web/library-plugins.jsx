@@ -1,3 +1,4 @@
+import {MatchingMode} from './matching-mode.jsx';
 import React,{useEffect,useState} from 'react';
 import {Action,Badge,Button,onSubmit} from './actions.jsx';
 import {SettingField} from './plugins.jsx';
@@ -106,9 +107,9 @@ export function LibraryPlugins({lib,state,api,run,report}){
   const filenames=data.plugins.find(p=>p.id===FILENAMES);
   const available=data.plugins.filter(p=>!p.enabled&&p.id!==FILENAMES);
   const order=ids=>run(async()=>{await api('libraries/'+lib.id+'/plugins/order','PUT',{plugins:ids});await load();},'Order saved.');
-  const toggle=(p,on)=>run(async()=>{
+  const toggle=(p,on,matchMode=p.remote?'off':undefined)=>run(async()=>{
     if(!on&&p.remote&&!confirm('Disable '+p.name+' and clear its local reference catalog for this library?'))return;
-    await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on});await load();},on?p.name+' enabled.':p.name+' disabled.');
+    await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on,matchMode});await load();},on?p.name+' enabled.':p.name+' disabled.');
   const move=(index,step)=>{const ids=enabled.map(p=>p.id);const [item]=ids.splice(index,1);ids.splice(index+step,0,item);order(ids);};
   const owners=[...enabled.filter(p=>p.matches),...(filenames?.enabled?[filenames]:[])];
   return <>
@@ -118,7 +119,9 @@ export function LibraryPlugins({lib,state,api,run,report}){
         {enabled.map((p,i)=><li key={p.id}><div className="card-main"><strong>{i+1}. {p.name}</strong>
           {!p.matches&&<Badge>Reference only</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}{!p.supported&&<Badge tone="warn">Profile not supported</Badge>}
           <small>{plural(p.ownedVideos,'video','videos')} owned</small>
-          <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details></div>
+          {p.remote?<><MatchingMode label="File matching" value={p.matchMode} available={p.matchingModes} onChange={mode=>toggle(p,true,mode)}/>
+            <a href={'#plugins/'+encodeURIComponent(p.id)}>Manage source and sync collections</a></>:
+          <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details>}</div>
           <div className="actions">
             <Action type="button" icon="back" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
             <Action type="button" icon="next" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
@@ -135,7 +138,7 @@ export function LibraryPlugins({lib,state,api,run,report}){
     <section className="group"><h2>Available sources</h2><p><a href="#plugins">Connect an API source or install a plugin</a></p>
       {available.length?<ul className="cards">{available.map(p=><li key={p.id}><div className="card-main"><strong>{p.name}</strong>
         {!p.matches&&<Badge>Reference only</Badge>}{!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}</div>
-        <div className="actions"><Button icon="add" label="Enable" disabled={!p.supported} onClick={()=>toggle(p,true)}/></div></li>)}</ul>:
+        <div className="actions"><Button icon="add" label={p.remote?'Enable as reference':'Enable'} disabled={!p.supported} onClick={()=>toggle(p,true)}/></div></li>)}</ul>:
         <p className="empty">All available sources are enabled.</p>}
     </section>
     <section className="group"><h2>Videos without an owner</h2>

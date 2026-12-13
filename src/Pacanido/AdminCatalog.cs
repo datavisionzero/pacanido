@@ -201,7 +201,7 @@ static class AdminCatalog
                     title = Text(document?["video"]?["title"]), description = Text(document?["video"]?["description"]),
                     people = (document?["people"] as JsonArray ?? []).Select(p => Text(p?["name"])).OfType<string>().Take(10).ToArray(),
                     studios = (document?["studios"] as JsonArray ?? []).Select(p => Text(p?["name"])).OfType<string>().Take(5).ToArray(),
-                    confidence = Text(result?["confidence"]), note = Text(result?["note"])
+                    matchGeneration = Text(result?["matchGeneration"]), confidence = Text(result?["confidence"]), note = Text(result?["note"])
                 };
             }).ToArray();
 
@@ -380,7 +380,7 @@ static class AdminCatalog
                 versions = Files(db, library, "f.video=$video", ("video", id)),
                 suggestions = Suggestions(db, "m.file IN(SELECT id FROM files WHERE video=$video)", ("video", id)),
                 handover,
-                plugins = db.Rows("SELECT lp.plugin AS id,coalesce(p.name,p.id) AS name FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE lp.library=$lib ORDER BY lp.priority", ("lib", library))
+                plugins = db.Rows("SELECT lp.plugin AS id,coalesce(p.name,p.id) AS name FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE lp.library=$lib AND lp.matchMode<>'off' ORDER BY lp.priority", ("lib", library))
                     .Where(p => app.Services.GetService<PluginHost>()?.Find((string)p["id"]!) is not { Source: not null, Matchers.Length: 0 }),
                 profile = Profile(db, library)
             });

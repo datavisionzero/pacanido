@@ -57,12 +57,14 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
             throw Invalid("Hash lookup requires OSHash or SHA-256.");
         if (info.HasBatch && (!info.HasLookup || info.MaxBatchSize is not (>= 2 and <= 100)))
             throw Invalid("Batch lookup requires hashLookup and maxBatchSize between 2 and 100.");
-        if (info.HasCatalog && (info.Collections is not { Length: > 0 } || !info.Collections.Any(SourceCapabilities.SyncCollection)
+        if (info.HasCatalog && (info.Collections is not { Length: > 0 } || !info.Collections.Any(SourceCapabilities.BrowseCollection)
             || info.Collections.Any(string.IsNullOrWhiteSpace)))
             throw Invalid("A catalog or search service must list supported collections.");
         if (info.Capabilities.Contains("sync") && (info.SyncCollections is not { Length: > 0 and <= 100 }
             || !info.SyncCollections.Any(SourceCapabilities.SyncCollection) || info.SyncCollections.Any(string.IsNullOrWhiteSpace)))
             throw Invalid("Synchronization requires supported syncCollections.");
+        if (info.Capabilities.Contains("videoFetch") && !info.CanSync("hashIndex"))
+            throw Invalid("Selective video fetch requires a synchronized hash index.");
         if (info.ProfileRevisions?.Any(p => p.Key == "*" || !info.Profiles.Contains(p.Key) || p.Value < 1) == true)
             throw Invalid("Minimum revisions must refer to an advertised profile.");
         if ((info.Authentication == "bearer") != (key != null))
@@ -139,11 +141,25 @@ sealed record SourceCapabilities(string ApiVersion, string Name, string Authenti
     string[]? HashAlgorithms = null, int? MaxBatchSize = null, string[]? Collections = null, Dictionary<string, long>? ProfileRevisions = null,
     string[]? SyncCollections = null)
 {
-    internal static bool SyncCollection(string? kind) => SupportedCollection(kind) || kind == "videos";
+    internal static bool BrowseCollection(string? kind) => SupportedCollection(kind) || kind == "videos";
+    internal static bool SyncCollection(string? kind) => BrowseCollection(kind) || kind == "hashIndex";
+    internal bool HasIndex => CanSync("hashIndex") && Capabilities.Contains("videoFetch");
+    internal bool HasMatcher => HasLookup || HasIndex || CanSync("videos");
+    internal string[] Modes
+    {
+        get
+        {
+            var modes = new List<string> { "off" };
+            if (HasLookup) modes.Add("remote");
+            if (HasIndex) modes.Add("index");
+            if (CanSync("videos")) modes.Add("offline");
+            return modes.ToArray();
+        }
+    }
     internal bool CanSync(string kind) => Capabilities.Contains("sync") && SyncCollection(kind) && SyncCollections?.Contains(kind) == true;
     internal bool HasLookup => Capabilities.Contains("hashLookup");
     internal bool HasBatch => Capabilities.Contains("batchLookup");
     internal bool HasCatalog => Capabilities.Contains("catalog") || Capabilities.Contains("search");
     internal static bool SupportedCollection(string? kind) => kind is "people" or "studios" or "categories" or "genres" or "tags" or "sources";
 }
-sealed record AddSource(string? Endpoint, string? ApiKey, string? Name, string[]? Libraries, bool AutoApply = false);
+sealed record AddSource(string? Endpoint, string? ApiKey, string? Name, string[]? Libraries, bool AutoApply = false, string? MatchMode = null);

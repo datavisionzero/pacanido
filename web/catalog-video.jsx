@@ -67,7 +67,7 @@ export function VideoView({lib,id}){
   const cover=video.primaryPreviewImageId||video.previewImages[0]?.id;
   const playable=video.versions.filter(v=>v.available&&v.analysisStatus==='ready').length;
   const self=catalogHash(libId,'video',id);
-  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept}}),accept?'Suggestion applied.':'Suggestion dismissed.');
+  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept,matchGeneration:s.matchGeneration}}),accept?'Suggestion applied.':'Suggestion dismissed.');
   return <article className="detail" aria-labelledby="detail-title">
     <a className="back" href={back}><Glyph icon="back"/>Videos &amp; files</a>
     <header className="detail-hero">
@@ -214,7 +214,7 @@ export function FileView({lib,id}){
   if(error)return <Missing error={error} back={back} noun="file"/>;
   if(!data)return <p role="status" className="hint">Loading file …</p>;
   const {file,video}=data,self=catalogHash(libId,'file',id);
-  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept}}),accept?'Suggestion applied.':'Suggestion dismissed.');
+  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept,matchGeneration:s.matchGeneration}}),accept?'Suggestion applied.':'Suggestion dismissed.');
   return <article className="detail" aria-labelledby="detail-title">
     <a className="back" href={back}><Glyph icon="back"/>Videos &amp; files</a>
     <header className="detail-hero file-hero">

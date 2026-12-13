@@ -46,6 +46,9 @@ static class SourceCache
                 throw new ApiError(400, "unsupported_collection", "Check the enabled source, collection, profile and image support.");
             if (input.IntervalHours is < 0 or > 8760)
                 throw new ApiError(400, "invalid_field", "Use 0 for manual sync or 1–8760 hours.");
+            if (input.IntervalHours != 0 && db.Rows("SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id AND matchMode='offline'",
+                ("lib", library), ("id", id)).Count != 0)
+                throw new ApiError(400, "offline_schedule", "Use manual sync in offline mode.");
             var args = new (string, object?)[] { ("lib", library), ("plugin", id), ("kind", collection), ("images", input.Images),
                 ("interval", input.IntervalHours), ("now", Scanner.Now), ("rebuild", input.Rebuild) };
             db.Run("""
@@ -79,7 +82,9 @@ static class SourceCache
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             Authorize(ctx, db, library, id);
-            db.Run("DELETE FROM sourceSync WHERE id=$job", ("job", Job(db, library, id, collection)));
+            var job = Job(db, library, id, collection);
+            SourceMatching.Published(db, job);
+            db.Run("DELETE FROM sourceSync WHERE id=$job", ("job", job));
             tx.Commit();
             return Results.NoContent();
         });

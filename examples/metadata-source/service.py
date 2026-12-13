@@ -13,9 +13,9 @@ artwork = here.parents[1] / "samples/library/artwork"
 images = {"signal": ("image/jpeg", "signal.jpg"), "operator": ("image/png", "operator.png")}
 key = os.environ.get("METADATA_SOURCE_KEY")
 capabilities = {"name": "Signal archive", "apiVersion": "1", "authentication": "bearer" if key else "none",
-                "profiles": ["*"], "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync"],
+                "profiles": ["*"], "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync", "videoFetch"],
                 "hashAlgorithms": ["oshash", "sha256"], "maxBatchSize": 50, "collections": ["people", "studios", "videos"],
-                "syncCollections": ["people", "studios", "videos"]}
+                "syncCollections": ["people", "studios", "videos", "hashIndex"]}
 
 
 def lookup(hashes):
@@ -50,6 +50,8 @@ def batch(items):
 
 
 def collection_items(collection):
+    if collection == "hashIndex":
+        return [{"id": fixture["video"]["id"], "versions": [{"id": "320", "hashes": fixture["hashes"]}]}]
     if collection != "videos":
         return fixture[collection]
     doc = lookup(fixture["hashes"])["document"]
@@ -133,6 +135,12 @@ class Service(BaseHTTPRequestHandler):
             if not 0 < length <= 65536:
                 return self.reply({}, 413)
             body = json.loads(self.rfile.read(length))
+            if self.path == "/v1/video":
+                if not isinstance(body, dict) or set(body) != {"id"} or not isinstance(body["id"], str) or not 1 <= len(body["id"]) <= 200:
+                    return self.reply({}, 400)
+                if body["id"] != fixture["video"]["id"]:
+                    return self.reply({}, 404)
+                return self.reply(collection_items("videos")[0])
             if self.path == "/v1/lookup":
                 match = lookup(body["hashes"])
                 return self.reply(match or {}, 200 if match else 404)

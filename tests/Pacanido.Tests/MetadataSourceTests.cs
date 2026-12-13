@@ -68,13 +68,90 @@ public class MetadataSourceTests
             return new(HttpStatusCode.NotFound);
         });
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
-        var source = host.AddSource(await Discover(), "Public", null, [], false);
+        using var db = store.Open();
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
+        var source = host.AddSource(await Discover(), "Public", null, ["lib"], false);
         var matcher = Assert.Single(source.Matchers);
         var file = new MediaFileInfo("id", "private.mp4", null, 123, null, null, null, Hashes, "/private");
         Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file), default));
         Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file with { Hashes = new Dictionary<string, string> { ["sha256"] = "unused" } }), default));
+        PluginAdmin.EnableForLibrary(db, source, "lib", true, "off");
+        Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file), default));
+        PluginAdmin.EnableForLibrary(db, source, "lib", false);
+        Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file), default));
         Assert.Equal(1, calls);
         host.RemoveSource(source.Id);
+    }
+
+    [Fact]
+    public async Task UpgradeKeepsRemoteAndReferenceGrantsSeparate()
+    {
+        using var store = new TestStore();
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new Exception("Unexpected network request")));
+        using (var db = store.Open())
+            db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
+        var remote = host.AddSource(await Discover(), "Lookup", null, ["lib"], false);
+        var reference = host.AddSource(await Discover("""
+            {"apiVersion":"1","name":"Archive","authentication":"none","capabilities":["sync"],"syncCollections":["videos"],"profiles":["*"]}
+            """), "Archive", null, ["lib"], false);
+        using (var db = store.Open())
+            db.Run("""
+                ALTER TABLE libraryPlugins DROP COLUMN matchMode;
+                ALTER TABLE libraryPlugins DROP COLUMN matchGeneration;
+                PRAGMA user_version=18
+                """);
+        using var upgraded = new Database(store.Directory).Open();
+        Assert.True(SourceMatching.From("lib", remote.Id, new JsonObject()).Current(upgraded));
+        Assert.False(SourceMatching.From("lib", reference.Id, new JsonObject()).Current(upgraded));
+        Assert.Equal("off", upgraded.Rows("SELECT matchMode FROM libraryPlugins WHERE plugin=$id", ("id", reference.Id)).Single()["matchMode"]);
+    }
+
+    [Fact]
+    public async Task OfflineOnlySourceNeedsNoRemoteHashAlgorithms()
+    {
+        const string discovery = """
+            {"apiVersion":"1","name":"Archive","authentication":"none","capabilities":["sync"],"syncCollections":["videos"],"profiles":["*"]}
+            """;
+        var source = await Discover(discovery);
+        Assert.Equal(["off", "offline"], source.Capabilities.Modes);
+        await Assert.ThrowsAsync<ApiError>(() => Discover(discovery.Replace("\"sync\"", "\"sync\",\"videoFetch\"")));
+        using var store = new TestStore();
+        using var db = store.Open();
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new Exception("Unexpected network request")));
+        var plugin = host.AddSource(source, "Archive", null, ["lib"], false);
+        Assert.Single(plugin.Matchers);
+        Assert.Equal("off", db.Rows("SELECT matchMode FROM libraryPlugins").Single()["matchMode"]);
+        Assert.Throws<ApiError>(() => PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "remote"));
+        PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "offline");
+        db.Run("""
+            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalHours,state,completedAt)
+                VALUES(1,'lib',$plugin,'videos',0,0,'idle',1);
+            INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'a',1),(2,1,1,'b',1);
+            INSERT INTO sourceHashes VALUES(1,'one','oshash','0123456789abcdef'),(2,'two','oshash','0123456789abcdef');
+            INSERT INTO sourcePayloads(record,payload) VALUES(1,$doc)
+            """, ("plugin", plugin.Id), ("doc", """
+            {"schemaVersion":"1","video":{"id":"a","title":"Clip"},"versions":[
+                {"id":"two","hashes":{"oshash":"ffffffffffffffff"}},
+                {"id":"one","versionLabel":"HD","hashes":{"oshash":"0123456789abcdef"}}]}
+            """));
+        var file = new MediaFileInfo("id", "private.mp4", null, 123, null, null, null, Hashes, "/private");
+        var matcher = plugin.Matchers[0];
+        var match = await matcher.MatchAsync(new("lib", Profiles.Standard, file), default);
+        Assert.Equal("HD", (string?)Assert.Single(match!.Document["versions"]!.AsArray())!["versionLabel"]);
+        Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file with { Hashes = new Dictionary<string, string> { ["sha256"] = new('a', 64) } }), default));
+        db.Run("UPDATE sourceRecords SET pending=0 WHERE id=2");
+        Assert.Equal("ambiguous_hash", (await Assert.ThrowsAsync<ApiError>(() => matcher.MatchAsync(new("lib", Profiles.Standard, file), default))).Code);
+        host.RemoveSource(plugin.Id);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"a","versions":[{"id":"v","hashes":{"oshash":"0123456789abcdef"},"fileName":"private"}]}""")]
+    [InlineData("""{"id":"a","versions":[{"id":"v","hashes":{"oshash":"0123456789abcdef"}},{"id":"v","hashes":{"oshash":"ffffffffffffffff"}}]}""")]
+    [InlineData("""{"id":"a","versions":[{"id":"v","hashes":{}}]}""")]
+    public void HashIndexRequiresUniqueVersionIdsAndOnlyHashes(string body)
+    {
+        Assert.Throws<ApiError>(() => MetadataSource.ReadRecord("hashIndex", JsonNode.Parse(body), Profiles.Standard));
     }
 
     [Fact]

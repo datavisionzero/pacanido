@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Badge,Button,formatDate,onSubmit} from './actions.jsx';
 
-export const collections={people:'People',studios:'Studios',genres:'Genres',tags:'Tags',categories:'Categories',sources:'Video sources',videos:'Videos and versions'};
+export const collections={people:'People',studios:'Studios',genres:'Genres',tags:'Tags',categories:'Categories',sources:'Video sources',videos:'Videos and versions',hashIndex:'Hash index'};
 
 function LocalSearch({api,path,kind}){
   const [results,setResults]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -18,7 +18,7 @@ function LocalSearch({api,path,kind}){
     <form onChange={()=>setResults(null)} onSubmit={onSubmit(form=>search(form.get('query'),form.get('field')))}>
       <label>Find by<select name="field" disabled={busy}>
         <option value="name">Name or title</option><option value="id">Source record ID or external ID</option>
-        {kind==='videos'&&<option value="hash">OSHash or SHA-256</option>}
+        {['videos','hashIndex'].includes(kind)&&<option value="hash">OSHash or SHA-256</option>}
       </select></label>
       <label>Search<input type="search" name="query" maxLength={255} disabled={busy} placeholder="Leave the name empty to browse"/></label>
       <Button icon="search" label="Search locally" disabled={busy}/>
@@ -42,7 +42,7 @@ function bytes(value){
   return value<1048576?(value/1024).toFixed(1)+' KiB':(value/1048576).toFixed(1)+' MiB';
 }
 
-function LibraryCache({api,run,path,plugin,info}){
+function LibraryCache({api,run,path,plugin,info,mode}){
   const [jobs,setJobs]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(''),[version,setVersion]=useState(0);
   useEffect(()=>{
     let active=true,timer;
@@ -60,7 +60,8 @@ function LibraryCache({api,run,path,plugin,info}){
   },[path,version,plugin.enabled]);
   const offered=info.capabilities.includes('sync')?(info.syncCollections||[]).filter(k=>Object.hasOwn(collections,k)):[];
   const options=Array.from(new Set([...(jobs||[]).map(j=>j.collection),...offered]));
-  const kind=options.includes(selected)?selected:options[0];
+  const required=mode==='offline'?'videos':mode==='index'?'hashIndex':null;
+  const kind=options.includes(selected)?selected:options.includes(required)?required:options[0];
   const job=jobs?.find(j=>j.collection===kind);
   const target=path+'/'+kind;
   const change=(suffix,method,body,message)=>run(async()=>{
@@ -71,6 +72,7 @@ function LibraryCache({api,run,path,plugin,info}){
   if(!jobs)return <p>Loading local catalog …</p>;
   if(!kind)return <p className="empty">No collections available.</p>;
   return <>
+    {required&&<p className="hint">File matching uses the last completed update of {collections[required]}. {mode==='offline'&&'Updates are manual. Sync People with portraits to include them in offline imports.'}</p>}
     <label>Collection<select value={kind} onChange={e=>setSelected(e.target.value)}>
       {options.map(k=><option key={k} value={k}>{collections[k]}{jobs.some(j=>j.collection===k)?' · '+jobs.find(j=>j.collection===k).state:''}</option>)}
     </select></label>
@@ -85,9 +87,9 @@ function LibraryCache({api,run,path,plugin,info}){
       job?.state!=='syncing'&&<form key={kind+':'+version} onSubmit={onSubmit(form=>change('','PUT',{
         intervalHours:Number(form.get('interval')),images:form.has('images'),rebuild:form.has('rebuild')
       },'Catalog update requested.'))}>
-        <label>Update schedule<select name="interval" defaultValue={job?.intervalHours||0}>
+        {mode!=='offline'&&<label>Update schedule<select name="interval" defaultValue={job?.intervalHours||0}>
           <option value="0">Manual</option><option value="1">Hourly</option><option value="24">Daily</option><option value="168">Weekly</option>
-        </select></label>
+        </select></label>}
         {info.capabilities.includes('artwork')&&['people','videos'].includes(kind)&&<label>
           <input type="checkbox" name="images" defaultChecked={!!job?.images}/><span>Include {kind==='people'?'portraits':'covers'}
           <small>Changing this setting downloads the collection again.</small></span></label>}
@@ -115,7 +117,7 @@ export function SourceCache({plugin,libraries,api,run}){
       <label>Library<select value={library.id} onChange={e=>setSelected(e.target.value)}>
         {available.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
       </select></label>
-      <LibraryCache key={path} path={path} api={api} run={run} plugin={plugin} info={plugin.connection.capabilities}/>
+      <LibraryCache key={path+plugin.libraryModes[library.id]} mode={plugin.libraryModes[library.id]} path={path} api={api} run={run} plugin={plugin} info={plugin.connection.capabilities}/>
     </>:<p>Enable this source for a library below to start syncing.</p>}
   </section>;
 }

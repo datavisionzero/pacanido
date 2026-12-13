@@ -124,6 +124,12 @@ static class Sidecars
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var owner = Access.Library(ctx, db, library, true, true);
+            if (plan.ContainsKey("matchGeneration"))
+            {
+                var plugin = db.Rows("SELECT id FROM plugins WHERE provider=$owner", ("owner", owner)).FirstOrDefault()?["id"] as string;
+                if (plugin == null || !SourceMatching.From(library, plugin, plan).Current(db))
+                    throw new ApiError(409, "stale_match", "This source match is out of date.");
+            }
             var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
             if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
             // Exports made before the profile catalog name the profile providerProfileId.

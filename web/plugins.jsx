@@ -1,3 +1,4 @@
+import {MatchingMode} from './matching-mode.jsx';
 import {SourceCache} from './source-cache.jsx';
 import {SourceTools,MigrateLookup} from './source-tools.jsx';
 import React,{useEffect,useState} from 'react';
@@ -44,7 +45,7 @@ function ConnectSource({state,api,run,reload}){
     <p>Connect a service that supports metadata source API v1. The server checks its capabilities before saving.</p>
     <form onSubmit={onSubmit((form,element)=>run(async()=>{
       await api('metadata-sources','POST',{endpoint:form.get('endpoint'),name:form.get('name'),apiKey:form.get('apiKey'),
-        libraries:form.getAll('libraries'),autoApply:form.has('autoApply')});
+        libraries:form.getAll('libraries'),matchMode:form.get('matchMode'),autoApply:form.has('autoApply')});
       element.reset();await reload();
     },'Metadata source connected.'))}>
       <label>API endpoint<input type="url" name="endpoint" placeholder="https://metadata.example/api/" required maxLength={2000}/>
@@ -54,8 +55,8 @@ function ConnectSource({state,api,run,reload}){
       <label>Display name<input name="name" maxLength={100} placeholder="Use the service name"/></label>
       <fieldset className="options"><legend>Libraries</legend>
         {state.libraries.map(l=><label key={l.id}><input type="checkbox" name="libraries" value={l.id}/><span>{l.name}</span></label>)}
-        <small>Matching sends supported file hashes to this service. Leave all unchecked to connect without sharing hashes.</small>
       </fieldset>
+      <MatchingMode label="Matching for selected libraries"/>
       <label><input type="checkbox" name="autoApply"/><span>Import exact matches automatically
         <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions.</small></span></label>
       <Button primary icon="add" label="Connect source"/>
@@ -76,7 +77,7 @@ function Installed({state,api,run,report}){
       {data.plugins.length?<ul className="cards">{data.plugins.map(p=><li key={p.id}>
         <div className="card-main"><strong>{p.name}</strong><Status plugin={p}/>
           <small className="path">{p.connection?'API v'+p.version+' · '+p.connection.endpoint:[p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
-          {p.connection&&!p.capabilities.matchers?<small>Reference only · {p.connection.capabilities.collections.join(', ')}</small>:
+          {p.connection&&!p.capabilities.matchers?<small>Reference only · {(p.connection.capabilities.collections||p.connection.capabilities.syncCollections||[]).join(', ')}</small>:
             p.status!=='pending'&&<small>{plural(p.stats.applied,'file','files')} imported · {p.stats.suggested} to confirm · {p.stats.none} without match · {p.stats.failed} failed</small>}</div>
         <div className="actions"><Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/></div>
       </li>)}</ul>:<p className="empty">No plugins installed. Browse the <a href="#plugins/catalog">catalog</a> or upload a package.</p>}
@@ -133,7 +134,7 @@ function Suggestions({api,run,report}){
   useEffect(()=>{load();},[]);
   if(!items)return <p>Loading suggestions …</p>;
   if(!items.length)return <p className="empty">No matches wait for confirmation.</p>;
-  const decide=(s,accept)=>run(async()=>{await api('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,'POST',{accept});await load();},accept?'Match imported.':'Suggestion dismissed.');
+  const decide=(s,accept)=>run(async()=>{await api('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,'POST',{accept,matchGeneration:s.matchGeneration});await load();},accept?'Match imported.':'Suggestion dismissed.');
   return <ul className="cards">{items.map(s=><li key={s.plugin+s.file}>
     <div className="card-main"><strong>{s.title||'Untitled'}</strong>{s.confidence==='exact'?<Badge tone="ok">Exact</Badge>:<Badge tone="accent">Probable</Badge>}
       <small className="path">{s.fileName} · {s.libraryName}</small>
@@ -177,7 +178,7 @@ function Detail({id,state,api,run,report}){
       {plugin.connection&&<>
         <div><dt>API endpoint</dt><dd className="path">{plugin.connection.endpoint}</dd></div>
         <div><dt>Authentication</dt><dd>{plugin.connection.capabilities.authentication==='bearer'?'Bearer key':'Public'}</dd></div>
-        {lookup&&<div><dt>Lookup hashes</dt><dd>{plugin.connection.capabilities.hashAlgorithms.filter(h=>['oshash','sha256'].includes(h)).join(', ')}</dd></div>}
+        {plugin.connection.capabilities.hashAlgorithms?.length>0&&<div><dt>Lookup hashes</dt><dd>{plugin.connection.capabilities.hashAlgorithms.filter(h=>['oshash','sha256'].includes(h)).join(', ')}</dd></div>}
       </>}
       <div><dt>Source ID</dt><dd><code>{plugin.id}</code></dd></div>
       {plugin.author&&<div><dt>Author</dt><dd>{plugin.author}</dd></div>}
@@ -202,13 +203,17 @@ function Detail({id,state,api,run,report}){
       </section>
       <section className="group"><h2>Libraries</h2>
         <p>This source runs in the selected libraries. Change its priority under Metadata sources in each library.</p>
-        {plugin.connection&&lookup&&<p className="hint">Enabling a library sends supported file hashes to this endpoint.</p>}
         {!lookup&&<p className="hint">This source provides reference records only. No file hashes are sent.</p>}
         <p>{plural(plugin.ownedVideos,'video belongs','videos belong')} to this source.{plugin.profiles&&!plugin.profiles.includes('*')&&<> Supported profiles: {plugin.profiles.join(', ')}.</>}</p>
         <fieldset className="options"><legend>Enabled for</legend>
-          {state.libraries.map(l=><label key={l.id}><input type="checkbox" checked={plugin.libraries.includes(l.id)} onChange={e=>run(async()=>{
-            if(!e.target.checked&&plugin.connection&&!confirm('Disable this source for '+l.name+' and clear its local reference catalog for this library?'))return;
-            await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/><span>{l.name} <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></span></label>)}
+          {state.libraries.map(l=>plugin.connection?<div key={l.id}>
+            <MatchingMode label={l.name} available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={mode=>{
+              if(!mode&&!confirm('Disable this source for '+l.name+' and clear its local reference catalog for this library?'))return;
+              run(async()=>{await api(path+'/libraries/'+l.id,'PUT',{enabled:!!mode,matchMode:mode||null});await reload();},'Library saved.');
+            }}/>
+            <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></div>:
+            <label key={l.id}><input type="checkbox" checked={plugin.libraries.includes(l.id)} onChange={e=>run(async()=>{
+              await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/><span>{l.name} <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></span></label>)}
           {!state.libraries.length&&<p className="empty">No libraries yet.</p>}
         </fieldset>
       </section>

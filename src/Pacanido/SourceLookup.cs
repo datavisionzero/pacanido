@@ -19,8 +19,10 @@ sealed partial record MetadataSource
         public long RetryAt => Interlocked.Read(ref resume);
         public int Limit => source.Capabilities.HasBatch ? source.Capabilities.MaxBatchSize!.Value : 1;
 
+        internal int BatchSize(SourceMatching? scope) => scope?.Mode switch { "offline" => 20, "index" => 1, _ => Limit };
+
         Dictionary<string, string> Hashes(IReadOnlyDictionary<string, string> hashes) => hashes
-            .Where(h => (h.Key is "oshash" or "sha256") && source.Capabilities.HashAlgorithms!.Contains(h.Key)).ToDictionary();
+            .Where(h => (h.Key is "oshash" or "sha256") && source.Capabilities.HasLookup && source.Capabilities.HashAlgorithms!.Contains(h.Key)).ToDictionary();
 
         string? Credential()
         {
@@ -29,8 +31,17 @@ sealed partial record MetadataSource
             return key;
         }
 
-        public Task<MatchResult?> MatchAsync(MatchRequest request, CancellationToken cancel) =>
-            Single(Hashes(request.File.Hashes), request.ProfileId, cancel);
+        public Task<MatchResult?> MatchAsync(MatchRequest request, CancellationToken cancel)
+        {
+            using var db = host.Store.Open();
+            var row = db.Rows("SELECT matchMode,matchGeneration FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE p.enabled AND plugin=$plugin AND library=$lib",
+                ("plugin", id), ("lib", request.LibraryId)).FirstOrDefault();
+            if (row?["matchMode"] is not ("remote" or "index" or "offline")) return Task.FromResult<MatchResult?>(null);
+            if (row["matchMode"] is "index" or "offline")
+                return source.Local(host, new(request.LibraryId, id, (string)row["matchMode"]!, (string)row["matchGeneration"]!),
+                    new(request.File.Id, request.ProfileId, request.VideoId, request.File.Hashes), cancel);
+            return Single(Hashes(request.File.Hashes), request.ProfileId, cancel);
+        }
 
         async Task<MatchResult?> Single(Dictionary<string, string> hashes, string? profile, CancellationToken cancel)
         {
@@ -40,17 +51,29 @@ sealed partial record MetadataSource
             return result == null ? null : source.ParseMatch(result, hashes, profile);
         }
 
-        internal async Task<Answer[]> Lookup(IReadOnlyList<LookupFile> requests, CancellationToken cancel)
+        internal async Task<Answer[]> Lookup(IReadOnlyList<LookupFile> requests, CancellationToken cancel, SourceMatching? scope = null)
         {
             cancel.ThrowIfCancellationRequested();
-            if (requests.Count < 1 || requests.Count > Limit) throw new ArgumentOutOfRangeException(nameof(requests));
+            if (requests.Count < 1 || requests.Count > BatchSize(scope)) throw new ArgumentOutOfRangeException(nameof(requests));
             var answers = Enumerable.Repeat(new Answer(), requests.Count).ToArray();
-            var items = requests.Select((r, i) => new { id = i, hashes = Hashes(r.Hashes) }).Where(r => r.hashes.Count > 0).ToArray();
+            var local = scope?.Mode is "offline" or "index";
+            var items = requests.Select((r, i) => new { id = i, hashes = local ? r.Hashes.ToDictionary() : Hashes(r.Hashes) }).Where(r => r.hashes.Count > 0).ToArray();
             if (items.Length == 0) return answers;
             TimeSpan? delay = null;
             try
             {
-                if (!source.Capabilities.HasBatch)
+                if (local)
+                {
+                    foreach (var item in items)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        try { answers[item.id] = new(await source.Local(host, scope!, requests[item.id], cancel)); }
+                        catch (ApiError e) { answers[item.id] = new(Error: e.Message); }
+                        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+                        { answers[item.id] = new(Error: "Invalid video record."); }
+                    }
+                }
+                else if (!source.Capabilities.HasBatch)
                     answers[0] = new(await Single(items[0].hashes, requests[0].ProfileId, cancel));
                 else
                 {

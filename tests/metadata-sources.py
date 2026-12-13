@@ -275,6 +275,143 @@ def check_modules(directory, endpoint):
             assert not db.execute("SELECT * FROM sourceHashes").fetchall()
 
 
+def check_matching(directory):
+    """Match the same file against an index and an offline copy, with no lookup fallback."""
+    import runpy
+    sample = runpy.run_path("examples/metadata-source/service.py")
+    requests = []
+    scenario = "normal"
+
+    class Local(sample["Service"]):
+        def do_GET(self):
+            requests.append(self.path)
+            super().do_GET()
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, body))
+            if self.path == "/v1/video":
+                doc = sample["collection_items"]("videos")[0]
+                if scenario == "stale":
+                    doc["versions"][0]["id"] = "new"
+                return self.reply(doc)
+            if self.path != "/v1/sync":
+                return self.reply({}, 400)
+            items = sample["collection_items"](body["collection"])
+            if body["collection"] == "hashIndex":
+                versions = items[0]["versions"]
+                if scenario == "ambiguous":
+                    versions.append(dict(versions[0], id="duplicate"))
+                if scenario == "conflict":
+                    versions[0]["hashes"] = dict(versions[0]["hashes"], sha256="0" * 64)
+                if scenario == "missing":
+                    versions[0]["hashes"] = {"sha256": "0" * 64}
+            return self.reply({"mode": "changes" if "cursor" in body else "snapshot",
+                               "items": items, "deleted": [], "checkpoint": scenario})
+
+    media = directory / "media"
+    for folder in ("a", "b"):
+        (media / folder).mkdir(parents=True)
+        shutil.copy("samples/library/signal-320.mp4", media / folder)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Local) as source, running(env) as call:
+        threading.Thread(target=source.serve_forever, daemon=True).start()
+        endpoint = f"http://127.0.0.1:{source.server_port}"
+        a, b = [call("/admin/libraries", "POST", {"name": name, "folders": [str(media / name)], "sha256": True})["id"]
+                for name in ("a", "b")]
+        plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [a, b], "matchMode": "index"})["id"]
+        grant = f"/admin/plugins/{plugin}/libraries/"
+        cache = lambda lib: f"/admin/libraries/{lib}/metadata-sources/{plugin}/cache"
+        call(grant + a, "PUT", {"enabled": True, "matchMode": "bad"}, 400)
+        with sqlite3.connect(database) as db:
+            wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 2)
+            db.execute("UPDATE files SET observed=observed-60")
+
+        def state(lib):
+            with sqlite3.connect(database) as db:
+                return db.execute("""SELECT m.state,m.error FROM pluginMatches m JOIN files f ON f.id=m.file
+                                   JOIN folders d ON d.id=f.folder WHERE d.library=? AND m.plugin=?""", (lib, plugin)).fetchone()
+
+        def sync(lib, kind, **settings):
+            call(cache(lib) + "/" + kind, "PUT", settings)
+            wait(lambda: all(j["state"] != "syncing" for j in call(cache(lib))))
+            assert all(j["state"] == "idle" for j in call(cache(lib))), call(cache(lib))
+
+        wait(lambda: state(a) and state(b))
+        assert state(a) == state(b) == ("none", None)
+        assert requests == ["/v1/capabilities"]
+        requests.clear()
+        for scenario, reason in [("ambiguous", "multiple"), ("conflict", "conflicting"), ("missing", None),
+                                 ("stale", "Refresh"), ("normal", "suggested")]:
+            sync(a, "hashIndex", intervalHours=24)
+            status, error = wait(lambda: state(a))
+            assert status == ("suggested" if reason == "suggested" else "failed" if reason else "none"), (status, error)
+            if status == "failed":
+                assert reason in error
+            assert requests[0][0] == "/v1/sync" and set(requests[0][1]) <= {"collection", "limit", "cursor"}
+            assert requests[1:] == ([("/v1/video", {"id": "signal"})] if scenario in ("stale", "normal") else []), requests
+            requests.clear()
+            assert state(b) == ("none", None)
+        previous, = call("/admin/plugins/suggestions")
+        call(grant + a, "PUT", {"enabled": True, "matchMode": "offline"})
+        assert not call("/admin/plugins/suggestions")
+        assert call(cache(a))[0]["intervalHours"] == 0
+        call(cache(a) + "/videos", "PUT", {"intervalHours": 1}, 400)
+        sync(a, "people", images=True)
+        requests.clear()
+        sync(a, "videos", images=True)
+        suggestion, = wait(lambda: call("/admin/plugins/suggestions"))
+        assert suggestion["matchGeneration"] != previous["matchGeneration"]
+        for accept in (True, False):
+            call(f"/admin/plugins/suggestions/{plugin}/{suggestion['file']}", "POST",
+                 {"accept": accept, "matchGeneration": previous["matchGeneration"]}, 409)
+        assert requests == [("/v1/sync", {"collection": "videos", "limit": 8}), "/v1/artwork/signal"], requests
+        requests.clear()
+        call(cache(a) + "/videos", "DELETE")
+        assert not call("/admin/plugins/suggestions")
+        call(grant + a, "PUT", {"enabled": True, "matchMode": "off"})
+        sync(a, "videos", images=True)
+        assert not state(a)
+        call(grant + b, "PUT", {"enabled": True, "matchMode": "offline"})
+        sync(b, "videos", images=True)
+        suggestion, = wait(lambda: call("/admin/plugins/suggestions"))
+        requests.clear()
+        call(f"/admin/plugins/suggestions/{plugin}/{suggestion['file']}", "POST", {"accept": True})
+        assert state(b)[0] == "applied" and not requests
+
+        # A lower-priority source may not take over b. The file-name fallback still runs in a.
+        lower = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [b],
+                     "matchMode": "offline", "autoApply": True})["id"]
+        lower_cache = f"/admin/libraries/{b}/metadata-sources/{lower}/cache"
+        call(lower_cache + "/videos", "PUT", {})
+        wait(lambda: call(lower_cache)[0]["state"] == "idle")
+        call(f"/admin/plugins/org.pacanido.filenames/libraries/{a}", "PUT", {"enabled": True})
+        with sqlite3.connect(database) as db:
+            wait(lambda: db.execute("SELECT id FROM videos WHERE library=?", (a,)).fetchone())
+            db.execute("UPDATE videos SET locked=1 WHERE library=?", (a,))
+        call(grant + a, "PUT", {"enabled": True, "matchMode": "offline"})
+        sync(a, "videos", images=True)
+        source.shutdown()
+
+    # Start with the socket closed. Matching, automatic import and both images must work.
+    with running(env) as call:
+        call(f"/admin/plugins/{plugin}", "PATCH", {"autoApply": True})
+        with sqlite3.connect(database) as db:
+            assert not state(a)
+            assert not db.execute("SELECT 1 FROM pluginMatches WHERE plugin=?", (lower,)).fetchone()
+            assert db.execute("SELECT locked FROM videos WHERE library=?", (a,)).fetchone() == (1,)
+            db.execute("UPDATE videos SET locked=0 WHERE library=?", (a,))
+        assert wait(lambda: state(a))[0] == "applied", state(a)
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT 1 FROM pluginMatches WHERE plugin=?", (lower,)).fetchone()
+            assert db.execute("SELECT count(*) FROM videos WHERE title='Signal study'").fetchone()[0] == 2
+            assert db.execute("SELECT count(*) FROM portraits").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM previews WHERE origin='uploaded'").fetchone()[0] == 2
+
+
 def check_editor(directory):
     """Review live and local metadata, then commit it with the edited video."""
     media = directory / "media"
@@ -486,6 +623,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     threading.Thread(target=service.serve_forever, daemon=True).start()
     try:
         base_url = f"http://127.0.0.1:{service.server_port}"
+        with tempfile.TemporaryDirectory() as matching_dir:
+            check_matching(Path(matching_dir).resolve())
         with tempfile.TemporaryDirectory() as editor_dir:
             check_editor(Path(editor_dir).resolve())
         with tempfile.TemporaryDirectory() as sync_dir:

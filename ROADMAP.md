@@ -29,7 +29,7 @@ The [integration test](tests/metadata-sources.py) exercises a 55-file scan with 
 - [x] Store records separately from library entries. Scope access by source and library, track provenance and index names, external IDs and hashes.
 - [x] Let administrators select collections, schedule updates, see progress and storage use, pause, resume and clear cached data. Test interrupted and repeated syncs, backups and removal.
 
-The [integration test](tests/metadata-sources.py) checks a people-only source, pause and restart, scheduled changes, invalid pages, deletions, expired cursors, backup contents and removal. With the example service stopped it searches the local copy by name and hash and reads cached artwork. Unused records stay out of the library and playback. Automatic matching against these hashes belongs to phase 5.
+The [integration test](tests/metadata-sources.py) checks a people-only source, pause and restart, scheduled changes, invalid pages, deletions, expired cursors, backup contents and removal. With the example service stopped it searches the local copy by name and hash and reads cached artwork. Unused records stay out of the library and playback.
 
 ## 4. Use sources in the editor
 
@@ -41,8 +41,8 @@ The [editor scenario](tests/metadata-sources.py) checks live review, offline vid
 
 ## 5. Match locally and offline
 
-- [ ] Offer local hash index matching, selective record fetch and complete offline copies per library. Explain exactly which requests leave the server for each mode.
-- [ ] Handle conflicting hashes, duplicate versions, missing algorithms and stale indexes. Recheck eligible files after sync without bypassing priority or locks.
-- [ ] Test on a disconnected server and verify that local comparison sends no hashes and offline matching makes no network requests.
+- [x] Offer local hash index matching, selective record fetch and complete offline copies per library. Explain exactly which requests leave the server for each mode.
+- [x] Handle conflicting hashes, duplicate versions, missing algorithms and stale indexes. Recheck eligible files after sync without bypassing priority or locks.
+- [x] Test on a disconnected server and verify that local comparison sends no hashes and offline matching makes no network requests.
 
-Exit check: the same files can be matched from a complete local copy with the service unreachable.
+The [integration test](tests/metadata-sources.py) matches the same file in separate libraries, records each outgoing request and repeats the offline import after restarting with the service unreachable. It verifies cached artwork, stale suggestions, conflicting versions, priority and locks. The [protocol guide](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) describes the optional index and video fetch. See [matching modes](README.md#metadata-sources) for setup and privacy.

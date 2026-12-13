@@ -32,7 +32,7 @@ def validator_for(name):
 
 guide = (contracts / "metadata-source-v1.md").read_text()
 examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
-names = ["Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Sync", "SyncPage", "SyncPage", "SyncPage"]
+names = ["Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Sync", "SyncPage", "SyncPage", "SyncPage", "HashIndexRecord", "VideoFetch"]
 assert len(examples) == len(names)
 for name, example in zip(names, examples):
     validator = validator_for(name)
@@ -129,7 +129,7 @@ def conform(url, key):
                 second = call(op, "Page", dict(body, cursor=first["nextCursor"]))
                 assert len(second["items"]) == 1 and second["items"][0]["id"] != first["items"][0]["id"]
     if "sync" in features:
-        for collection in set(info["syncCollections"]) & {"people", "studios", "videos"}:
+        for collection in set(info["syncCollections"]) & {"people", "studios", "videos", "hashIndex"}:
             body = {"collection": collection, "limit": 1}
             validator_for("Sync").validate(body)
             if key:
@@ -146,7 +146,21 @@ def conform(url, key):
                     break
                 assert page["items"] and len(records) < 10 and page["nextCursor"] != body.get("cursor")
                 body["cursor"] = page["nextCursor"]
-            if collection == "videos":
+            if collection == "hashIndex":
+                index = records["signal"]
+                validator_for("HashIndexRecord").validate(index)
+                assert index["versions"][0]["hashes"] == fixture["hashes"]
+                if "videoFetch" in features:
+                    fetch = {"id": "signal"}
+                    validator_for("VideoFetch").validate(fetch)
+                    if key:
+                        call("video", data=fetch, credential=None, expected=(401, 403))
+                    doc = call("video", "SyncVideo", fetch, limit=8 * 1024 * 1024)
+                    assert doc["video"]["id"] == index["id"]
+                    assert {v["id"]: v["hashes"] for v in doc["versions"]} == {v["id"]: v["hashes"] for v in index["versions"]}
+                    call("video", data={"id": "unknown-fixture-id"}, expected=(404,))
+                    call("video", data=dict(fetch, hashes=fixture["hashes"]), expected=(400,))
+            elif collection == "videos":
                 assert records["signal"]["versions"][0]["hashes"] == fixture["hashes"]
             else:
                 assert set(records) == {item["id"] for item in fixture[collection]}

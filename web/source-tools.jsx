@@ -26,7 +26,7 @@ export function SourceTools({plugin,api,run,reload}){
     {(supports('catalog')||supports('search'))&&<section className="group"><h2>Catalog preview</h2>
       <p className="hint">Reads from the service without adding records to a library. Search terms are sent to the service.</p>
       <form onChange={()=>setPage(null)} onSubmit={onSubmit(form=>browse({collection:form.get('collection'),query:form.get('query')||null}))}>
-        <label>Collection<select name="collection">{info.collections.filter(c=>Object.hasOwn(collections,c)).map(c=>
+        <label>Collection<select name="collection">{info.collections.filter(c=>c!=='hashIndex'&&Object.hasOwn(collections,c)).map(c=>
           <option value={c} key={c}>{collections[c]}</option>)}</select></label>
         {supports('search')&&<label>Search<input name="query" type="search" maxLength={200} required={!supports('catalog')}
           placeholder={supports('catalog')?'Leave empty to browse':'Enter a name'}/></label>}

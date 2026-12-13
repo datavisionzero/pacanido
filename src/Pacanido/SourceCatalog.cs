@@ -11,7 +11,7 @@ sealed partial record MetadataSource
     {
         var query = input.Query?.Trim();
         var operation = string.IsNullOrEmpty(query) ? "catalog" : "search";
-        if (!Capabilities.Capabilities.Contains(operation) || !SourceCapabilities.SyncCollection(input.Collection)
+        if (!Capabilities.Capabilities.Contains(operation) || !SourceCapabilities.BrowseCollection(input.Collection)
             || Capabilities.Collections?.Contains(input.Collection) != true)
             throw new ApiError(400, "unsupported_collection", "The source does not offer this operation for that collection.");
         if (input.Limit is < 1 or > 100 || query?.Length > 200 || input.Cursor is { Length: 0 or > 1024 })

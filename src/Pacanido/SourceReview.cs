@@ -148,9 +148,9 @@ static class SourceReview
                 return new
                 {
                     id, name = row["name"],
-                    local = db.Rows("SELECT collection FROM sourceSync WHERE library=$lib AND plugin=$id AND completedAt IS NOT NULL",
+                    local = db.Rows("SELECT collection FROM sourceSync WHERE library=$lib AND plugin=$id AND collection<>'hashIndex' AND completedAt IS NOT NULL",
                         ("lib", library), ("id", id)).Select(r => r["collection"]).ToArray(),
-                    remote = live && info!.HasCatalog ? info.Collections!.Where(SourceCapabilities.SyncCollection).ToArray() : [],
+                    remote = live && info!.HasCatalog ? info.Collections!.Where(SourceCapabilities.BrowseCollection).ToArray() : [],
                     search = live && info!.Capabilities.Contains("search"), browse = live && info!.Capabilities.Contains("catalog")
                 };
             }).ToArray();
@@ -171,7 +171,7 @@ static class SourceReview
         {
             using var db = store.Open();
             AdminCatalog.Authorize(ctx, db, library);
-            if (!SourceCapabilities.SyncCollection(input.Collection) || input.Query?.Length > 200 || input.Limit is < 1 or > 20)
+            if (!SourceCapabilities.BrowseCollection(input.Collection) || input.Query?.Length > 200 || input.Limit is < 1 or > 20)
                 throw new ApiError(400, "invalid_field", "Check the collection, query and page size.");
             var kind = input.Collection;
             Dictionary<string, object?> Grant() => db.Rows("""
