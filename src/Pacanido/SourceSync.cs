@@ -3,6 +3,9 @@ using Microsoft.Data.Sqlite;
 // One page per turn. The cursor and its staged rows always commit together, including on restart.
 sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundService
 {
+    // Building a first snapshot can take several minutes. Only the affected page waits.
+    const int MaxPageRetries = 8;
+
     sealed record Job(long Id, long Revision, string Plugin, string Collection, string Profile, bool Images,
         string? Checkpoint, string? Cursor, long Attempts, bool Recovering);
 
@@ -98,9 +101,10 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
                     UPDATE sourceSync SET cursor=NULL,checkpoint=NULL,processed=0,recovering=1,attempts=0,error=NULL WHERE id=$id
                     """, ("id", job.Id));
             }
-            else if (e is SourceBusy busy && job.Attempts < 2)
+            else if (e is SourceBusy busy && job.Attempts < MaxPageRetries)
             {
-                var delay = Math.Clamp(Math.Ceiling(busy.Delay?.TotalSeconds ?? 0), 2 << (int)job.Attempts, 86400);
+                var backoff = Math.Min(120, 2 << (int)job.Attempts);
+                var delay = Math.Clamp(Math.Ceiling(busy.Delay?.TotalSeconds ?? 0), backoff, 86400);
                 db.Run("UPDATE sourceSync SET due=$due,attempts=attempts+1,error=$error WHERE id=$id",
                     ("due", Scanner.Now + (long)delay), ("error", e.Message), ("id", job.Id));
             }

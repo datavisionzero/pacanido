@@ -67,8 +67,9 @@ class Service(BaseHTTPRequestHandler):
                 return self.reply({"mode": "snapshot", "items": [{"id": "a", "name": "Person", "externalId1": "ext"}],
                                    "deleted": [], "nextCursor": "second"})
             if cursor == "second":
-                if sync_requests.count("second") == 2:
-                    self.send_response(429)
+                attempt = sync_requests.count("second")
+                if 2 <= attempt <= 4:
+                    self.send_response(429 if attempt == 2 else 503)
                     self.send_header("Retry-After", "30")
                     self.end_headers()
                     return
@@ -84,6 +85,8 @@ class Service(BaseHTTPRequestHandler):
                 return self.reply({"mode": "changes", "items": [], "deleted": ["b"], "checkpoint": "rev2"})
             if cursor == "rev2":
                 return self.reply({"mode": "changes", "items": [], "deleted": [], "checkpoint": "expired"})
+            if cursor == "ok":
+                return self.reply({}, 503)
             return self.reply({}, 410)
         if self.path.startswith("/catalog/"):
             catalog_requests.append((self.path, body))
@@ -605,8 +608,20 @@ def check_sync(directory, endpoint):
         assert db.execute("SELECT cursor,attempts FROM sourceSync").fetchone() == ("second", 1)
         db.execute("UPDATE sourceSync SET due=0")
     with running(env) as call:
+        # A cold catalog can still be preparing the same page after three requests.
+        with sqlite3.connect(database) as db:
+            for attempt in (2, 3):
+                wait(lambda: db.execute("SELECT attempts FROM sourceSync").fetchone() == (attempt,)
+                     or call(root)[0]["state"] == "failed")
+                job = call(root)[0]
+                assert job["state"] == "syncing" and job["due"] > time.time() + 20
+                assert job["processed"] == 1 and not call(people)
+                db.execute("UPDATE sourceSync SET due=0")
+                db.commit()
         wait(lambda: call(root)[0]["state"] == "idle")
-        assert sync_requests == [None, "second", "second", "second"]
+        assert sync_requests == [None] + ["second"] * 5
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT attempts FROM sourceSync").fetchone() == (0,)
         assert call(root)[0]["records"] == 2 and call(root)[0]["bytes"] > 0
         assert call(people + "?query=ARCHIVE")[0]["id"] == "b"
         assert call(people + "?field=id&query=ext")[0]["id"] == "a"
@@ -639,6 +654,17 @@ def check_sync(directory, endpoint):
         call(people, "PUT", {})
         wait(lambda: call(root)[0]["state"] == "idle")
         assert sync_requests[-2:] == ["expired", None] and call(people)[0]["id"] == "c"
+        # Exhaust the retry budget without sleeping through the backoff. Keep the published copy.
+        call(people, "PUT", {})
+        with sqlite3.connect(database) as db:
+            for attempt, delay in enumerate((2, 4, 8, 16, 32, 64, 120, 120), 1):
+                wait(lambda: db.execute("SELECT attempts FROM sourceSync").fetchone() == (attempt,))
+                job = call(root)[0]
+                assert job["state"] == "syncing" and delay - 2 < job["due"] - time.time() <= delay + 1
+                db.execute("UPDATE sourceSync SET due=0")
+                db.commit()
+        wait(lambda: call(root)[0]["state"] == "failed")
+        assert sync_requests.count("ok") == 9 and call(people)[0]["id"] == "c"
         call(other + "/people", "PUT", {})
         wait(lambda: call(other)[0]["state"] == "idle")
         call(people, "DELETE")
