@@ -8,8 +8,8 @@ For compatible services use **Metadata sources → Sources → Add an API source
 
 ## Using plugins
 
-1. **Metadata sources → Plugin catalog** lists the plugins of the configured indexes. The default index is [`plugins/index.json`](plugins/index.json) in this repository. Other indexes can be added below the list, for example your own.
-2. **Install** downloads the package and checks it against the SHA-256 in the index. **Install a plugin from a file** on the Sources tab accepts a package directly.
+1. **Metadata sources → Plugins → Plugin catalog** lists the plugins of the configured indexes. The default index is [`plugins/index.json`](plugins/index.json) in this repository. Select **Repositories** to add another index.
+2. **Install** downloads the package and checks it against the SHA-256 in the index. **Install from file** on the Plugins tab accepts a package directly.
 3. Installations, updates and removals take effect when the server starts again. Use **Restart server**. The supplied Compose files set `restart: unless-stopped`, so Docker brings the server back on its own.
 4. Open the plugin, enter its settings and select the libraries it should work in.
 5. In each library, the **Metadata sources** tab orders the enabled plugins by priority and holds their settings for that library.
@@ -65,7 +65,7 @@ Image paths in the document are absolute URLs or relative to the lookup URL, unl
 
 ### Switching from HTTP lookup
 
-For a template ending in `/lookup/{oshash}` or `/lookup/{sha256}` with the default Authorization header, open **Metadata sources → Sources → HTTP hash lookup**. Resolve suggestions and select **Verify and switch**. The service must implement v1 under the displayed base URL. For example, `https://metadata.example/api/lookup/{oshash}` requires `https://metadata.example/api/v1/capabilities`. Enter a service key if necessary. The previous key stays with the plugin.
+For a template ending in `/lookup/{oshash}` or `/lookup/{sha256}` with the default Authorization header, open **Metadata sources → Plugins → HTTP hash lookup**. Resolve suggestions and select **Verify and switch**. The service must implement v1 under the displayed base URL. For example, `https://metadata.example/api/lookup/{oshash}` requires `https://metadata.example/api/v1/capabilities`. Enter a service key if necessary. The previous key stays with the plugin.
 
 The switch transfers ownership, priorities, grants, handovers and applied or dismissed matches in one transaction. Locks and metadata stay intact. The new connection uses only the original hash algorithm, starts with manual review and inherits the plugin's enabled state. The original package and settings remain installed but disabled. Custom templates and custom authentication headers continue to use the plugin. A failed verification leaves the previous setup unchanged.
 
@@ -131,7 +131,7 @@ You need the .NET 10 SDK and a pacanido server, 0.1.0-rc.12 or later, for exampl
 
    Start the server with `docker compose up -d`. To run it from source instead, use `dotnet run --project src/Pacanido` with `PACANIDO_PLUGIN_PATHS` set and `ffmpeg` and `ffprobe` on the `PATH`; then a debugger attached to the server process stops at breakpoints in the plugin.
 
-4. **Turn it on.** The plugin appears under **Metadata sources → Sources**. Open it, enter its settings and select the libraries it works in. The library's **Metadata sources** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
+4. **Turn it on.** The plugin appears under **Metadata sources → Plugins**. Open it, enter its settings and select the libraries it works in. The library's **Metadata sources** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
 
 5. **Change and try again.** The server loads plugin code once, when it starts. After `dotnet build`, restart the server (`docker compose restart`). **Check unmatched files again** on the plugin's page queues the files without a match or with an error once more. Files the plugin already imported are not matched again; **Release this version** in the file details, or a new library, gives you fresh files.
 
@@ -411,7 +411,7 @@ See [Profiles](#profiles) above for how the server registers and revises them.
 
 **The server log.** `context.Logger` writes as `Plugin.{id}`, loggers from the service container under their class names. `docker compose logs -f pacanido` follows the log. Raise the level for one plugin with the environment variable `Logging__LogLevel__Plugin.org.acme.lookup=Debug`, for your own classes with `Logging__LogLevel__Acme.Lookup=Debug`.
 
-**The plugin's page** under **Metadata sources → Sources** shows:
+**The plugin's page** under **Metadata sources → Plugins** shows:
 
 - the status: *Running*, *Disabled*, *Stopped after errors*, *Failed to load* with the reason, or *Installs at restart*,
 - how many files were imported, wait for confirmation, had no match or failed, and the last ten failures with file name and message,
@@ -444,7 +444,7 @@ A package is a ZIP file with `plugin.json` at its root and the published assembl
 sh scripts/package-plugin.sh path/to/Acme.Lookup dist
 ```
 
-It runs `dotnet publish -c Release`, leaves out the plugin API assembly and debug symbols, and writes `dist/ID-VERSION.zip`. It prints the file name and the SHA-256 for the catalog. Packages are at most 256 MiB unpacked. Administrators install them under **Metadata sources → Sources → Install a plugin from a file**.
+It runs `dotnet publish -c Release`, leaves out the plugin API assembly and debug symbols, and writes `dist/ID-VERSION.zip`. It prints the file name and the SHA-256 for the catalog. Packages are at most 256 MiB unpacked. Administrators install them under **Metadata sources → Plugins → Install from file**.
 
 ### Publishing in the catalog
 
@@ -464,4 +464,4 @@ Attach the package to a release of your repository and open a pull request that 
 }
 ```
 
-The catalog offers the newest version whose `pluginApi` and `minServerVersion` fit the server. Entries need public source code. pacanido does not host plugin packages. You can also publish your own index and ask administrators to add its URL under **Metadata sources → Plugin catalog → Repositories**.
+The catalog offers the newest version whose `pluginApi` and `minServerVersion` fit the server. Entries need public source code. pacanido does not host plugin packages. You can also publish your own index and ask administrators to add its URL under **Metadata sources → Plugins → Plugin catalog → Repositories**.

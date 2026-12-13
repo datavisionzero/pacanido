@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 const paths={
   file:'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6', search:'M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14m5 12 6 6', play:'m8 4 12 8-12 8z',
@@ -37,15 +37,34 @@ export function Badge({tone='neutral',children}){
   return <span className={'badge '+tone}>{children}</span>;
 }
 
+export function Notice({notice}){return <p className={'notice '+notice.tone} role="status">{notice.text}</p>;}
+export function Drawer({title,busy,close,notice,tabs,children,wide=false}){
+  const dialog=useRef(null);
+  useLayoutEffect(()=>{
+    const node=dialog.current;
+    node.showModal();
+    return ()=>node.close();
+  },[]);
+  useEffect(()=>{
+    if(notice.tone==='error')dialog.current?.scrollTo(0,0);
+  },[notice]);
+  return <dialog className={wide?'editor wide':'editor'} aria-labelledby="editor-title" ref={dialog}
+    onCancel={event=>{event.preventDefault();if(!busy)close();}}>
+    <header className="drawer-heading"><h2 id="editor-title">{title}</h2>
+      <Action type="button" icon="close" label="Close" disabled={busy} onClick={close}/></header>
+    {tabs}<Notice notice={notice}/><div className="stack">{children}</div>
+  </dialog>;
+}
+
 function revealCurrent(nav){
   const link=nav?.querySelector('[aria-current]');
   if(link&&(link.offsetLeft<nav.scrollLeft||link.offsetLeft+link.offsetWidth>nav.scrollLeft+nav.clientWidth))
     nav.scrollLeft=link.offsetLeft-(nav.clientWidth-link.offsetWidth)/2;
 }
-export function Tabs({label,items,current}){
+export function Tabs({label,items,current,className=''}){
   const nav=useRef(null);
   useEffect(()=>{revealCurrent(nav.current);},[current]);
-  return <nav className="tabs" aria-label={label} ref={nav}>{items.map(([href,name,key])=>
+  return <nav className={'tabs '+className} aria-label={label} ref={nav}>{items.map(([href,name,key])=>
     <a key={key} href={href} aria-current={current===key?'page':undefined}>{name}</a>)}</nav>;
 }
 

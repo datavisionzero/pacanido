@@ -1,4 +1,4 @@
-import React from 'react';
+import React,{useState} from 'react';
 
 const modes={
   off:['Reference only','No file matching. You can still sync collections and select records in the editor.'],
@@ -8,18 +8,19 @@ const modes={
 };
 
 export function MatchingMode({label,available=Object.keys(modes),value,onChange,disable=false}){
+  const [selected,setSelected]=useState('off');
+  const mode=value??selected;
   const change=onChange?e=>{
     const mode=e.target.value;
     if(mode==='remote'&&!confirm('Send supported file hashes from this library to the service for matching?'))return;
     if(mode==='offline'&&!confirm('Switch to offline matching? This pauses active syncs and sets all updates for this source and library to manual.'))return;
     onChange(mode);
-  }:undefined;
+  }:e=>setSelected(e.target.value);
   return <label>{label}
-    <select name="matchMode" value={value} defaultValue={value===undefined?'off':undefined} onChange={change}>
+    <select name="matchMode" value={mode} onChange={change}>
       {disable&&<option value="">Disabled</option>}
       {available.map(key=><option key={key} value={key}>{modes[key][0]}</option>)}
     </select>
-    {value===undefined?available.map(key=><small key={key}><strong>{modes[key][0]}</strong> · {modes[key][1]}</small>):
-      value&&<small>{modes[value][1]}</small>}
+    {mode&&<small>{modes[mode][1]}</small>}
   </label>;
 }

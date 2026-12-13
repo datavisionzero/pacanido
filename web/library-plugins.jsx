@@ -135,7 +135,7 @@ export function LibraryPlugins({lib,state,api,run,report}){
       <p className="hint">Creates a video for every file that no other source recognizes, from its folder and file names. It writes standard fields only and suits every profile.</p>
       <FileNameSettings key={JSON.stringify(filenames.settings)+filenames.enabled} lib={lib} state={state} plugin={filenames} api={api} run={run} reload={load}/>
     </section>}
-    <section className="group"><h2>Available sources</h2><p><a href="#plugins">Connect an API source or install a plugin</a></p>
+    <section className="group"><h2>Available sources</h2><p><a href="#plugins">Connect an API source</a> or <a href="#plugins/packages">install a plugin</a></p>
       {available.length?<ul className="cards">{available.map(p=><li key={p.id}><div className="card-main"><strong>{p.name}</strong>
         {!p.matches&&<Badge>Reference only</Badge>}{!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}</div>
         <div className="actions"><Button icon="add" label={p.remote?'Enable as reference':'Enable'} disabled={!p.supported} onClick={()=>toggle(p,true)}/></div></li>)}</ul>:

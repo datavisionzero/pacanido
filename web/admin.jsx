@@ -2,22 +2,22 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {UserAccount} from './user.jsx';
 import {Directory} from './directory.jsx';
-import {Action,Button,Glyph,Tabs,failure} from './actions.jsx';
+import {Button,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
 import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
 import {Catalog,CatalogNav} from './catalog.jsx';
-import {Plugins} from './plugins.jsx';
+import {Plugins,pluginSections} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
-import {ProfileCatalog,LibraryProfile} from './profiles.jsx';
+import {LibraryProfile} from './profiles.jsx';
 
 const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
 const sections={
   libraries:{overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
   users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
   providers:{overview:'Overview',keys:'Key'},
-  plugins:{installed:'Sources',catalog:'Plugin catalog',suggestions:'Suggestions',profiles:'Profiles'},
+  plugins:pluginSections,
   system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
 };
 const detailPages=new Set(['libraries','providers']);
@@ -46,16 +46,6 @@ function Brand({ compact = false }) {
 function Fields({password=false}){return <><label>Username<input required name="username" autoComplete="username"/></label>
   <label>{password?'Passphrase':'Password'}<input required name="password" type="password" minLength={password?15:1} autoComplete={password?'new-password':'current-password'}/>
     {password&&<small>At least 15 characters.</small>}</label></>;}
-function Notice({notice}){return <p className={'notice '+notice.tone} role="status">{notice.text}</p>;}
-function showDrawer(node){if(node&&!node.open)node.showModal();}
-function Drawer({title,busy,close,notice,tabs,children}){
-  return <dialog className="editor" aria-labelledby="editor-title" ref={showDrawer}
-    onCancel={event=>{event.preventDefault();if(!busy)close();}}>
-    <header className="drawer-heading"><h2 id="editor-title">{title}</h2>
-      <Action type="button" icon="close" label="Close" disabled={busy} onClick={close}/></header>
-    {tabs}<Notice notice={notice}/><div className="stack">{children}</div>
-  </dialog>;
-}
 // The library the catalog showed last, so that the Catalog menu item returns to it.
 let catalogLibrary=null;
 /** Resolve the hash route into the list, detail page or drawer that it addresses. */
@@ -136,7 +126,7 @@ function Console(){
         // Lists update their filters with replaceState, so use the actual departing URL.
         lastCatalog.current={id:previousId,href:new URL(event.oldURL).hash};
       }
-      if(nextPage!==previousPage){
+      if(nextPage!==previousPage||nextPage==='plugins'&&nextId!==previousId){
         returnTo.current=null;main.current?.focus();window.scrollTo(0,0);
       }else if(nextId&&!previousId){
         returnTo.current={id:nextId,scroll:window.scrollY,trigger:main.current?.contains(trigger)?trigger:null};
@@ -222,9 +212,7 @@ function Console(){
     if(page==='system')return <>
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
-    if(page==='plugins')return view.pluginId?<><Notice notice={notice}/><div className="stack"><Plugins key={view.pluginId} id={view.pluginId} {...props}/></div></>:<>
-      <header className="page-heading"><h1>Metadata sources</h1></header>{tabsFor('#plugins',tab)}<Notice notice={notice}/>
-      <div className="stack">{tab==='profiles'?<ProfileCatalog {...props}/>:<Plugins key={tab} tab={tab} {...props}/>}</div></>;
+    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} notice={notice} {...props}/>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>

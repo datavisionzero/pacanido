@@ -2,8 +2,10 @@ import {MatchingMode} from './matching-mode.jsx';
 import {SourceCache} from './source-cache.jsx';
 import {SourceTools,MigrateLookup} from './source-tools.jsx';
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,Glyph,failure,formatDate,onSubmit} from './actions.jsx';
+import {ProfileCatalog} from './profiles.jsx';
+import {Badge,Button,Drawer,Glyph,Notice,Tabs,failure,formatDate,onSubmit} from './actions.jsx';
 
+export const pluginSections={installed:'Sources',packages:'Plugins',suggestions:'Suggestions',profiles:'Profiles',catalog:'Plugin catalog'};
 const statusLabels={running:['ok','Running'],disabled:['neutral','Disabled'],stopped:['warn','Stopped after errors'],
   failed:['warn','Failed to load'],pending:['accent','Installs at restart'],restart:['accent','Starts at restart']};
 function Status({plugin}){
@@ -41,62 +43,79 @@ function RestartNotice({data,api,run,reload}){
   </section>;
 }
 
-function ConnectSource({state,api,run,reload}){
-  return <section className="group"><h2>Add an API source</h2>
+function ConnectSource({state,api,run,done}){
+  return <>
     <p>Connect a service that supports the <a href={sourceGuide} target="_blank" rel="noreferrer">Metadata Source API v1</a>. The server checks its capabilities before saving.</p>
-    <form onSubmit={onSubmit((form,element)=>run(async()=>{
+    <form className="connect-source" onSubmit={onSubmit(form=>run(async()=>{
       await api('metadata-sources','POST',{endpoint:form.get('endpoint'),name:form.get('name'),apiKey:form.get('apiKey'),
         libraries:form.getAll('libraries'),matchMode:form.get('matchMode'),autoApply:form.has('autoApply')});
-      element.reset();await reload();
+      await done();
     },'Metadata source connected.'))}>
-      <label>API endpoint<input type="url" name="endpoint" placeholder="https://metadata.example/api/" required maxLength={2000}/>
-        <small>Enter the base URL without credentials. Use HTTPS or a local loopback address.</small></label>
-      <label>API key<input type="password" autoComplete="off" name="apiKey" maxLength={4000}/>
-        <small>Leave blank for public services. A key is sent to this endpoint during setup.</small></label>
-      <label>Display name<input name="name" maxLength={100} placeholder="Use the service name"/></label>
-      <fieldset className="options"><legend>Libraries</legend>
-        {state.libraries.map(l=><label key={l.id}><input type="checkbox" name="libraries" value={l.id}/><span>{l.name}</span></label>)}
-      </fieldset>
-      <MatchingMode label="Matching for selected libraries"/>
-      <label><input type="checkbox" name="autoApply"/><span>Import exact matches automatically
-        <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions.</small></span></label>
+      <div>
+        <label>API endpoint<input type="url" name="endpoint" placeholder="https://metadata.example/api/" required maxLength={2000}/>
+          <small>Use HTTPS or a local loopback address without credentials.</small></label>
+        <label>API key<input type="password" autoComplete="off" name="apiKey" maxLength={4000}/>
+          <small>Leave blank for public services. A key is sent to this endpoint during setup.</small></label>
+        <label>Display name<input name="name" maxLength={100} placeholder="Use the service name"/></label>
+      </div>
+      <div>
+        {state.libraries.length>0&&<>
+          <fieldset className="options"><legend>Libraries</legend>
+            {state.libraries.map(l=><label key={l.id}><input type="checkbox" name="libraries" value={l.id}/><span>{l.name}</span></label>)}
+          </fieldset>
+          <MatchingMode label="Matching for selected libraries"/>
+        </>}
+        <label><input type="checkbox" name="autoApply"/><span>Import exact matches automatically
+          <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions.</small></span></label>
+      </div>
       <Button primary icon="add" label="Connect source"/>
     </form>
-  </section>;
-}
-
-function Installed({state,api,run,report}){
-  const [data,reload]=usePlugins(api,report);
-  if(!data)return <p>Loading metadata sources …</p>;
-  async function upload(file){
-    const response=await fetch('/admin/plugins/upload',{method:'POST',headers:{'Content-Type':'application/zip','X-Pacanido-Request':'admin'},body:file});
-    if(!response.ok)throw await failure(response);
-  }
-  return <>
-    <RestartNotice data={data} api={api} run={run} reload={reload}/>
-    <section className="group"><h2>Configured sources and plugins</h2>
-      {data.plugins.length?<ul className="cards">{data.plugins.map(p=><li key={p.id}>
-        <div className="card-main"><strong>{p.name}</strong><Status plugin={p}/>
-          <small className="path">{p.connection?'API v'+p.version+' · '+p.connection.endpoint:[p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
-          {p.connection&&!p.capabilities.matchers?<small>Reference only · {(p.connection.capabilities.collections||p.connection.capabilities.syncCollections||[]).join(', ')}</small>:
-            p.status!=='pending'&&<small>{plural(p.stats.applied,'file','files')} imported · {p.stats.suggested} to confirm · {p.stats.none} without match · {p.stats.failed} failed</small>}</div>
-        <div className="actions"><Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/></div>
-      </li>)}</ul>:<p className="empty">No plugins installed. Browse the <a href="#plugins/catalog">catalog</a> or upload a package.</p>}
-      {data.suggestions>0&&<p className="callout"><a href="#plugins/suggestions">{plural(data.suggestions,'match waits','matches wait')} for confirmation.</a></p>}
-    </section>
-    {!data.safeMode&&<ConnectSource state={state} api={api} run={run} reload={reload}/>}
-    <section className="group"><h2>Install a plugin from a file</h2>
-      <form onSubmit={onSubmit((form,element)=>run(async()=>{await upload(form.get('package'));element.reset();await reload();},'Plugin installed. Restart the server to start it.'))}>
-        <label>Plugin package<input type="file" name="package" accept=".zip,application/zip" required/><small>A ZIP file with plugin.json at its root. Install only plugins you trust: they run inside the server with full access.</small></label>
-        <Button primary icon="add" label="Install package"/>
-      </form>
-      <p>Writing your own plugin? The <a href={developerGuide} target="_blank" rel="noreferrer">plugin developer guide</a> explains the plugin API, the manifest, packaging and publishing in the catalog.</p>
-    </section>
   </>;
 }
 
-function Catalog({api,run,report}){
-  const [data,reload]=usePlugins(api,report);
+function UploadPlugin({run,done}){
+  return <>
+    <form onSubmit={onSubmit(form=>run(async()=>{
+      const response=await fetch('/admin/plugins/upload',{method:'POST',headers:{'Content-Type':'application/zip','X-Pacanido-Request':'admin'},body:form.get('package')});
+      if(!response.ok)throw await failure(response);
+      await done();
+    },'Plugin installed. Restart the server to start it.'))}>
+      <label>Plugin package<input type="file" name="package" accept=".zip,application/zip" required/><small>A ZIP file with plugin.json at its root. Only install plugins you trust. They run inside the server with full access.</small></label>
+      <Button primary icon="add" label="Install package"/>
+    </form>
+    <p>Writing your own plugin? See the <a href={developerGuide} target="_blank" rel="noreferrer">plugin developer guide</a>.</p>
+  </>;
+}
+
+function Installed({state,data,packages,api,run,reload,report,busy,notice}){
+  const [drawer,setDrawer]=useState(null);
+  function open(name){report('');setDrawer(name);}
+  async function done(){setDrawer(null);await reload();}
+  const items=data.plugins.filter(p=>packages ? !p.connection : p.connection);
+  return <section className="group">
+    <div className="heading">
+      <h2>{packages?'Installed plugins':'API sources'}</h2>
+      {packages?<div className="actions">
+        <Button icon="file" label="Install from file" onClick={()=>open('upload')}/>
+        <Button primary icon="search" label="Plugin catalog" href="#plugins/catalog"/>
+      </div>:!data.safeMode&&<Button primary icon="add" label="Add an API source" onClick={()=>open('connect')}/>}
+    </div>
+    {items.length?<ul className="cards source-list">{items.map(p=><li key={p.id}>
+      <div className="card-main"><strong>{p.name}</strong><Status plugin={p}/>
+        <small>{p.connection?p.connection.endpoint:[p.builtin&&'Built in',p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
+        {p.status!=='pending'&&<small>{plural(p.libraries.length,'library','libraries')}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
+      </div>
+      <Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/>
+    </li>)}</ul>:<p className="empty">{packages?'No plugins installed.':'No API sources connected.'}</p>}
+    {drawer&&<Drawer wide={drawer==='connect'} title={drawer==='connect'?'Add an API source':'Install a plugin from a file'} busy={busy} notice={notice} close={()=>open(null)}>
+      {drawer==='connect'?<ConnectSource state={state} api={api} run={run} done={done}/>:<UploadPlugin run={run} done={done}/>}
+    </Drawer>}
+  </section>;
+}
+
+function Catalog({api,run,report,data,reload,busy,notice}){
+  const [editing,setEditing]=useState(false);
+  function edit(value){report('');setEditing(value);}
   const [catalog,setCatalog]=useState(null),[loading,setLoading]=useState(true);
   async function load(){
     setLoading(true);
@@ -104,9 +123,9 @@ function Catalog({api,run,report}){
   }
   useEffect(()=>{load();},[]);
   return <>
-    {data&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
     <section className="group" aria-busy={loading}><div className="heading"><h2>Available plugins</h2>
-      <Button icon="scan" label="Refresh" disabled={loading} onClick={load}/></div>
+      <div className="actions"><Button icon="settings" label="Repositories" onClick={()=>edit(true)}/>
+        <Button icon="scan" label="Refresh" disabled={loading} onClick={load}/></div></div>
       {catalog?.errors.map(e=><p key={e} className="notice error">{e}</p>)}
       {loading&&!catalog?<p>Loading catalog …</p>:catalog?.plugins.length?<ul className="cards">{catalog.plugins.map(p=><li key={p.repository+p.id}>
         <div className="card-main"><strong>{p.name}</strong>
@@ -119,23 +138,23 @@ function Catalog({api,run,report}){
           },'Plugin downloaded. Restart the server to start it.')}/>}</div>
       </li>)}</ul>:<p className="empty">No plugins listed.</p>}
     </section>
-    {data&&<section className="group"><h2>Repositories</h2>
+    {editing&&<Drawer title="Repositories" busy={busy} notice={notice} close={()=>edit(false)}>
       <form key={data.repositories.join()} onSubmit={onSubmit(form=>run(async()=>{
-        await api('plugins/repositories','PUT',{urls:form.get('urls').split('\n')});await reload();await load();
+        await api('plugins/repositories','PUT',{urls:form.get('urls').split('\n')});setEditing(false);await reload();await load();
       },'Repositories saved.'))}>
         <label>Index URLs<textarea name="urls" defaultValue={data.repositories.join('\n')}/><small>One plugin index per line. The catalog lists plugins only; pacanido checks each download against the SHA-256 in its index.</small></label>
         <Button primary icon="save" label="Save repositories"/>
-      </form></section>}
+      </form></Drawer>}
   </>;
 }
 
-function Suggestions({api,run,report}){
+function Suggestions({api,run,report,reload}){
   const [items,setItems]=useState(null);
   async function load(){try{setItems(await api('plugins/suggestions'));}catch(e){report(e.message,'error');}}
   useEffect(()=>{load();},[]);
   if(!items)return <p>Loading suggestions …</p>;
   if(!items.length)return <p className="empty">No matches wait for confirmation.</p>;
-  const decide=(s,accept)=>run(async()=>{await api('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,'POST',{accept,matchGeneration:s.matchGeneration});await load();},accept?'Match imported.':'Suggestion dismissed.');
+  const decide=(s,accept)=>run(async()=>{await api('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,'POST',{accept,matchGeneration:s.matchGeneration});await Promise.all([load(),reload()]);},accept?'Match imported.':'Suggestion dismissed.');
   return <ul className="cards">{items.map(s=><li key={s.plugin+s.file}>
     <div className="card-main"><strong>{s.title||'Untitled'}</strong>{s.confidence==='exact'?<Badge tone="ok">Exact</Badge>:<Badge tone="accent">Probable</Badge>}
       <small className="path">{s.fileName} · {s.libraryName}</small>
@@ -159,9 +178,7 @@ export function SettingField({setting}){
     {setting.description&&<small>{setting.description}</small>}</label>;
 }
 
-function Detail({id,state,api,run,report}){
-  const [data,reload]=usePlugins(api,report);
-  if(!data)return <p>Loading source …</p>;
+function Detail({id,state,api,run,data,reload}){
   const plugin=data.plugins.find(p=>p.id===id);
   if(!plugin)return <div className="empty-page"><h1>Source not found</h1><p><a href="#plugins">Back to metadata sources</a></p></div>;
   const path='plugins/'+encodeURIComponent(id);
@@ -169,8 +186,8 @@ function Detail({id,state,api,run,report}){
   const lookup=!plugin.connection||plugin.capabilities.matchers>0;
   const installed=plugin.status!=='pending';
   return <>
-    <header className="page-heading"><a className="back" href="#plugins"><Glyph icon="back"/>Metadata sources</a><div className="heading"><h1>{plugin.name}</h1><Status plugin={plugin}/></div></header>
-    <RestartNotice data={data} api={api} run={run} reload={reload}/>
+    <header className="page-heading"><a className="back" href={plugin.connection?'#plugins':'#plugins/packages'}><Glyph icon="back"/>{plugin.connection?'Sources':'Plugins'}</a><div className="heading"><h1>{plugin.name}</h1><Status plugin={plugin}/></div></header>
+    {(!plugin.connection||data.safeMode)&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
     {plugin.error&&<p className="notice error">{plugin.error}</p>}
     {plugin.disabledReason&&<p className="notice error">{plugin.disabledReason}</p>}
     {plugin.description&&<p>{plugin.description}</p>}
@@ -256,8 +273,30 @@ function Detail({id,state,api,run,report}){
   </>;
 }
 
-export function Plugins({tab,id,state,api,run,report}){
-  const props={state,api,run,report};
-  if(id)return <Detail id={id} {...props}/>;
-  return {installed:<Installed {...props}/>,catalog:<Catalog {...props}/>,suggestions:<Suggestions {...props}/>}[tab];
+export function Plugins({tab,id,state,api,run,report,busy,notice}){
+  const [data,reload]=usePlugins(api,report);
+  const props={state,api,run,report,data,reload,busy,notice};
+  const pageNotice=<Notice notice={notice}/>;
+  if(id)return <>{pageNotice}<div className="stack">{data?<Detail id={id} {...props}/>:<p>Loading source …</p>}</div></>;
+  const catalog=tab==='catalog',packages=tab==='packages';
+  const tabs=Object.entries(pluginSections).filter(([key])=>key!=='catalog').map(([key,label])=>[
+    '#plugins/'+key,key==='suggestions'&&data?.suggestions>0?<>{label}<span className="suggestion-count">{data.suggestions}</span></>:label,key
+  ]);
+  function content(){
+    if(tab==='profiles')return <ProfileCatalog {...props}/>;
+    if(tab==='suggestions')return <Suggestions {...props}/>;
+    if(!data)return <p>Loading metadata sources …</p>;
+    return <>
+      {(packages||catalog||data.safeMode)&&<RestartNotice {...props}/>}
+      {catalog?<Catalog {...props}/>:<Installed {...props} packages={packages}/>}
+    </>;
+  }
+  return <>
+    {catalog?<header className="page-heading"><a className="back" href="#plugins/packages"><Glyph icon="back"/>Plugins</a><h1>Plugin catalog</h1></header>:<>
+      <header className="page-heading"><h1>Metadata sources</h1></header>
+      <Tabs className="source-tabs" label="Metadata sources sections" items={tabs} current={tab}/>
+    </>}
+    {pageNotice}
+    <div className="stack">{content()}</div>
+  </>;
 }

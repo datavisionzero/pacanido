@@ -164,7 +164,7 @@ See [local matching and selective fetch](contracts/metadata-source-v1.md#local-m
 
 ## Plugins
 
-Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Install them under **Metadata sources** in the admin console from the catalog or as a package file, then restart the server from the console. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.
+Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Open **Metadata sources → Plugins** in the admin console. Choose **Plugin catalog** or **Install from file**, then restart the server from the console. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.
 
 Plugin packages and plugin data live in the data volume and are part of its backup.
 

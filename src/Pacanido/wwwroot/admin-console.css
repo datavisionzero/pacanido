@@ -10,7 +10,7 @@ aside :is(a, button):hover { background: var(--surface); color: var(--text) }
 aside nav [aria-current] { background: var(--selected); color: var(--accent); font-weight: 650 }
 aside svg { width: 20px; height: 20px; flex: none }
 .mobile-path, aside .menu-toggle { display: none }
-main { width: 100%; max-width: 72rem; padding: clamp(2rem, 4vw, 4rem); outline: none; overflow-wrap: anywhere }
+main { width: 100%; max-width: 72rem; padding: clamp(2rem, 4vw, 4rem); padding-top: 1.25rem; outline: none; overflow-wrap: anywhere }
 
 /* Page structure */
 .shell main h1 { font-size: clamp(2rem, 3.2vw, 2.875rem); line-height: 1.1 }
@@ -42,6 +42,19 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .tabs a[aria-current] { color: var(--text); font-weight: 650; box-shadow: inset 0 -3px var(--accent) }
 .tabs a:focus-visible { outline-offset: -3px }
 .editor .tabs { margin: 0 -1.25rem 1.25rem; padding: 0 1.25rem }
+
+/* Metadata sources */
+.suggestion-count { margin-left: .4rem; padding: 0 .45rem; border-radius: 1rem; font-size: .8rem; color: var(--accent); background: var(--accent-soft) }
+.source-list .card-main { flex: 1 1 14rem }
+.connect-source .options { margin-top: 0 }
+@media (min-width: 701px) {
+  dialog.editor.wide { width: min(100%, 47.5rem) }
+  .connect-source { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem }
+  .connect-source > .button { justify-self: start }
+}
+@media (max-width: 440px) {
+  .source-tabs a { font-size: .875rem; padding-inline: .4rem }
+}
 
 /* Badges, facts and stats */
 .badge { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; line-height: 1.6; background: var(--raised); color: var(--muted); white-space: nowrap }
