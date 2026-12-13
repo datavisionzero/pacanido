@@ -112,7 +112,7 @@ static class PluginPackages
     public static string Removed => Path.Combine(Root, ".removed");
     public static string DataRoot => Path.Combine(DataDirectory, "plugin-data");
     /// <summary>Checks and unpacks a package into the pending directory, replacing an earlier pending version.</summary>
-    public static PluginManifest Stage(Stream package, string? expectedId = null)
+    public static PluginManifest Stage(Stream package, string? expectedId = null, string? expectedVersion = null, string? currentVersion = null)
     {
         ZipArchive zip;
         try { zip = new ZipArchive(package, ZipArchiveMode.Read); }
@@ -123,7 +123,10 @@ static class PluginPackages
             PluginManifest manifest;
             using (var reader = new StreamReader(entry.Open())) manifest = PluginManifest.Parse(reader.ReadToEnd());
             if (manifest.Id == FileNames.Id) throw new ApiError(409, "plugin_builtin", "The file name plugin is part of the server and cannot be installed as a package.");
-            if (expectedId != null && manifest.Id != expectedId) throw new ApiError(409, "plugin_mismatch", "The package contains a different plugin than listed.");
+            if (expectedId != null && manifest.Id != expectedId) throw new ApiError(409, "plugin_mismatch", "The package contains a different plugin. Expected " + expectedId + ".");
+            if (expectedVersion != null && manifest.Version != expectedVersion) throw new ApiError(409, "version_mismatch", "The package version does not match the catalog.");
+            if (currentVersion != null && SemanticVersion.Compare(manifest.Version, currentVersion) <= 0)
+                throw new ApiError(409, "not_an_update", "Choose a version newer than " + currentVersion + ".");
             if (manifest.Incompatibility() is { } reason) throw new ApiError(409, "plugin_incompatible", reason);
             if (zip.GetEntry(manifest.Assembly) == null) throw new ApiError(400, "invalid_plugin", "The package does not contain " + manifest.Assembly + ".");
             Directory.CreateDirectory(Pending);

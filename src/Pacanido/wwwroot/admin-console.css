@@ -46,6 +46,9 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 /* Metadata sources */
 .suggestion-count { margin-left: .4rem; padding: 0 .45rem; border-radius: 1rem; font-size: .8rem; color: var(--accent); background: var(--accent-soft) }
 .source-list .card-main { flex: 1 1 14rem }
+.plugin-updates { flex-basis: 100%; display: grid; gap: .65rem }
+.plugin-updates .actions { justify-content: space-between }
+.plugin-updates small { flex: 1 1 14rem; color: var(--muted) }
 .connect-source .options { margin-top: 0 }
 @media (min-width: 701px) {
   dialog.editor.wide { width: min(100%, 47.5rem) }
@@ -54,6 +57,9 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 }
 @media (max-width: 440px) {
   .source-tabs a { font-size: .875rem; padding-inline: .4rem }
+  .package-actions { width: 100% }
+  .package-actions .button { flex: 1 1 auto; padding-inline: .5rem; font-size: .9rem }
+  .package-actions .button:first-child:nth-last-child(3) { flex-basis: 100% }
 }
 
 /* Badges, facts and stats */

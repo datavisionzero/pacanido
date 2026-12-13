@@ -35,8 +35,12 @@ function RestartNotice({data,api,run,reload}){
         await api('server/restart','POST');
         const deadline=Date.now()+90000;
         await new Promise(r=>setTimeout(r,3000));
-        while(Date.now()<deadline){try{const r=await fetch('/api/discovery');if(r.ok)break;}catch{}await new Promise(r=>setTimeout(r,1500));}
-        await reload();
+        while(Date.now()<deadline){
+          const response=await fetch('/api/discovery').catch(()=>null);
+          if(response?.ok){await reload();return;}
+          await new Promise(r=>setTimeout(r,1500));
+        }
+        throw new Error('The server has not responded yet. Check that it restarted, then reload this page.');
       },'Server restarted.');
     }}/></div>
     <p>Plugin installations, updates and removals take effect when the server starts again. Docker restarts the server automatically with <code>restart: unless-stopped</code>, as in the supplied Compose files.</p>
@@ -73,39 +77,92 @@ function ConnectSource({state,api,run,done}){
   </>;
 }
 
-function UploadPlugin({run,done}){
+function UploadPlugin({run,done,plugin}){
   return <>
     <form onSubmit={onSubmit(form=>run(async()=>{
-      const response=await fetch('/admin/plugins/upload',{method:'POST',headers:{'Content-Type':'application/zip','X-Pacanido-Request':'admin'},body:form.get('package')});
+      const url='/admin/plugins/upload'+(plugin?'?updateFor='+encodeURIComponent(plugin.id):'');
+      const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/zip','X-Pacanido-Request':'admin'},body:form.get('package')});
       if(!response.ok)throw await failure(response);
       await done();
-    },'Plugin installed. Restart the server to start it.'))}>
+    },'Package ready. Restart the server to apply it.'))}>
+      {plugin&&<p>Choose a ZIP for <code>{plugin.id}</code> newer than {plugin.version}. Your settings and library assignments are kept.</p>}
       <label>Plugin package<input type="file" name="package" accept=".zip,application/zip" required/><small>A ZIP file with plugin.json at its root. Only install plugins you trust. They run inside the server with full access.</small></label>
-      <Button primary icon="add" label="Install package"/>
+      <Button primary icon={plugin?'scan':'add'} label={plugin?'Update plugin':'Install package'}/>
     </form>
     <p>Writing your own plugin? See the <a href={developerGuide} target="_blank" rel="noreferrer">plugin developer guide</a>.</p>
   </>;
 }
 
+function canUpdate(p){
+  return p?.version&&!p.builtin&&!p.connection&&!p.pendingVersion&&!p.removalPending;
+}
+
+function usePluginCatalog(api){
+  const [catalog,setCatalog]=useState(null),[loading,setLoading]=useState(false);
+  async function load(){
+    setLoading(true);
+    try{setCatalog(await api('plugins/catalog'));}
+    catch(e){setCatalog({plugins:[],errors:[e.message]});}
+    finally{setLoading(false);}
+  }
+  return {catalog,loading,load};
+}
+
+function CatalogAction({entry,api,run,reload}){
+  const {repository,id,latestVersion,installedVersion}=entry;
+  return <Button primary icon={installedVersion?'scan':'add'} label={installedVersion?'Update to '+latestVersion:'Install'} onClick={()=>run(async()=>{
+    await api('plugins/install','POST',{repository,id,version:latestVersion});
+    await reload();
+  },'Version '+latestVersion+' is ready. Restart the server to apply it.')}/>;
+}
+
+function CheckUpdates({check}){
+  return <Button icon="scan" label={check.loading?'Checking…':'Check for updates'} disabled={check.loading} onClick={check.load}/>;
+}
+
+function CatalogErrors({catalog,loading}){
+  return !loading&&catalog?.errors.map(e=><p key={e} className="notice error">{e}</p>);
+}
+
+function UpdateResult({plugin,check,api,run,reload}){
+  const {catalog,loading}=check;
+  if(loading||!catalog)return null;
+  const entries=catalog.plugins.filter(p=>p.id===plugin.id);
+  if(entries.some(p=>p.installedVersion!==plugin.version||p.pendingVersion))return null;
+  const updates=entries.filter(p=>p.updateAvailable);
+  return <div className="plugin-updates" aria-live="polite">
+    {updates.length?updates.map(p=><div className="actions" key={p.repository}>
+      <small>Repository · {p.repository}</small>
+      <CatalogAction entry={p} api={api} run={run} reload={reload}/>
+    </div>):<small>{catalog.errors.length?'Update check incomplete.':
+      !entries.length?'Not listed in the configured repositories.':
+      !entries.some(p=>p.compatible)?'No compatible version in the catalog.':'No newer compatible version found.'}</small>}
+  </div>;
+}
+
 function Installed({state,data,packages,api,run,reload,report,busy,notice}){
   const [drawer,setDrawer]=useState(null);
+  const check=usePluginCatalog(api);
   function open(name){report('');setDrawer(name);}
   async function done(){setDrawer(null);await reload();}
   const items=data.plugins.filter(p=>packages ? !p.connection : p.connection);
   return <section className="group">
     <div className="heading">
       <h2>{packages?'Installed plugins':'API sources'}</h2>
-      {packages?<div className="actions">
+      {packages?<div className="actions package-actions">
+        {items.some(canUpdate)&&<CheckUpdates check={check}/>}
         <Button icon="file" label="Install from file" onClick={()=>open('upload')}/>
         <Button primary icon="search" label="Plugin catalog" href="#plugins/catalog"/>
       </div>:!data.safeMode&&<Button primary icon="add" label="Add an API source" onClick={()=>open('connect')}/>}
     </div>
+    <CatalogErrors {...check}/>
     {items.length?<ul className="cards source-list">{items.map(p=><li key={p.id}>
       <div className="card-main"><strong>{p.name}</strong><Status plugin={p}/>
-        <small>{p.connection?p.connection.endpoint:[p.builtin&&'Built in',p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
+        <small>{p.connection?p.connection.endpoint:[p.builtin&&'Built in, updates with the server',p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
         {p.status!=='pending'&&<small>{plural(p.libraries.length,'library','libraries')}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
       </div>
       <Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/>
+      {canUpdate(p)&&<UpdateResult plugin={p} check={check} api={api} run={run} reload={reload}/>}
     </li>)}</ul>:<p className="empty">{packages?'No plugins installed.':'No API sources connected.'}</p>}
     {drawer&&<Drawer wide={drawer==='connect'} title={drawer==='connect'?'Add an API source':'Install a plugin from a file'} busy={busy} notice={notice} close={()=>open(null)}>
       {drawer==='connect'?<ConnectSource state={state} api={api} run={run} done={done}/>:<UploadPlugin run={run} done={done}/>}
@@ -116,31 +173,25 @@ function Installed({state,data,packages,api,run,reload,report,busy,notice}){
 function Catalog({api,run,report,data,reload,busy,notice}){
   const [editing,setEditing]=useState(false);
   function edit(value){report('');setEditing(value);}
-  const [catalog,setCatalog]=useState(null),[loading,setLoading]=useState(true);
-  async function load(){
-    setLoading(true);
-    try{setCatalog(await api('plugins/catalog'));}catch(e){report(e.message,'error');}finally{setLoading(false);}
-  }
-  useEffect(()=>{load();},[]);
+  const {catalog,loading,load}=usePluginCatalog(api);
+  useEffect(()=>{load();},[data]);
   return <>
     <section className="group" aria-busy={loading}><div className="heading"><h2>Available plugins</h2>
       <div className="actions"><Button icon="settings" label="Repositories" onClick={()=>edit(true)}/>
         <Button icon="scan" label="Refresh" disabled={loading} onClick={load}/></div></div>
-      {catalog?.errors.map(e=><p key={e} className="notice error">{e}</p>)}
-      {loading&&!catalog?<p>Loading catalog …</p>:catalog?.plugins.length?<ul className="cards">{catalog.plugins.map(p=><li key={p.repository+p.id}>
+      <CatalogErrors catalog={catalog} loading={loading}/>
+      {!catalog?<p>Loading catalog …</p>:catalog.plugins.length?<ul className="cards">{catalog.plugins.map(p=><li key={p.repository+p.id}>
         <div className="card-main"><strong>{p.name}</strong>
           {p.pendingVersion?<Badge tone="accent">Installs at restart</Badge>:p.updateAvailable?<Badge tone="warn">Update {p.latestVersion}</Badge>:p.installedVersion?<Badge tone="ok">Installed</Badge>:!p.compatible&&<Badge tone="warn">Needs a newer server</Badge>}
           {p.description&&<small>{p.description}</small>}
           <small>{[p.latestVersion&&'Version '+p.latestVersion,p.author].filter(Boolean).join(' · ')}{p.sourceUrl&&<> · <a href={p.sourceUrl} target="_blank" rel="noreferrer">Source code</a></>}</small></div>
-        <div className="actions">{p.compatible&&!p.pendingVersion&&(!p.installedVersion||p.updateAvailable)&&
-          <Button primary={!p.installedVersion} icon="add" label={p.installedVersion?'Update':'Install'} onClick={()=>run(async()=>{
-            await api('plugins/install','POST',{repository:p.repository,id:p.id});await load();await reload();
-          },'Plugin downloaded. Restart the server to start it.')}/>}</div>
+        <div className="actions">{!loading&&p.compatible&&!p.pendingVersion&&(!p.installedVersion||p.updateAvailable&&canUpdate(data.plugins.find(item=>item.id===p.id)))&&
+          <CatalogAction entry={p} api={api} run={run} reload={reload}/>}</div>
       </li>)}</ul>:<p className="empty">No plugins listed.</p>}
     </section>
     {editing&&<Drawer title="Repositories" busy={busy} notice={notice} close={()=>edit(false)}>
       <form key={data.repositories.join()} onSubmit={onSubmit(form=>run(async()=>{
-        await api('plugins/repositories','PUT',{urls:form.get('urls').split('\n')});setEditing(false);await reload();await load();
+        await api('plugins/repositories','PUT',{urls:form.get('urls').split('\n')});setEditing(false);await reload();
       },'Repositories saved.'))}>
         <label>Index URLs<textarea name="urls" defaultValue={data.repositories.join('\n')}/><small>One plugin index per line. The catalog lists plugins only; pacanido checks each download against the SHA-256 in its index.</small></label>
         <Button primary icon="save" label="Save repositories"/>
@@ -178,7 +229,24 @@ export function SettingField({setting}){
     {setting.description&&<small>{setting.description}</small>}</label>;
 }
 
-function Detail({id,state,api,run,data,reload}){
+function PluginUpdates({plugin,api,run,reload,report,busy,notice}){
+  const check=usePluginCatalog(api);
+  const [upload,setUpload]=useState(false);
+  function edit(value){report('');setUpload(value);}
+  return <section className="group">
+    <div className="heading"><h2>Updates</h2><div className="actions">
+      <CheckUpdates check={check}/>
+      <Button icon="file" label="Update from file" onClick={()=>edit(true)}/>
+    </div></div>
+    <CatalogErrors {...check}/>
+    <UpdateResult plugin={plugin} check={check} api={api} run={run} reload={reload}/>
+    {upload&&<Drawer title={'Update '+plugin.name} busy={busy} notice={notice} close={()=>edit(false)}>
+      <UploadPlugin plugin={plugin} run={run} done={async()=>{setUpload(false);await reload();}}/>
+    </Drawer>}
+  </section>;
+}
+
+function Detail({id,state,api,run,data,reload,report,busy,notice}){
   const plugin=data.plugins.find(p=>p.id===id);
   if(!plugin)return <div className="empty-page"><h1>Source not found</h1><p><a href="#plugins">Back to metadata sources</a></p></div>;
   const path='plugins/'+encodeURIComponent(id);
@@ -192,7 +260,7 @@ function Detail({id,state,api,run,data,reload}){
     {plugin.disabledReason&&<p className="notice error">{plugin.disabledReason}</p>}
     {plugin.description&&<p>{plugin.description}</p>}
     <dl className="facts">
-      <div><dt>Version</dt><dd>{plugin.version||'–'}{plugin.pendingVersion&&plugin.pendingVersion!==plugin.version&&' · '+plugin.pendingVersion+' after restart'}</dd></div>
+      <div><dt>Version</dt><dd>{plugin.version||'–'}{plugin.builtin&&' · Updates with the server'}{plugin.pendingVersion&&plugin.pendingVersion!==plugin.version&&' · '+plugin.pendingVersion+' after restart'}</dd></div>
       {plugin.connection&&<>
         <div><dt>API endpoint</dt><dd className="path">{plugin.connection.endpoint}</dd></div>
         <div><dt>Authentication</dt><dd>{plugin.connection.capabilities.authentication==='bearer'?'Bearer key':'Public'}</dd></div>
@@ -204,6 +272,7 @@ function Detail({id,state,api,run,data,reload}){
       <div><dt>Provides</dt><dd>{[plugin.capabilities.matchers?'Metadata matching':null,...(plugin.connection?.capabilities.capabilities.filter(c=>['catalog','search','artwork','sync'].includes(c))||[]),plugin.capabilities.tasks.length&&'Scheduled tasks: '+plugin.capabilities.tasks.join(', '),
         plugin.capabilities.hashes.length&&'Hashes: '+plugin.capabilities.hashes.join(', '),plugin.capabilities.endpoints&&'Administration endpoints'].filter(Boolean).join(' · ')||'–'}</dd></div>
     </dl>
+    {canUpdate(plugin)&&<PluginUpdates plugin={plugin} api={api} run={run} reload={reload} report={report} busy={busy} notice={notice}/>}
     {plugin.connection&&<SourceTools plugin={plugin} api={api} run={run} reload={reload}/>}
     {plugin.connection&&(plugin.connection.capabilities.capabilities.includes('sync')||plugin.hasCache)&&
       <SourceCache key={id} plugin={plugin} libraries={state.libraries} api={api} run={run}/>}

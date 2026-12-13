@@ -130,6 +130,19 @@ public class PluginPackageTests : IDisposable
     }
 
     [Fact]
+    public void UpdatesCheckThePackageVersionBeforeStaging()
+    {
+        MemoryStream Lookup(string version) => Package(("plugin.json", Manifest.Replace("1.0.0", version)), ("Lookup.dll", "x"));
+        const string id = "org.example.lookup";
+        Assert.Equal("version_mismatch", Assert.Throws<ApiError>(() => PluginPackages.Stage(Lookup("1.0.0"), id, expectedVersion: "1.1.0")).Code);
+        foreach (var version in new[] { "1.2.0", "1.2.0-rc.1", "1.1.0" })
+            Assert.Equal("not_an_update", Assert.Throws<ApiError>(() => PluginPackages.Stage(Lookup(version), id, currentVersion: "1.2.0")).Code);
+        Assert.Empty(PluginPackages.PendingIds());
+        PluginPackages.Stage(Lookup("1.10.0"), id, currentVersion: "1.2.0");
+        Assert.Equal("1.10.0", PluginPackages.PendingManifest(id)?.Version);
+    }
+
+    [Fact]
     public void PathsOutsideThePluginAreRejected()
     {
         var error = Assert.Throws<ApiError>(() => PluginPackages.Stage(Package(("plugin.json", Manifest), ("Lookup.dll", "x"), ("../../escape.txt", "x"))));

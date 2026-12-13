@@ -14,6 +14,15 @@ For compatible services use **Metadata sources → Sources → Add an API source
 4. Open the plugin, enter its settings and select the libraries it should work in.
 5. In each library, the **Metadata sources** tab orders the enabled plugins by priority and holds their settings for that library.
 
+## Updating a plugin
+
+Open **Metadata sources → Plugins**. Leave the plugin installed so it keeps its settings, library assignments and ownership of imported videos.
+
+- **Check for updates** queries the configured repositories. Each available update shows its repository and an **Update to …** button next to the installed plugin. Choose the version from a repository you trust. You can also check an individual plugin under **Manage → Updates**.
+- If you have a ZIP, choose **Manage → Update from file**. The package must have the same plugin ID and a newer compatible version.
+
+The current version stays active until you select **Restart server** and confirm. You can prepare several updates before restarting once. After the restart, check the installed version and status. **Folder and file names** is built in and updates with the server.
+
 ## Ownership and priority
 
 A video can have one owner, either a metadata source or an API key. The owner alone changes the video; a takeover moves the whole video, with all its versions, to another owner and replaces its metadata with the new owner's result.

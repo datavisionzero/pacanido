@@ -326,10 +326,10 @@ static class PluginAdmin
             if (package.Length > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "The package exceeds 64 MiB.");
             if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(package)), expected, StringComparison.OrdinalIgnoreCase))
                 throw new ApiError(409, "checksum_mismatch", "The downloaded package does not match the listed SHA-256.");
-            var manifest = PluginPackages.Stage(new MemoryStream(package), body.Id);
+            var manifest = PluginPackages.Stage(new MemoryStream(package), body.Id, expectedVersion: Text(version["version"]));
             return new { manifest.Id, manifest.Version, restartRequired = true };
         });
-        app.MapPost("/admin/plugins/upload", async (HttpContext ctx, CancellationToken cancel) =>
+        app.MapPost("/admin/plugins/upload", async (HttpContext ctx, string? updateFor, CancellationToken cancel) =>
         {
             Admin(ctx);
             if (ctx.Request.ContentLength is null or <= 0 or > PluginPackages.MaxPackageSize) throw new ApiError(413, "plugin_too_large", "Upload a plugin package of up to 64 MiB.");
@@ -338,7 +338,17 @@ static class PluginAdmin
             using var buffer = new MemoryStream();
             await ctx.Request.Body.CopyToAsync(buffer, cancel);
             buffer.Position = 0;
-            var manifest = PluginPackages.Stage(buffer);
+            string? currentVersion = null;
+            if (updateFor != null)
+            {
+                var plugin = host.Find(updateFor);
+                if (plugin == null || plugin.Builtin || plugin.Source != null)
+                    throw new ApiError(404, "unknown_plugin", "Choose an installed plugin to update.");
+                if (PluginPackages.PendingManifest(updateFor) != null || PluginPackages.RemovalPending(updateFor))
+                    throw new ApiError(409, "plugin_pending", "Restart the server to apply the pending change first.");
+                currentVersion = plugin.Manifest.Version;
+            }
+            var manifest = PluginPackages.Stage(buffer, updateFor, currentVersion: currentVersion);
             return new { manifest.Id, manifest.Version, restartRequired = true };
         });
         app.MapDelete("/admin/plugins/{id}", (HttpContext ctx, string id) =>
