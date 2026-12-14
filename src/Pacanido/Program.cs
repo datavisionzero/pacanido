@@ -134,6 +134,7 @@ app.MapGet("/api/discovery", () =>
     return new { serverId = (string)db.Rows("SELECT id FROM installation")[0]["id"]!, version = Server.Version, demoAdminPreview = Demo.AdminPreviewEnabled, demo = db.Rows("SELECT u.name AS username,d.password,d.nextReset FROM demo d JOIN users u ON u.id=d.user").FirstOrDefault() };
 });
 Admin.Map(app, store);
+Setup.Map(app, store);
 Ownership.Map(app, store);
 PluginAdmin.Map(app, store);
 SourceCache.Map(app, store);
@@ -233,6 +234,7 @@ GeneratedImages.Map(app, store);
 SpriteUploads.Map(app, store);
 // Plugins load last, so their endpoints cannot shadow the server's own.
 app.Services.GetRequiredService<PluginHost>().Load(app);
+Setup.Start(store, app.Logger);
 app.Run();
 
 static class Server

@@ -8,6 +8,15 @@ static class Admin
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
+    // Hands the admin console its session as a cookie that scripts cannot read.
+    public static void SignIn(HttpContext ctx, string token) => ctx.Response.Cookies.Append("pacanido", token, new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Strict,
+        Path = "/admin",
+        IsEssential = true,
+        Secure = (Server.BaseUrl ?? "").StartsWith("https://") || ctx.Request.IsHttps
+    });
     public static void Map(WebApplication app, Database store)
     {
         app.Use(async (ctx, next) =>
@@ -25,15 +34,7 @@ static class Admin
         {
             if (ctx.Request.Headers["X-Pacanido-Request"] != "admin") throw Access.Forbidden();
             using var db = store.Open();
-            var token = Access.Login(db, input, ctx);
-            ctx.Response.Cookies.Append("pacanido", token, new CookieOptions
-            {
-                HttpOnly = true,
-                SameSite = SameSiteMode.Strict,
-                Path = "/admin",
-                IsEssential = true,
-                Secure = (Server.BaseUrl ?? "").StartsWith("https://") || ctx.Request.IsHttps
-            });
+            SignIn(ctx, Access.Login(db, input, ctx));
             return Results.NoContent();
         }).RequireRateLimiting(Server.LoginLimit);
         app.MapPost("/admin/logout", (HttpContext ctx) =>

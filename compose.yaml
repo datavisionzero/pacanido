@@ -8,6 +8,9 @@ services:
       - "${PACANIDO_HTTP_BIND_IP:-127.0.0.1}:8080:8080"
     environment:
       PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-http://localhost:8080}
+      # Optional. When set, the first administrator can only be created with this code.
+      # When empty, the first visitor may create it within 30 minutes of the server start.
+      PACANIDO_SETUP_CODE: ${PACANIDO_SETUP_CODE:-}
     volumes:
       - data:/data
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro

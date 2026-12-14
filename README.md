@@ -14,17 +14,17 @@ The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.
 docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
 docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.25 pacanido:0.1.0-rc.25
 docker compose up --no-build -d
-docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
 
 To build the image locally from the repository root:
 
 ```sh
 docker compose up --build -d
-docker compose exec pacanido dotnet Pacanido.dll create-admin operator
 ```
 
-Enter a passphrase of at least 15 characters. Open http://localhost:8080, sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata sources** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
+Open http://localhost:8080 within 30 minutes of the server start and create the administrator with a passphrase of at least 15 characters. Until an administrator exists, whoever opens the console first can create it. After 30 minutes the setup closes; restart the container to open it again. To require a code instead, set `PACANIDO_SETUP_CODE` in the container environment. The console then asks for this value and the setup does not close. You can also create the administrator at the console with `docker compose exec pacanido dotnet Pacanido.dll create-admin operator`.
+
+Sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata sources** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
 
 The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose binds the HTTP port to loopback by default. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
 

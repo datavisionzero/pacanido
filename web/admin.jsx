@@ -103,6 +103,10 @@ function Console(){
     requestAnimationFrame(()=>menu.current?.querySelector('nav [aria-current]')?.focus());
   }
   const [demo,setDemo]=useState(null);
+  // Set while the server has no administrator yet: the console then offers to create one.
+  const [setup,setSetup]=useState(null);
+  function checkSetup(){return api('setup').then(info=>setSetup(info.required?info:null)).catch(()=>{});}
+  useEffect(()=>{if(!loading&&!state)checkSetup();},[loading,!state]);
   useEffect(()=>{
     fetch('/api/discovery').then(r=>r.json()).then(info=>{if(info.demo)setDemo({adminPreview:info.demoAdminPreview,...info.demo});}).catch(()=>{});
   },[]);
@@ -154,7 +158,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -179,6 +183,31 @@ function Console(){
     }}/>;
 
   if(loading)return <main className="signin-page" ref={main} tabIndex="-1"><p>Loading administration …</p></main>;
+  if(!state&&setup){
+    const closes=setup.expiresAt&&new Date(setup.expiresAt*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    const create=submit(async data=>{
+      if(data.password!==data.repeat)throw new Error('The passphrases do not match.');
+      try{await api('setup','POST',{username:data.username,password:data.password,setupCode:data.setupCode});setSetup(null);}
+      catch(e){if(['setup_complete','setup_expired'].includes(e.code))await checkSetup();throw e;}
+    },'Administrator created.');
+    return <main className="signin-page" ref={main} tabIndex="-1">
+      <div className="signin-card">
+        <section className="signin-form" aria-labelledby="setup-heading">
+          <Brand/>
+          <h1 id="setup-heading">Set up pacanido</h1>
+          {!setup.open?<p className="callout">Setup closed 30 minutes after the server started. Restart the server or its container, then open this page again within 30 minutes.</p>:<>
+            <p className="hint">Create the administrator account for this server.{setup.codeRequired?' The setup code is the value of PACANIDO_SETUP_CODE in the server configuration.':' Until it exists, anyone who can open this page can do this. Setup stays open until '+closes+'.'}</p>
+            <Notice notice={notice}/>
+            <form onSubmit={create}>
+              {setup.codeRequired&&<label>Setup code<input required name="setupCode" autoComplete="off" spellCheck="false"/></label>}
+              <Fields password/>
+              <label>Repeat passphrase<input required name="repeat" type="password" minLength={15} autoComplete="new-password"/></label>
+              <Button primary icon="login" label="Create administrator" disabled={busy}/>
+            </form></>}
+        </section>
+      </div>
+    </main>;
+  }
   if(!state)return <main className="signin-page" ref={main} tabIndex="-1">
     <div className={'signin-card'+(demo?' with-demo':'')}>
       <section className="signin-form" aria-labelledby="signin-heading">

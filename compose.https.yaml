@@ -8,6 +8,8 @@ services:
       PACANIDO_BASE_URL: https://${PACANIDO_HOST:?Set PACANIDO_HOST in .env.https}
       # The backend port is not published, so only the proxy on the Compose network reaches it.
       PACANIDO_TRUSTED_PROXIES: ${PACANIDO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      # Optional code for creating the first administrator in the browser; see compose.yaml.
+      PACANIDO_SETUP_CODE: ${PACANIDO_SETUP_CODE:-}
     volumes:
       - data:/data
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro
