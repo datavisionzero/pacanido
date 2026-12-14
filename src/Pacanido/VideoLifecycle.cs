@@ -28,7 +28,8 @@ static class VideoLifecycle
         return previews;
     }
 
-    static void Merge(SqliteConnection db, string id, string target, bool? locked)
+    /// <summary>Moves the files, playlist entries, previews and feedback of a video to the target and deletes it, inside the caller's transaction.</summary>
+    public static void Merge(SqliteConnection db, string id, string target, bool? locked)
     {
         var args = new (string, object?)[] { ("id", id), ("target", target), ("locked", locked) };
         db.Run("""

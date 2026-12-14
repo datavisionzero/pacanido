@@ -56,7 +56,11 @@ def collection_items(collection):
         return fixture[collection]
     doc = lookup(fixture["hashes"])["document"]
     doc["versions"][0]["id"] = "320"
-    return [doc]
+    # Published before anyone has a file of it: found by title, matched by no hash and absent from the index.
+    announced = fixture["videoWithoutVersion"]
+    return [doc, {"schemaVersion": "1", "video": announced, "versions": [],
+                  "people": fixture["people"][1:], "credits": [{"videoId": announced["id"], "personId": "p2", "role": "Actor"}],
+                  "studios": fixture["studios"], "associatedIds": ["s1"]}]
 
 
 def page(body, search):
@@ -138,9 +142,8 @@ class Service(BaseHTTPRequestHandler):
             if self.path == "/v1/video":
                 if not isinstance(body, dict) or set(body) != {"id"} or not isinstance(body["id"], str) or not 1 <= len(body["id"]) <= 200:
                     return self.reply({}, 400)
-                if body["id"] != fixture["video"]["id"]:
-                    return self.reply({}, 404)
-                return self.reply(collection_items("videos")[0])
+                found = [doc for doc in collection_items("videos") if doc["video"]["id"] == body["id"]]
+                return self.reply(found[0] if found else {}, 200 if found else 404)
             if self.path == "/v1/lookup":
                 match = lookup(body["hashes"])
                 return self.reply(match or {}, 200 if match else 404)

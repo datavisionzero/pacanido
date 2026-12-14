@@ -192,9 +192,24 @@ static class PluginMatching
         string? target;
         using (var db = host.Store.Open())
         {
+            void Refuse(string id, bool linked)
+            {
+                if (confirmed || Refusal(db, plugin, library, id, locked) is not { } reason) return;
+                var title = db.Rows("SELECT title FROM videos WHERE id=$id", ("id", id)).Single()["title"];
+                throw new MatchSuggestion(linked ? "The file matches the source video linked to “" + title + "”. " + reason : reason);
+            }
+            var current = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", fileId))[0]["video"];
+            // A source video belongs to one library video: the one it was applied to before or the one the
+            // administrator linked it to in the editor, for example before the source knew a hash for it.
+            var link = plugin.Source == null ? null : SourceReview.Binding(db, library, plugin.Id, "videos", videoLocal);
+            // A file that was recognized late may already have a video of the file name plugin. That placeholder
+            // gives way: the file becomes a version of the linked video, which keeps the placeholder's feedback.
+            var placeholder = link != null && current != null && current != link && db.Rows("""
+                SELECT 1 FROM videos v JOIN plugins p ON p.provider=v.owner WHERE v.id=$id AND p.id=$names AND NOT v.locked
+                AND NOT EXISTS(SELECT 1 FROM files f WHERE f.video=v.id AND f.id<>$file)
+                """, ("id", current), ("names", FileNames.Id), ("file", fileId)).Count > 0;
             // Versions are found by hash, or else by their path, among the library's present files. The matched file comes first.
             var self = Describe(db, fileId);
-            var current = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", fileId))[0]["video"];
             var versions = doc["versions"] as JsonArray ?? [];
             bool Covers(JsonNode? version) => version?["hashes"] is JsonObject h && h.Any(p => p.Value is JsonValue v && v.TryGetValue<string>(out var s) && self.Hashes.GetValueOrDefault(p.Key) == s)
                 || (Text(version?["fileName"], "versions.fileName") == self.FileName && (Text(version?["relativeDirectory"], "versions.relativeDirectory") ?? "") == (self.RelativeDirectory ?? "").Replace('\\', '/'));
@@ -204,6 +219,14 @@ static class PluginMatching
                 throw new MatchApplyException("The file no longer matches the source's hashes.");
             if (scope != null && (!scope.Current(db) || scope.Mode != "remote" && scope.Find(db, self.Hashes)?.Id != videoLocal))
                 throw new MatchApplyException("This source match is out of date.");
+            if (placeholder)
+            {
+                Refuse(link!, true);
+                using var tx = db.BeginTransaction();
+                VideoLifecycle.Merge(db, current!, link!, null);
+                tx.Commit();
+                current = link;
+            }
             if (!versions.Any(Covers))
             {
                 var hashes = new JsonObject();
@@ -231,10 +254,13 @@ static class PluginMatching
             // The video of the matched file is replaced. An unassigned file joins the video of its other versions, if they have exactly one.
             var others = found.Where(f => f.Video != null).Select(f => f.Video!).Distinct().ToList();
             target = current ?? (others.Count == 1 ? others[0] : null);
+            // An unassigned file becomes a version of the video its source video is linked to.
+            var linked = target == null && link != null;
+            if (linked) target = link;
             if (target != null)
             {
                 var row = db.Rows("SELECT revision,locked FROM videos WHERE id=$id", ("id", target)).Single();
-                if (!confirmed && Refusal(db, plugin, library, target, locked) is { } reason) throw new MatchSuggestion(reason);
+                if (!placeholder) Refuse(target, linked);
                 // The administrator's confirmation keeps a lock that the result does not state.
                 if ((long)row["locked"]! != 0 && locked == null) locked = true;
                 bindings[videoLocal] = new JsonObject { ["id"] = target, ["revision"] = (long)row["revision"]!, ["action"] = "update" };
@@ -377,7 +403,17 @@ static class PluginMatching
         var outcome = await Send(client, HttpMethod.Post, root + "/imports", JsonContent.Create(plan), cancel);
         var videoId = (string?)outcome?["mapping"]?[videoLocal] ?? target ?? throw new MatchApplyException("The import returned no video.");
         using (var db = host.Store.Open())
+        {
+            // Remember which source video this is, so that its other versions join the same library video. A link
+            // from before stays, and a video that now shows another source video loses its former link.
+            if (plugin.Source != null)
+                db.Run("""
+                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
+                    INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
+                    SELECT $lib,$plugin,'videos',$id,coalesce((SELECT name FROM plugins WHERE id=$plugin),$name),id FROM videos WHERE id=$video AND library=$lib
+                    """, ("lib", library), ("plugin", plugin.Id), ("id", videoLocal), ("name", plugin.Manifest.Name), ("video", videoId));
             return (videoId, db.Rows("SELECT id FROM files WHERE video=$v", ("v", videoId)).Select(r => (string)r["id"]!).Union(assigned).ToArray());
+        }
     }
 
 
@@ -411,8 +447,13 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
     readonly Dictionary<(string, string), DateTimeOffset> nextRun = new();
     readonly HashSet<(string, string)> running = new();
     static int wake;
+    static long recheckDue;
     /// <summary>Starts the next pass now, for example after a setting changed.</summary>
-    public static void Wake() => Interlocked.Exchange(ref wake, 1);
+    public static void Wake()
+    {
+        Interlocked.Exchange(ref recheckDue, 0);
+        Interlocked.Exchange(ref wake, 1);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -421,6 +462,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             var busy = false;
             try
             {
+                if (host.LocalAddress != null) Recheck();
                 if (host.LocalAddress != null)
                     foreach (var plugin in host.Plugins.Where(p => p.Loaded && host.Enabled(p.Id)))
                     {
@@ -432,6 +474,27 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             catch (Exception e) when (!stop.IsCancellationRequested) { log.LogError(e, "Plugin pass failed"); }
             for (int i = 0; i < (busy ? 1 : 10) && Interlocked.Exchange(ref wake, 0) == 0; i++) await Task.Delay(500, stop);
         }
+    }
+
+    /// <summary>
+    /// A source may learn the hash of a file after it was asked. A local index or offline copy notices that with
+    /// its next synchronization. Remote lookup would never ask again, so a source can have its files without a
+    /// match forgotten after a number of days. Old answers are looked for every ten minutes and after a change.
+    /// </summary>
+    void Recheck()
+    {
+        var now = Scanner.Now;
+        if (Interlocked.Read(ref recheckDue) > now) return;
+        Interlocked.Exchange(ref recheckDue, now + 600);
+        using var db = host.Store.Open();
+        if (db.Rows("SELECT 1 FROM plugins WHERE enabled AND recheckDays>0 LIMIT 1").Count == 0) return;
+        var forgotten = db.Run("""
+            DELETE FROM pluginMatches WHERE state='none' AND EXISTS(SELECT 1 FROM plugins p JOIN metadataSources s ON s.plugin=p.id
+                WHERE p.id=pluginMatches.plugin AND p.enabled AND p.recheckDays>0 AND pluginMatches.at<=$now-p.recheckDays*86400)
+            AND EXISTS(SELECT 1 FROM files f JOIN folders d ON d.id=f.folder JOIN libraryPlugins lp ON lp.library=d.library
+                WHERE f.id=pluginMatches.file AND lp.plugin=pluginMatches.plugin AND lp.matchMode='remote')
+            """, ("now", now));
+        if (forgotten > 0) log.LogInformation("Metadata sources are asked again about {Count} file(s) without a match", forgotten);
     }
 
     // Files of the plugin's libraries that are present and finished with the server's own processing.

@@ -63,4 +63,31 @@ public class SourcePageTests
             page.Replace("\"v2\"", "\"v2\",\"fileName\":\"local.mp4\"") })
             Assert.Throws<ApiError>(() => Parse(invalid, "videos"));
     }
+
+    [Theory]
+    [InlineData(""","versions":[]""")]
+    [InlineData("")]
+    public void VideoWithoutFileVersionIsKeptWithoutHashes(string versions)
+    {
+        var page = Parse("""
+            {"mode":"snapshot","items":[{"schemaVersion":"1","video":{"id":"a","title":"Announced","externalId1":"x"}VERSIONS},
+              {"schemaVersion":"1","video":{"id":"b","title":"Released"},"versions":[{"id":"v1","hashes":{"oshash":"0123456789abcdef"}}]}],
+              "deleted":[],"checkpoint":"ready"}
+            """.Replace("VERSIONS", versions), "videos");
+        Assert.Equal(["a", "b"], page.Records.Select(r => r.Id));
+        Assert.Equal(("Announced", "x"), (page.Records[0].Name, page.Records[0].External1));
+        Assert.Empty(page.Records[0].Hashes);
+        Assert.Single(page.Records[1].Hashes);
+        // The index may list a video whose last version was withdrawn.
+        Assert.Empty(MetadataSource.ReadRecord("hashIndex", JsonNode.Parse("""{"id":"a","versions":[]}"""), Profiles.Standard).Hashes);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion":"1","video":{"id":"a","title":"A"},"versions":null}""", "videos")]
+    [InlineData("""{"schemaVersion":"1","video":{"id":"a","title":"A"},"versions":{}}""", "videos")]
+    [InlineData("""{"schemaVersion":"1","video":{"id":"a","title":"A"},"versions":[{"id":"v1","hashes":{}}]}""", "videos")]
+    [InlineData("""{"schemaVersion":"1","video":{"id":"a","title":"A"},"versions":[{"id":"v1"}]}""", "videos")]
+    [InlineData("""{"id":"a"}""", "hashIndex")]
+    public void VersionsWithoutHashesStayInvalid(string record, string collection) =>
+        Assert.Throws<ApiError>(() => MetadataSource.ReadRecord(collection, JsonNode.Parse(record), Profiles.Standard));
 }
