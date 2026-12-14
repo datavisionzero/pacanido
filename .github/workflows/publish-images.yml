@@ -52,10 +52,6 @@ jobs:
           else
             tags+=(-t "$image:${version%.*}" -t "$image:latest")
           fi
-          docker buildx imagetools create "${tags[@]}" \
-            --annotation "index:org.opencontainers.image.source=https://github.com/${GH_REPO}" \
-            --annotation "index:org.opencontainers.image.description=Self-hosted video catalog and Direct Play server" \
-            --annotation "index:org.opencontainers.image.licenses=MIT" \
-            --annotation "index:org.opencontainers.image.version=$version" \
-            "${refs[@]}"
+          # Docker manifest lists cannot carry index annotations. Each image already has OCI labels.
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
           docker buildx imagetools inspect "$image:$version" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
