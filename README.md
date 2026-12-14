@@ -8,38 +8,34 @@ A self-hosted video catalog and Direct Play server. The 0.1.0-rc.25 pilot candid
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.25) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, install the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.25) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
 
 ```sh
-docker pull ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
-docker tag ghcr.io/datavisionzero/pacanido:0.1.0-rc.25 pacanido:0.1.0-rc.25
-docker compose up --no-build -d
+docker compose up -d
 ```
+
+On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack (Synology Container Manager, QNAP Container Station, UGREEN Docker, Portainer) and change the media folder line to the folder with your videos, for example `/volume1/video`. If port 8080 is taken on the NAS, as by QNAP's web interface, change the first 8080 in the ports line.
 
 To build the image locally from the repository root:
 
 ```sh
-docker compose up --build -d
+docker build -t ghcr.io/datavisionzero/pacanido:0.1.0-rc.25 .
+docker compose up -d
 ```
 
-Open http://localhost:8080 within 30 minutes of the server start and create the administrator with a passphrase of at least 15 characters. Until an administrator exists, whoever opens the console first can create it. After 30 minutes the setup closes; restart the container to open it again. To require a code instead, set `PACANIDO_SETUP_CODE` in the container environment. The console then asks for this value and the setup does not close. You can also create the administrator at the console with `docker compose exec pacanido dotnet Pacanido.dll create-admin operator`.
+Open http://localhost:8080, or the host's LAN address with port 8080, within 30 minutes of the server start and create the administrator with a passphrase of at least 15 characters. Until an administrator exists, whoever opens the console first can create it. After 30 minutes the setup closes; restart the container to open it again. To require a code instead, set `PACANIDO_SETUP_CODE` in the container environment. The console then asks for this value and the setup does not close. You can also create the administrator at the console with `docker compose exec pacanido dotnet Pacanido.dll create-admin operator`.
 
 Sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata sources** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
 
-The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose binds the HTTP port to loopback by default. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
+The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose publishes port 8080 on all host interfaces, so other devices on the LAN can reach the server. Set `PACANIDO_HTTP_PORT` for another host port, or `PACANIDO_HTTP_BIND_IP=127.0.0.1` to keep the server on this machine. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
 
 ### Connect Android TV over HTTP on your LAN
 
-Give the Docker host a stable private IPv4 address. For the standard `compose.yaml`, set these two entries in the project's `.env`, replacing the example IP in both lines:
+Give the Docker host a stable private IPv4 address, for example 192.168.1.50. The standard `compose.yaml` needs no further settings. From a second device on the same LAN, open `http://192.168.1.50:8080/api/discovery` and check for the server ID. Use `http://192.168.1.50:8080` for manual entry.
 
-```dotenv
-PACANIDO_HTTP_BIND_IP=192.168.1.50
-PACANIDO_BASE_URL=http://192.168.1.50:8080
-```
+Without `PACANIDO_BASE_URL` the server returns relative links for video and subtitles and builds pairing links from the address each client used, so the same server works under its LAN IP, a host name and a VPN address. Set `PACANIDO_BASE_URL` only when clients must receive one fixed absolute address. To listen on a single interface, set `PACANIDO_HTTP_BIND_IP` to its address.
 
-Run `docker compose up -d` from the same project directory. From a second device on the same LAN, open `http://192.168.1.50:8080/api/discovery` and check for the server ID. Use `http://192.168.1.50:8080` for manual entry. The bind IP selects the listening interface. The base URL gives the TV and its pairing device reachable links for pairing, video and subtitles.
-
-This mode needs no domain, certificate or Tailscale. Login and session credentials travel in cleartext. Use a trusted LAN, restrict inbound TCP 8080 to your LAN subnet at the firewall, and leave router port forwarding for this port disabled. For a server behind an existing HTTPS proxy, keep its upstream private and add the LAN-only HTTP listener at the proxy. To serve both schemes, omit `PACANIDO_BASE_URL` from the backend container environment, preserve the request host and configure the trusted proxy to forward the request scheme. The backend then returns relative media links and uses the incoming origin for pairing.
+This mode needs no domain, certificate or Tailscale. Login and session credentials travel in cleartext. Use a trusted LAN, restrict inbound TCP 8080 to your LAN subnet at the firewall, and leave router port forwarding for this port disabled. For a server behind an existing HTTPS proxy, keep its upstream private and add the LAN-only HTTP listener at the proxy. To serve both schemes, leave `PACANIDO_BASE_URL` empty, preserve the request host and configure the trusted proxy to forward the request scheme. The backend then returns relative media links and uses the incoming origin for pairing.
 
 ### Advertise the server to Android TV
 
@@ -178,7 +174,7 @@ Plugin packages and plugin data live in the data volume and are part of its back
 
 [The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Set `PACANIDO_TRUSTED_PROXIES` to the proxy's address or network (comma-separated addresses or CIDR ranges) so that the server reads the client address from `X-Forwarded-For`; without it every client shares the proxy's address and sign-in throttling applies to all of them together. Only list proxies that overwrite this header, and keep the backend port unreachable from other hosts. `compose.https.yaml` sets it for the bundled Caddy proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. A session ends after 90 days without use. The browser player keeps its session in the browser's local storage until sign-out, so reloading the page or receiving a new player version does not require signing in again. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
 
-For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the loopback Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
+For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the HTTP Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
 
 ## Builds and tests
 
@@ -199,7 +195,7 @@ On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschem
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 
-Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally. Compose can then start it with `docker compose up --no-build -d`.
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.1.0-rc.25 ghcr.io/datavisionzero/pacanido:0.1.0-rc.25` so that Compose starts it with `docker compose up -d` instead of downloading it.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
 

@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {QRCodeSVG} from 'qrcode.react';
 
-const loopback=host=>['localhost','[::1]'].includes(host)||host.endsWith('.localhost')||host.startsWith('127.');
+export const loopback=host=>['localhost','[::1]'].includes(host)||host.endsWith('.localhost')||host.startsWith('127.');
 
 // The address the phone stores as its server. Playback links use PACANIDO_BASE_URL, so it wins
 // whenever it is set; the server refuses to issue a code while it points at a loopback address.

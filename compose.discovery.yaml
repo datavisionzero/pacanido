@@ -1,7 +1,7 @@
 # Combine with the HTTP or HTTPS Compose file on a Linux host.
 services:
   discovery:
-    image: pacanido:0.1.0-rc.25
+    image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
     entrypoint: ["python3", "-u", "/app/advertise.py"]
     network_mode: host
     restart: unless-stopped
@@ -14,5 +14,6 @@ services:
     environment:
       PACANIDO_DISCOVERY_IP: ${PACANIDO_DISCOVERY_IP:?Set the host LAN IPv4 address}
       PACANIDO_DISCOVERY_NAME: ${PACANIDO_DISCOVERY_NAME:-Pacanido}
-      PACANIDO_DISCOVERY_PORT: ${PACANIDO_DISCOVERY_PORT:-}
+      # Defaults to the host port of compose.yaml, else 8080 for HTTP and 443 for HTTPS.
+      PACANIDO_DISCOVERY_PORT: ${PACANIDO_DISCOVERY_PORT:-${PACANIDO_HTTP_PORT:-}}
       PACANIDO_DISCOVERY_TLS_HOST: ${PACANIDO_DISCOVERY_TLS_HOST:-}

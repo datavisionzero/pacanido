@@ -96,8 +96,8 @@ service is reachable only by tailnet members permitted by your access rules.
 Before changing an existing deployment, save its Compose and proxy configuration
 and back up the data volume. To undo the LAN setup, stop it with the same project
 name and `-f compose.https.yaml`, restore the earlier configuration and start that
-configuration. Retain the data and Caddy volumes. The original loopback HTTP setup
-is suitable for local administration; it does not restore access from the
+configuration. Retain the data and Caddy volumes. The plain HTTP setup of
+`compose.yaml` serves browsers and Android TV on the LAN; it does not restore access from the
 HTTPS-only Android app. Restore a working TLS proxy before reconnecting clients.
 
 ## Public demonstration instance

@@ -94,3 +94,24 @@ public class SetupTests
         Assert.Equal(1, Count(check, "SELECT count(*) FROM users"));
     }
 }
+
+public class BaseUrlTests
+{
+    [Fact]
+    public void EmptyBaseUrlMeansAutomatic()
+    {
+        // Compose passes an unset optional variable as an empty value.
+        var before = Environment.GetEnvironmentVariable("PACANIDO_BASE_URL");
+        try
+        {
+            foreach (var empty in new[] { "", "  " })
+            {
+                Environment.SetEnvironmentVariable("PACANIDO_BASE_URL", empty);
+                Assert.Null(Server.BaseUrl);
+            }
+            Environment.SetEnvironmentVariable("PACANIDO_BASE_URL", " http://192.168.1.50:8080 ");
+            Assert.Equal("http://192.168.1.50:8080", Server.BaseUrl);
+        }
+        finally { Environment.SetEnvironmentVariable("PACANIDO_BASE_URL", before); }
+    }
+}

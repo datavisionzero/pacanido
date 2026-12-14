@@ -1,7 +1,7 @@
 import {Badge,Button,Duration,formatDate,onSubmit} from './actions.jsx';
 import {folderStatus} from './library.jsx';
 import {QRCodeSVG} from 'qrcode.react';
-import {PhonePairing} from './phone-pairing.jsx';
+import {PhonePairing,loopback} from './phone-pairing.jsx';
 import React,{useState} from 'react';
 import {FolderBrowser} from './folder-browser.jsx';
 
@@ -95,9 +95,11 @@ export function ErrorLog({state,api,run}){
 }
 
 export function Server({state,api}){
+  // Without a configured base URL other devices reach the server at the address this page uses.
+  const address=state.baseUrl||(loopback(location.hostname)?null:location.origin);
   return <>
     <dl className="facts">
-      <div><dt>Server address</dt><dd>{state.baseUrl?<code>{state.baseUrl}</code>:<Badge tone="warn">Not configured</Badge>}</dd></div>
+      <div><dt>Server address</dt><dd>{state.baseUrl?<code>{state.baseUrl}</code>:<>Automatic <span className="hint">(address of each request)</span></>}</dd></div>
       <div><dt>Media root</dt><dd><code>{state.mediaRoot}</code></dd></div>
       <div><dt>Version</dt><dd>{state.version}</dd></div>
     </dl>
@@ -106,8 +108,8 @@ export function Server({state,api}){
       <p>Enter the six digits here, or scan the QR code on the TV with your phone’s camera.</p>
     </section>
     <PhonePairing issue={()=>api('device/phone-code','POST')} revoke={keepalive=>api('device/phone-code','DELETE',undefined,keepalive)}/>
-    {state.baseUrl?<figure className="qr"><QRCodeSVG value={state.baseUrl} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
-      <p className="callout">Set <code>PACANIDO_BASE_URL</code> to the address other devices use to reach this server and restart it. Playback links and device pairing use this address.</p>}
+    {address?<figure className="qr"><QRCodeSVG value={address} size={128} marginSize={4} title="Server address"/><figcaption>Scan to open this server on another device.</figcaption></figure>:
+      <p className="callout">This page is open at a local-only address. Open it at the address other devices use, such as the server’s LAN IP, to show a QR code for that address.</p>}
   </>;
 }
 

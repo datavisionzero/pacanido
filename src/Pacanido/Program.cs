@@ -235,13 +235,16 @@ SpriteUploads.Map(app, store);
 // Plugins load last, so their endpoints cannot shadow the server's own.
 app.Services.GetRequiredService<PluginHost>().Load(app);
 Setup.Start(store, app.Logger);
+if (Uri.TryCreate(Server.BaseUrl, UriKind.Absolute, out var configuredBase) && configuredBase.IsLoopback)
+    app.Logger.LogWarning("PACANIDO_BASE_URL is the local-only address {BaseUrl}. Other devices cannot pair or play. Leave it empty to use the address of each request.", Server.BaseUrl);
 app.Run();
 
 static class Server
 {
     public const string PairingLimit = "pairing", VerificationLimit = "device-verification", PollLimit = "device-poll", LoginLimit = "login";
     // Read on use, so tests and the command line see the current environment.
-    public static string? BaseUrl => Environment.GetEnvironmentVariable("PACANIDO_BASE_URL");
+    // Unset or empty: links are relative and pairing uses the address of each request.
+    public static string? BaseUrl => Environment.GetEnvironmentVariable("PACANIDO_BASE_URL")?.Trim() is { Length: > 0 } url ? url : null;
     public static string DataDirectory => Environment.GetEnvironmentVariable("PACANIDO_DATA") ?? "data";
     // The JSON error shape of ApiError, for errors raised outside an endpoint.
     public static Task Problem(HttpContext ctx, int status, string code, string message, string? field = null)

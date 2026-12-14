@@ -1,18 +1,23 @@
+# Runs as is with docker compose and in NAS container managers (Synology Container Manager,
+# QNAP Container Station, UGREEN Docker, Portainer). Change the media folder below to your videos.
 services:
   pacanido:
-    image: pacanido:0.1.0-rc.25
-    build: .
+    image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
     # Also brings the server back after a restart from the console, for example to load plugins.
     restart: unless-stopped
     ports:
-      - "${PACANIDO_HTTP_BIND_IP:-127.0.0.1}:8080:8080"
+      # Reachable from the LAN. Change the first 8080 if that port is taken on the host
+      # (QNAP's web interface uses it), or set PACANIDO_HTTP_BIND_IP=127.0.0.1 for this machine only.
+      - "${PACANIDO_HTTP_BIND_IP:-0.0.0.0}:${PACANIDO_HTTP_PORT:-8080}:8080"
     environment:
-      PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-http://localhost:8080}
+      # Optional. Leave empty to use the address of each request for links and pairing.
+      PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-}
       # Optional. When set, the first administrator can only be created with this code.
       # When empty, the first visitor may create it within 30 minutes of the server start.
       PACANIDO_SETUP_CODE: ${PACANIDO_SETUP_CODE:-}
     volumes:
       - data:/data
+      # Change to the folder with your videos, for example /volume1/video on a Synology NAS.
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro
 volumes:
   data:
