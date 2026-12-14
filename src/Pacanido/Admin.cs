@@ -1,13 +1,6 @@
 static class Admin
 {
     static bool Executable(string tool) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Any(p => File.Exists(Path.Combine(p, tool)));
-    static bool Writable()
-    {
-        var probe = Path.Combine(Server.DataDirectory, Guid.NewGuid() + ".check");
-        try { using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); return true; }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-    }
     // Hands the admin console its session as a cookie that scripts cannot read.
     public static void SignIn(HttpContext ctx, string token) => ctx.Response.Cookies.Append("pacanido", token, new CookieOptions
     {
@@ -77,7 +70,7 @@ static class Admin
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],
                 errors = readOnly ? [] : db.Rows("SELECT id,rel,analysisError AS reason,'analysis' AS step FROM files WHERE analysisError IS NOT NULL UNION ALL SELECT id,rel,hashError,'oshash' FROM files WHERE hashError IS NOT NULL UNION ALL SELECT id,rel,shaError,'sha256' FROM files WHERE shaError IS NOT NULL UNION ALL SELECT f.id,f.rel,e.reason,e.step FROM files f JOIN imageErrors e ON e.file=f.id LIMIT 50"),
                 worker = db.Rows("SELECT paused,concurrency FROM worker")[0],
-                setup = new { dataWritable = Writable(), ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
+                setup = new { dataWritable = Permissions.Writable(Server.DataDirectory), mediaReadable = Permissions.Readable(Server.MediaRoot), uid = Permissions.Uid, gid = Permissions.Gid, ffmpeg = Executable("ffmpeg"), ffprobe = Executable("ffprobe") },
                 baseUrl = Server.BaseUrl,
                 mediaRoot = readOnly ? null : Server.MediaRoot,
                 version = Server.Version

@@ -16,6 +16,8 @@ docker compose up -d
 
 On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack (Synology Container Manager, QNAP Container Station, UGREEN Docker, Portainer) and change the media folder line to the folder with your videos, for example `/volume1/video`. If port 8080 is taken on the NAS, as by QNAP's web interface, change the first 8080 in the ports line.
 
+The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. See [Files and permissions on a NAS](#files-and-permissions-on-a-nas).
+
 To build the image locally from the repository root:
 
 ```sh
@@ -28,6 +30,14 @@ Open http://localhost:8080, or the host's LAN address with port 8080, within 30 
 Sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata sources** tab, check the preview of **Folder and file names** and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
 
 The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose publishes port 8080 on all host interfaces, so other devices on the LAN can reach the server. Set `PACANIDO_HTTP_PORT` for another host port, or `PACANIDO_HTTP_BIND_IP=127.0.0.1` to keep the server on this machine. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
+
+### Files and permissions on a NAS
+
+The server writes only to its data folder (`/data`) and reads the media folder (`/media`). It runs as the user and group given by `PUID` and `PGID` (default 1000:1000) and never as root. Set them to a NAS user that can read your videos, usually the owner of the share. Run `id <name>` on the NAS to find the numbers. Common values are 1026:100 for the first user on Synology, 99:100 on Unraid and 568:568 for TrueNAS apps. If the videos are readable only by a second group, add it with `group_add`.
+
+By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
+
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0-rc.25 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
 
 ### Connect Android TV over HTTP on your LAN
 

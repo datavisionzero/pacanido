@@ -5,6 +5,9 @@ services:
     image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
     # Also brings the server back after a restart from the console, for example to load plugins.
     restart: unless-stopped
+    # The user and group the server runs as. Use the owner of your NAS folders, for example 1026:100
+    # on Synology, 99:100 on Unraid or 568:568 on TrueNAS. Find them with `id <name>` on the NAS.
+    user: "${PUID:-1000}:${PGID:-1000}"
     ports:
       # Reachable from the LAN. Change the first 8080 if that port is taken on the host
       # (QNAP's web interface uses it), or set PACANIDO_HTTP_BIND_IP=127.0.0.1 for this machine only.
@@ -16,7 +19,9 @@ services:
       # When empty, the first visitor may create it within 30 minutes of the server start.
       PACANIDO_SETUP_CODE: ${PACANIDO_SETUP_CODE:-}
     volumes:
-      - data:/data
+      # Recommended on a NAS: a folder owned by PUID:PGID on a local disk, for example
+      # /volume1/docker/pacanido. Create it before the first start. The default is a Docker volume.
+      - ${PACANIDO_DATA_SOURCE:-data}:/data
       # Change to the folder with your videos, for example /volume1/video on a Synology NAS.
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro
 volumes:
