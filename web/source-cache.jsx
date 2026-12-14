@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,formatDate,onSubmit} from './actions.jsx';
+import {Badge,Button,Section,formatDate,onSubmit,ask} from './actions.jsx';
 
 export const collections={people:'People',studios:'Studios',genres:'Genres',tags:'Tags',categories:'Categories',sources:'Video sources',videos:'Videos and versions',hashIndex:'Hash index'};
 
@@ -13,14 +13,12 @@ function LocalSearch({api,path,kind}){
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   return <>
-    <h3>Search local records</h3>
-    <p className="hint">Uses the last completed update. Your search stays on this server.</p>
     <form onChange={()=>setResults(null)} onSubmit={onSubmit(form=>search(form.get('query'),form.get('field')))}>
       <label>Find by<select name="field" disabled={busy}>
         <option value="name">Name or title</option><option value="id">Source record ID or external ID</option>
         {['videos','hashIndex'].includes(kind)&&<option value="hash">OSHash or SHA-256</option>}
       </select></label>
-      <label>Search<input type="search" name="query" maxLength={255} disabled={busy} placeholder="Leave the name empty to browse"/></label>
+      <label>Search local records<input type="search" name="query" maxLength={255} disabled={busy} placeholder="Leave the name empty to browse"/></label>
       <Button icon="search" label="Search locally" disabled={busy}/>
     </form>
     {error&&<p className="notice error">{error}</p>}
@@ -98,26 +96,50 @@ function LibraryCache({api,run,path,plugin,info,mode}){
       </form>}
     {job&&<div className="actions">
       {job.state!=='paused'&&(job.state==='syncing'||!!job.due)&&<Button icon="power" label="Pause sync" onClick={()=>change('/pause','POST',undefined,'Sync paused.')}/>}
-      <Button danger icon="trash" label="Clear collection…" onClick={()=>{
-        if(confirm('Clear the local '+collections[kind]+' collection and its schedule for this library?'))change('','DELETE',undefined,'Local collection cleared.');
+      <Button danger icon="trash" label="Clear collection…" onClick={async()=>{
+        if(await ask({title:'Clear the local '+collections[kind]+' collection?',body:'Removes the local copy and its update schedule for this library.',confirm:'Clear collection',danger:true}))change('','DELETE',undefined,'Local collection cleared.');
       }}/>
     </div>}
-    {!!job?.completedAt&&<LocalSearch key={kind+job.completedAt} api={api} path={target} kind={kind}/>}
   </>;
 }
 
-export function SourceCache({plugin,libraries,api,run}){
-  const [selected,setSelected]=useState('');
+const cachePath=(library,plugin)=>'libraries/'+library+'/metadata-sources/'+encodeURIComponent(plugin.id)+'/cache';
+
+/** The local reference catalog of one library: collection, schedule, sync state, pause and clear. */
+export function LibraryCatalog({plugin,library,api,run}){
+  const mode=plugin.libraryModes[library.id];
+  const path=cachePath(library.id,plugin);
+  return <div className="library-catalog">
+    <h3>Local reference catalog</h3>
+    <p className="hint">A local copy of service collections for this library. It stays separate from library metadata and playback.</p>
+    <LibraryCache key={path+mode} mode={mode} path={path} api={api} run={run} plugin={plugin} info={plugin.connection.capabilities}/>
+  </div>;
+}
+
+/** Searches the local reference catalogs. Nothing is sent to the service. */
+export function LocalRecords({plugin,libraries,api}){
   const available=libraries.filter(l=>plugin.libraries.includes(l.id));
+  const [selected,setSelected]=useState(''),[chosen,setChosen]=useState(''),[jobs,setJobs]=useState(null),[error,setError]=useState('');
   const library=available.find(l=>l.id===selected)||available[0];
-  const path=library&&'libraries/'+library.id+'/metadata-sources/'+encodeURIComponent(plugin.id)+'/cache';
-  return <section className="group"><h2>Local reference catalog</h2>
-    <p className="hint">Choose a collection and schedule for each library. These copies stay separate from library metadata and playback.</p>
-    {library?<>
-      <label>Library<select value={library.id} onChange={e=>setSelected(e.target.value)}>
-        {available.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
-      </select></label>
-      <LibraryCache key={path+plugin.libraryModes[library.id]} mode={plugin.libraryModes[library.id]} path={path} api={api} run={run} plugin={plugin} info={plugin.connection.capabilities}/>
-    </>:<p>Enable this source for a library below to start syncing.</p>}
-  </section>;
+  const path=library&&cachePath(library.id,plugin);
+  useEffect(()=>{
+    if(!path)return;
+    let live=true;setJobs(null);setError('');
+    api(path).then(data=>{if(live)setJobs(data);},e=>{if(live)setError(e.message);});
+    return ()=>{live=false;};
+  },[path]);
+  const done=(jobs||[]).filter(j=>j.completedAt);
+  const job=done.find(j=>j.collection===chosen)||done[0];
+  return <Section title="Local records" hint="Searches the last completed update of the local reference catalog. Your search stays on this server.">
+    {!library?<p className="empty">Enable this source for a library to keep a local reference catalog.</p>:<>
+      {available.length>1&&<label>Library<select value={library.id} onChange={e=>{setSelected(e.target.value);setChosen('');}}>
+        {available.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+      {error?<p className="notice error">{error}</p>:!jobs?<p>Loading local catalog …</p>:!job?
+        <p className="empty">No local records{available.length>1?' for '+library.name:''} yet. Sync a collection under <a href={'#plugins/'+encodeURIComponent(plugin.id)+'/libraries'}>Libraries</a>.</p>:<>
+        {done.length>1&&<label>Collection<select value={job.collection} onChange={e=>setChosen(e.target.value)}>
+          {done.map(j=><option key={j.collection} value={j.collection}>{collections[j.collection]}</option>)}</select></label>}
+        <LocalSearch key={path+job.collection+job.completedAt} api={api} path={path+'/'+job.collection} kind={job.collection}/>
+      </>}
+    </>}
+  </Section>;
 }

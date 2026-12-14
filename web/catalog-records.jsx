@@ -1,6 +1,6 @@
 import {Provenance} from './catalog-references.jsx';
 import React,{useEffect,useRef,useState} from 'react';
-import {Badge,Button,Glyph} from './actions.jsx';
+import {Badge,Button,Glyph,ask} from './actions.jsx';
 import {request,flash,takeFlash,catalogHash,listHash,openedFrom,leaveEditor,schemas,kinds,roleLabel,documented,label,toInput,fromInput,plural,duration} from './catalog-model.jsx';
 import {Field,RecordPicker,ConfirmDialog,Status,Thumb,useLeaveGuard} from './catalog-controls.jsx';
 import {FieldFacts,ProfileSection,Missing} from './catalog-video.jsx';
@@ -149,7 +149,7 @@ export function RecordEditor({lib,kind,id}){
       <h2 id="detail-title">{form.fields.name.trim()||(creating?'New '+k.singular:'Unnamed')}</h2>
       <p className="hint">{k.plural} are shared by all videos of the library. Changes apply wherever this {k.singular} appears.</p></header>
     {conflict&&<div className="callout conflict" role="alert"><p><strong>This {k.singular} changed while you were editing.</strong> Your changes are not saved yet.</p>
-      <div className="actions"><Button type="button" icon="scan" label="Load the newer version" onClick={()=>{if(confirm('Discard your changes and load the newer version?'))setGeneration(g=>g+1);}}/>
+      <div className="actions"><Button type="button" icon="scan" label="Load the newer version" onClick={async()=>{if(await ask({title:'Load the newer version?',body:'Your changes are discarded.',confirm:'Discard and load',danger:true}))setGeneration(g=>g+1);}}/>
         <Button type="button" icon="save" label="Save mine anyway" onClick={()=>save(null,true)}/></div></div>}
     {problem&&<p className="notice error" role="alert">{problem}</p>}
     <Section id="edit-basics" title="Basics">
@@ -179,7 +179,7 @@ export function RecordEditor({lib,kind,id}){
     </Section>}
     <div className="save-bar">
       <span className="save-state" aria-live="polite">{saving?'Saving …':dirty?<Badge tone="warn">Unsaved changes</Badge>:creating?'':'No changes'}</span>
-      <div className="actions"><Button type="button" label="Cancel" disabled={saving} onClick={()=>{if(!dirty||confirm('Discard your changes?'))exit();}}/>
+      <div className="actions"><Button type="button" label="Cancel" disabled={saving} onClick={async()=>{if(!dirty||await ask({title:'Discard your changes?',confirm:'Discard changes',danger:true}))exit();}}/>
         <Button primary icon="save" label={creating?'Create '+k.singular:'Save changes'} disabled={saving||(!creating&&!dirty&&!conflict)}/></div>
     </div>
   </form>;

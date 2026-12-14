@@ -40,7 +40,7 @@ Return HTTP 404 for an unknown hash. For the sample return HTTP 200 with a title
 }
 ```
 
-**3. Try it in pacanido.** Add the sample MP4 to a test library, then open **Metadata sources → Sources → Add an API source**. Enter your base URL, select the library and choose **Remote lookup**. Leave automatic import off. After scanning, check **Suggestions** for *Signal study*. See the [example walkthrough](../examples/metadata-source/README.md#connect-pacanido) for Docker and local setup.
+**3. Try it in pacanido.** Add the sample MP4 to a test library, then open **Metadata sources → Add source → Connect an API source**. Enter your base URL, select the library and choose **Remote lookup**. Leave automatic import off. After scanning, check **Catalog → Suggestions** for *Signal study*. See the [example walkthrough](../examples/metadata-source/README.md#connect-pacanido) for Docker and local setup.
 
 **For a protected service**, set `authentication` to `bearer` and give the administrator a service key to enter in **API key**. Require the Authorization header even on the first request. Set `METADATA_SOURCE_KEY` in your shell and substitute your own discovery URL in this command.
 

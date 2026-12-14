@@ -611,7 +611,16 @@ async function list(append=false, restore=0){
   offset+=results.length;
   el('more').hidden=rows.length<=size;
   if(restore>offset&&!el('more').hidden)return list(true,restore);
-  el('results').textContent=offset?offset+' video'+(offset===1?'':'s')+' shown':el('libraries').value?'No matching videos.':'No libraries available.';
+  el('results').textContent=offset?offset+' video'+(offset===1?'':'s')+' shown':el('libraries').value?'No matching videos.':'';
+  showNoLibrary(!el('libraries').value);
+}
+// Without any library the catalog explains why; administrators also get a link to the admin console.
+function showNoLibrary(show){
+  el('no-library').hidden=!show;
+  if(!show)return;
+  el('no-library-admin').hidden=true;
+  fetch('/admin/status',{headers:authorization()}).then(r=>r.ok?r.json():null)
+    .then(status=>{el('no-library-admin').hidden=!status||status.readOnly;}).catch(()=>{});
 }
 const facets=[['genres','Genre','genreId'],['categories','Category','categoryId'],['tags','Tag','tagId'],['studios','Studio','studioId'],['people','Person','personId'],['sources','Source','sourceId']];
 async function loadFacets(base,generation){

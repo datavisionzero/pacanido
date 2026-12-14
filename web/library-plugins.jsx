@@ -1,6 +1,6 @@
-import {MatchingMode} from './matching-mode.jsx';
+import {MatchingMode,modeName} from './matching-mode.jsx';
 import React,{useEffect,useState} from 'react';
-import {Action,Badge,Button,Drawer,onSubmit} from './actions.jsx';
+import {Action,Badge,Button,Drawer,Section,onSubmit,ask,shortPath} from './actions.jsx';
 import {SettingField,SourceFields} from './plugins.jsx';
 
 const FILENAMES='org.pacanido.filenames';
@@ -36,7 +36,7 @@ function TemplateFields({prefix='',value={},inherit=false}){
   </>;
 }
 
-function FileNameSettings({lib,state,plugin,api,run,reload}){
+function FileNameSettings({lib,state,plugin,api,run,reload,done}){
   const settings=plugin.settings||{};
   const folders=state.folders.filter(f=>f.library===lib.id&&!f.removed);
   const [preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -56,7 +56,7 @@ function FileNameSettings({lib,state,plugin,api,run,reload}){
       try{await save();}
       catch(e){await api('plugins/'+FILENAMES+'/libraries/'+lib.id,'PUT',{enabled:false}).catch(()=>{});throw e;}
     }
-    await reload();
+    await reload();done();
   },plugin.enabled?'Settings saved.':'File name plugin enabled.'))}>
     <TemplateFields value={settings}/>
     <fieldset className="options"><legend>Title cleanup</legend>
@@ -67,22 +67,23 @@ function FileNameSettings({lib,state,plugin,api,run,reload}){
     <label>Further folders<select name="extraFolders" defaultValue={settings.extraFolders||'ignore'}><option value="ignore">Ignore</option><option value="tags">Add as tags</option></select>
       <small>Folder levels that the template does not use.</small></label>
     {folders.length>1&&<details><summary>Settings for individual media folders</summary>
-      {folders.map(f=><fieldset key={f.id} className="plain"><legend className="path">{f.path}</legend><TemplateFields prefix={f.id} inherit value={settings.folders?.[f.id]||{}}/></fieldset>)}
+      {folders.map(f=><fieldset key={f.id} className="plain"><legend className="path" title={f.path}>{shortPath(f.path,state.mediaRoot)}</legend><TemplateFields prefix={f.id} inherit value={settings.folders?.[f.id]||{}}/></fieldset>)}
     </details>}
     {error&&<p className="notice error">{error}</p>}
-    {preview&&(preview.length?<div className="file-table-wrap"><table className="file-table"><caption className="hint">Result for {plural(preview.length,'sample file','sample files')}</caption>
+    {preview&&(preview.length?<div className="preview"><p className="hint" id="preview-caption">Result for {plural(preview.length,'sample file','sample files')}</p>
+      <div className="file-table-wrap"><table className="file-table preview-table" aria-describedby="preview-caption">
       <thead><tr><th scope="col">File</th><th scope="col">Title</th><th scope="col">Studio / categories</th><th scope="col">Date</th><th scope="col">Version</th></tr></thead>
-      <tbody>{preview.map(row=><tr key={row.file}><td className="path">{row.file}</td><td>{row.title}</td>
-        <td>{[row.studio,...row.categories].filter(Boolean).join(' · ')}{row.tags.length>0&&<small> · Tags: {row.tags.join(', ')}</small>}</td>
-        <td>{row.recordedOn||''}</td><td>{row.versionLabel||''}</td></tr>)}</tbody></table></div>:
+      <tbody>{preview.map(row=><tr key={row.file}><th scope="row" className="path">{row.file}</th><td data-label="Title">{row.title}</td>
+        <td data-label="Studio / categories">{[row.studio,...row.categories].filter(Boolean).join(' · ')}{row.tags.length>0&&<small>Tags: {row.tags.join(', ')}</small>}</td>
+        <td data-label="Date">{row.recordedOn||''}</td><td data-label="Version">{row.versionLabel||''}</td></tr>)}</tbody></table></div></div>:
       <p className="empty">No files discovered yet. Scan the library to preview the result.</p>)}
     <div className="actions">
       <Button type="button" icon="scan" label="Preview" disabled={busy} onClick={e=>show(e.currentTarget.form)}/>
-      <Button primary icon="save" label={plugin.enabled?'Save settings':'Enable with these settings'}/></div>
+      <Button primary icon={plugin.enabled?'save':'power'} label={plugin.enabled?'Save settings':'Enable with these settings'}/></div>
   </form>;
 }
 
-function GenericSettings({lib,plugin,api,run,reload}){
+function GenericSettings({lib,plugin,api,run,reload,done}){
   if(!plugin.settings.length)return <p className="hint">This source has no settings for individual libraries.</p>;
   return <form onSubmit={onSubmit(form=>{
     const settings={};
@@ -91,7 +92,7 @@ function GenericSettings({lib,plugin,api,run,reload}){
       else if(s.type==='number')settings[s.key]=form.get(s.key)===''?null:Number(form.get(s.key));
       else settings[s.key]=form.get(s.key);
     }
-    run(async()=>{await api('libraries/'+lib.id+'/plugins/'+encodeURIComponent(plugin.id)+'/settings','PUT',settings);await reload();},'Settings saved.');
+    run(async()=>{await api('libraries/'+lib.id+'/plugins/'+encodeURIComponent(plugin.id)+'/settings','PUT',settings);await reload();done();},'Settings saved.');
   })}>
     {plugin.settings.map(s=><SettingField key={s.key} setting={s}/>)}
     <Button primary icon="save" label="Save settings"/>
@@ -107,12 +108,12 @@ function SwitchToApi({lib,plugin,plugins,busy,notice,close,submit}){
   if(plugin.suggestions>0)return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
     <p>{plugin.name} has {plural(plugin.suggestions,'open suggestion','open suggestions')} in {lib.name}.
       Accept or dismiss them before switching this library.</p>
-    <div><Button primary icon="next" label="Review suggestions" href="#plugins/suggestions"/></div>
+    <div><Button primary icon="next" label="Review suggestions" href={'#catalog/'+lib.id+'/suggestions'}/></div>
   </Drawer>;
   return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
     <p>Replace <strong>{plugin.name}</strong> in <strong>{lib.name}</strong> at the same priority.
       The plugin stays installed and other libraries keep their settings.
-      {' '}The service must support the <a href={'#libraries/'+lib.id+'/general'}>{lib.profileId} profile</a>.</p>
+      {' '}The service must support the <a href={'#libraries/'+lib.id+'/metadata'}>{lib.profileId} profile</a>.</p>
     <form onSubmit={onSubmit(form=>submit(target?{sourceId:target.id,autoApply:target.autoApply}:{
       endpoint:form.get('endpoint'),apiKey:form.get('apiKey'),name:form.get('name'),autoApply:form.has('autoApply')
     }))}>
@@ -141,66 +142,94 @@ function SwitchToApi({lib,plugin,plugins,busy,notice,close,submit}){
   </Drawer>;
 }
 
+/** The per-library settings of one enabled or addable source. */
+function Configure({lib,state,plugin,api,run,report,reload,busy,notice,close,switchToApi}){
+  const filenames=plugin.id===FILENAMES;
+  const title=(filenames&&!plugin.enabled?'Enable ':'Configure ')+plugin.name;
+  return <Drawer title={title} busy={busy} notice={notice} close={close} wide={filenames}>
+    {filenames?<>
+      <p className="hint">Creates a video for every file that no other source recognizes, from its folder and file names. It writes standard fields only and suits every profile.</p>
+      <FileNameSettings key={JSON.stringify(plugin.settings)+plugin.enabled} lib={lib} state={state} plugin={plugin} api={api} run={run} reload={reload} done={close}/>
+    </>:plugin.remote?<>
+      <MatchingMode label="File matching" value={plugin.matchMode} available={plugin.matchingModes} onChange={mode=>run(async()=>{
+        await api('plugins/'+encodeURIComponent(plugin.id)+'/libraries/'+lib.id,'PUT',{enabled:true,matchMode:mode});await reload();
+      },'File matching saved.')}/>
+      <p className="hint">Changes are saved right away. Connection, automatic import and collection sync apply to every library. <a href={'#plugins/'+encodeURIComponent(plugin.id)}>Manage source and sync collections</a></p>
+    </>:<>
+      <Section level={3} title="Settings for this library">
+        <GenericSettings lib={lib} plugin={plugin} api={api} run={run} reload={reload} done={close}/>
+      </Section>
+      <Section level={3} title="Switch to API" hint="Replace this plugin in this library with an API source at the same priority.">
+        <div><Button icon="next" label="Switch to API…" onClick={()=>{report('');switchToApi();}}/></div>
+      </Section>
+    </>}
+  </Drawer>;
+}
+
 export function LibraryPlugins({lib,state,api,run,report,busy,notice}){
   const [data,setData]=useState(null);
-  const [switching,setSwitching]=useState(null);
+  const [switching,setSwitching]=useState(null),[configuring,setConfiguring]=useState(null);
   async function load(){try{setData(await api('libraries/'+lib.id+'/plugins'));}catch(e){report(e.message,'error');}}
   useEffect(()=>{load();},[lib.id]);
   if(!data)return <p>Loading metadata sources …</p>;
   const enabled=data.plugins.filter(p=>p.enabled&&p.id!==FILENAMES);
   const filenames=data.plugins.find(p=>p.id===FILENAMES);
-  const available=data.plugins.filter(p=>!p.enabled&&p.id!==FILENAMES);
+  const available=[...(filenames&&!filenames.enabled?[filenames]:[]),...data.plugins.filter(p=>!p.enabled&&p.id!==FILENAMES)];
   const order=ids=>run(async()=>{await api('libraries/'+lib.id+'/plugins/order','PUT',{plugins:ids});await load();},'Order saved.');
-  const toggle=(p,on,matchMode=p.remote?'off':undefined)=>run(async()=>{
-    if(!on&&p.remote&&!confirm('Disable '+p.name+' and clear its local reference catalog for this library?'))return;
-    await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on,matchMode});await load();},on?p.name+' enabled.':p.name+' disabled.');
+  const toggle=async(p,on)=>{
+    if(!on&&p.remote&&!await ask({title:'Disable '+p.name+' for '+lib.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
+    run(async()=>{await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on,matchMode:p.remote?'off':undefined});await load();},on?p.name+' enabled.':p.name+' disabled.');
+  };
   const move=(index,step)=>{const ids=enabled.map(p=>p.id);const [item]=ids.splice(index,1);ids.splice(index+step,0,item);order(ids);};
   const owners=[...enabled.filter(p=>p.matches),...(filenames?.enabled?[filenames]:[])];
+  const configured=configuring&&data.plugins.find(p=>p.id===configuring);
+  const configure=p=>{report('');setConfiguring(p.id);};
+  const rows=[...enabled,...(filenames?.enabled?[filenames]:[])];
   return <>
     {switching&&<SwitchToApi lib={lib} plugin={switching} plugins={data.plugins} busy={busy} notice={notice}
       close={()=>setSwitching(null)} submit={body=>run(async()=>{
         await api('libraries/'+lib.id+'/plugins/'+encodeURIComponent(switching.id)+'/switch-to-api','POST',body);
         setSwitching(null);await load();
       },'Switched to API. Matching runs in the background.')}/>}
-    <section className="group"><h2>Sources in order of priority</h2>
-      <p className="hint">Higher-priority sources can replace metadata from lower-priority sources. Locked videos and videos owned by an API key require review.</p>
-      {enabled.length||filenames?.enabled?<ul className="cards">
-        {enabled.map((p,i)=><li key={p.id}><div className="card-main"><strong>{i+1}. {p.name}</strong>
-          {!p.matches&&<Badge>Reference only</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}{!p.supported&&<Badge tone="warn">Profile not supported</Badge>}
-          <small>{plural(p.ownedVideos,'video','videos')} owned</small>
-          {p.remote?<><MatchingMode label="File matching" value={p.matchMode} available={p.matchingModes} onChange={mode=>toggle(p,true,mode)}/>
-            <a href={'#plugins/'+encodeURIComponent(p.id)}>Manage source and sync collections</a></>:
-          <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details>}</div>
-          <div className="actions">
-            {!p.remote&&<Button icon="next" label="Switch to API…" onClick={()=>{report('');setSwitching(p);}}/>}
-            <Action type="button" icon="back" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
-            <Action type="button" icon="next" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
-            <Button icon="power" label="Disable" onClick={()=>toggle(p,false)}/></div></li>)}
-        {filenames?.enabled&&<li><div className="card-main"><strong>{enabled.length+1}. {filenames.name}</strong><Badge>Built in · always last</Badge>
-          <small>{plural(filenames.ownedVideos,'video','videos')} owned. Waits until the sources above have answered for each file.</small></div>
-          <div className="actions"><Button icon="power" label="Disable" onClick={()=>toggle(filenames,false)}/></div></li>}
+    {configured&&<Configure lib={lib} state={state} plugin={configured} api={api} run={run} report={report} reload={load} busy={busy} notice={notice}
+      close={()=>setConfiguring(null)} switchToApi={()=>{setConfiguring(null);setSwitching(configured);}}/>}
+    <Section title="Sources in order of priority" hint="Higher-priority sources can replace metadata from lower-priority sources. Locked videos and videos owned by an API key require review.">
+      {rows.length?<ul className="cards priority-list">
+        {rows.map((p,i)=>{
+          const last=p.id===FILENAMES;
+          return <li key={p.id}><div className="card-main"><strong>{i+1}. {p.name}</strong>
+            {last&&<Badge>Built in · always last</Badge>}
+            {!p.matches&&<Badge>Reference only</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}{!p.supported&&<Badge tone="warn">Profile not supported</Badge>}
+            <small>{[plural(p.ownedVideos,'video','videos')+' owned',p.remote&&p.matches&&'File matching: '+modeName(p.matchMode),
+              last&&enabled.length>0&&'Waits until the sources above have answered for each file'].filter(Boolean).join(' · ')}</small></div>
+            <div className="actions">
+              {!last&&enabled.length>1&&<><Action type="button" icon="up" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
+                <Action type="button" icon="down" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/></>}
+              <Button icon="settings" label="Configure" aria-label={'Configure '+p.name} onClick={()=>configure(p)}/>
+              <Button icon="power" label="Disable" aria-label={'Disable '+p.name} onClick={()=>toggle(p,false)}/></div></li>;
+        })}
       </ul>:<p className="empty">No source is enabled. You can still assign files in the editor.</p>}
-    </section>
-    {filenames&&<section className="group"><h2>{filenames.name}</h2>
-      <p className="hint">Creates a video for every file that no other source recognizes, from its folder and file names. It writes standard fields only and suits every profile.</p>
-      <FileNameSettings key={JSON.stringify(filenames.settings)+filenames.enabled} lib={lib} state={state} plugin={filenames} api={api} run={run} reload={load}/>
-    </section>}
-    <section className="group"><h2>Available sources</h2><p><a href="#plugins">Connect an API source</a> or <a href="#plugins/packages">install a plugin</a></p>
+    </Section>
+    <Section title="Sources you can add" className="addable">
       {available.length?<ul className="cards">{available.map(p=><li key={p.id}><div className="card-main"><strong>{p.name}</strong>
-        {!p.matches&&<Badge>Reference only</Badge>}{!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}</div>
-        <div className="actions"><Button icon="add" label={p.remote?'Enable as reference':'Enable'} disabled={!p.supported} onClick={()=>toggle(p,true)}/></div></li>)}</ul>:
+        {p.id===FILENAMES&&<Badge>Built in</Badge>}
+        {!p.matches&&<Badge>Reference only</Badge>}{!p.supported&&<Badge tone="warn">Does not support the profile {lib.profileId}</Badge>}{!p.running&&<Badge tone="warn">Not running</Badge>}
+        {p.id===FILENAMES&&<small>Creates videos from folder and file names for files no other source recognizes.</small>}</div>
+        <div className="actions">{p.id===FILENAMES?<Button icon="add" label="Enable…" aria-label={'Enable '+p.name+'…'} onClick={()=>configure(p)}/>:
+          <Button icon="add" label={p.remote?'Enable as reference':'Enable'} aria-label={(p.remote?'Enable as reference ':'Enable ')+p.name} disabled={!p.supported} onClick={()=>toggle(p,true)}/>}</div></li>)}</ul>:
         <p className="empty">All available sources are enabled.</p>}
-    </section>
-    <section className="group"><h2>Videos without an owner</h2>
-      <p>{plural(data.unowned,'video has','videos have')} no owner{data.locked>0&&<> · {plural(data.locked,'video is','videos are')} locked</>}.
-        Videos lose their owner when their source is removed or their API key is disabled. Any source except the file name plugin takes them over when it recognizes them.</p>
+      <p className="hint"><a href="#plugins">Connect an API source</a> or <a href="#plugins/catalog">install a plugin</a> to add more.</p>
+    </Section>
+    {(data.unowned>0||data.handovers.length>0)&&<Section title="Videos without an owner"
+      hint="Videos lose their owner when their source is removed or their API key is disabled. Any source except the file name plugin takes them over when it recognizes them.">
+      <p>{plural(data.unowned,'video has','videos have')} no owner{data.locked>0&&<> · {plural(data.locked,'video is','videos are')} locked</>}.</p>
       {data.handovers.length>0&&<ul className="plain-list">{data.handovers.map(h=><li key={h.plugin+h.state}>{plural(h.n,'video','videos')} handed to {data.plugins.find(p=>p.id===h.plugin)?.name||h.plugin}: {h.state==='none'?'not recognized, left as they are':'waiting for the source'}</li>)}</ul>}
-      {data.unowned>0&&owners.length>0&&<form onSubmit={onSubmit(form=>run(async()=>{
+      {data.unowned>0&&owners.length>0&&<form className="handover" onSubmit={onSubmit(form=>run(async()=>{
         const result=await api('libraries/'+lib.id+'/handover','POST',{plugin:form.get('plugin'),unowned:true});await load();
         report(plural(result.count,'video was','videos were')+' handed over. The source replaces their metadata with its next result.');
       },''))}>
         <label>Hand all videos without an owner to<select name="plugin">{owners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <Button icon="next" label="Hand over"/></form>}
-    </section>
+    </Section>}
   </>;
 }

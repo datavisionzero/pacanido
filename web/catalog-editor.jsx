@@ -1,6 +1,6 @@
 import {ReferencePanel} from './catalog-references.jsx';
 import React,{useEffect,useRef,useState} from 'react';
-import {Badge,Button,Glyph} from './actions.jsx';
+import {Badge,Button,Glyph,ask} from './actions.jsx';
 import {request,flash,catalogHash,leaveEditor,schemas,linkKinds,roles,kinds,documented,toInput,fromInput,fileName,plural} from './catalog-model.jsx';
 import {Field,RecordPicker,Credits,Thumb,useLeaveGuard} from './catalog-controls.jsx';
 import {Missing} from './catalog-video.jsx';
@@ -94,7 +94,7 @@ export function VideoEditor({lib,id,fileId}){
   const others=defs('profile').filter(def=>!documented(profile,'videos',def.key));
 
   function exit(){leaving.current=true;leaveEditor(returnTo);}
-  function cancel(){if(!dirty||confirm('Discard your changes to this video?'))exit();}
+  async function cancel(){if(!dirty||await ask({title:'Discard your changes to this video?',confirm:'Discard changes',danger:true}))exit();}
   async function save(event,force=false){
     event?.preventDefault();
     // Like the disabled Save button: an unchanged form is not saved, which would lock the video and bump its revision.
@@ -139,7 +139,7 @@ export function VideoEditor({lib,id,fileId}){
     </header>
     <nav className="section-jump" aria-label="Form sections">{sections.map(([target,name])=><button key={target} type="button" onClick={()=>jump(target)}>{name}</button>)}</nav>
     {conflict&&<div className="callout conflict" role="alert"><p><strong>The video changed while you were editing.</strong> Someone else, or a plugin, saved a newer version. Your changes are not saved yet.</p>
-      <div className="actions"><Button type="button" icon="scan" label="Load the newer version" onClick={()=>{if(confirm('Discard your changes and load the newer version?'))setGeneration(g=>g+1);}}/>
+      <div className="actions"><Button type="button" icon="scan" label="Load the newer version" onClick={async()=>{if(await ask({title:'Load the newer version?',body:'Your changes are discarded.',confirm:'Discard and load',danger:true}))setGeneration(g=>g+1);}}/>
         <Button type="button" icon="save" label="Save mine anyway" onClick={()=>save(null,true)}/></div></div>}
     {problem&&<p className="notice error" role="alert">{problem}</p>}
 

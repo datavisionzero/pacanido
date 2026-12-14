@@ -1,4 +1,5 @@
-import {Badge,Button,formatDate} from './actions.jsx';
+import {Badge,Button,Section,formatDate,ask} from './actions.jsx';
+import {LibraryAccess} from './access.jsx';
 import React,{useState} from 'react';
 
 function IssuedKey({token}){
@@ -27,25 +28,31 @@ export function NewProvider({state,api,run}){
   </form>;
 }
 
-export function Provider({provider,section,api,run}){
+/** One page for an API key: its facts, library access, key replacement and status. */
+export function Provider({provider,state,api,run,saveGrant}){
   const [issued,setIssued]=useState(null);
   const path='providers/'+provider.id;
-  if(section==='keys')return <>
-    <dl className="facts">
-      <div><dt>Key ID</dt><dd><code>{provider.keyId}</code></dd></div>
-      <div><dt>Last used</dt><dd>{provider.lastUsed?formatDate(provider.lastUsed):'Never'}</dd></div>
-    </dl>
-    {issued&&<IssuedKey token={issued.token}/>}
-    <section className="group danger-zone"><h2>Replace key</h2><p>The current key stops working immediately. Update the script or agent with the new key afterwards.</p>
-      <Button danger icon="key" label="Replace key…" onClick={()=>{
-        if(confirm('Replace the current key for '+provider.name+'?'))run(async()=>setIssued(await api(path+'/rotate','POST')),'Key replaced.');
-      }}/></section>
-  </>;
   return <>
-    <dl className="facts"><div><dt>Status</dt><dd>{provider.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>}</dd></div></dl>
-    <section className="group"><h2>{provider.active?'Disable API key':'Enable API key'}</h2>
-      <p>{provider.active?'Requests with this key are rejected while it is disabled. Its videos keep their metadata but lose their owner, so plugins can take them over.':'Enabling restores the access granted in each library. Videos it owned before stay without owner until it takes them over again.'}</p>
-      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={()=>{if(!provider.active||confirm('Disable '+provider.name+'? Its videos lose their owner.'))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
-    </section>
+    <Section title="Key">
+      <dl className="facts">
+        <div><dt>Status</dt><dd>{provider.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>}</dd></div>
+        <div><dt>Key ID</dt><dd><code>{provider.keyId}</code></dd></div>
+        <div><dt>Last used</dt><dd>{provider.lastUsed?formatDate(provider.lastUsed):'Never'}</dd></div>
+      </dl>
+    </Section>
+    <Section title="Library access" hint="Read lets the key read metadata. Read and write lets it create videos and assign discovered files.">
+      <LibraryAccess kind="provider" account={provider.id} state={state} grants={state.grants}
+        save={(library,level)=>saveGrant(library,'provider',provider.id,level)}/>
+    </Section>
+    <Section title={provider.active?'Disable API key':'Enable API key'}
+      hint={provider.active?'Requests with this key are rejected while it is disabled. Its videos keep their metadata but lose their owner, so plugins can take them over.':'Enabling restores the access granted in each library. Videos it owned before stay without owner until it takes them over again.'}>
+      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={async()=>{if(!provider.active||await ask({title:'Disable '+provider.name+'?',body:'Requests with this key are rejected and its videos lose their owner.',confirm:'Disable API key',danger:true}))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
+    </Section>
+    <Section danger title="Replace key" hint="The current key stops working immediately. Update the script or agent with the new key afterwards.">
+      {issued&&<IssuedKey token={issued.token}/>}
+      <Button danger icon="key" label="Replace key…" onClick={async()=>{
+        if(await ask({title:'Replace the key of '+provider.name+'?',body:'The current key stops working immediately.',confirm:'Replace key',danger:true}))run(async()=>setIssued(await api(path+'/rotate','POST')),'Key replaced.');
+      }}/>
+    </Section>
   </>;
 }

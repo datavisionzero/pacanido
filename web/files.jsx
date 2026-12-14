@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Action,Badge,Button,Glyph,formatDate} from './actions.jsx';
+import {Action,Badge,Button,Glyph,ask,formatDate} from './actions.jsx';
 
 const count=value=>Number(value||0).toLocaleString();
 const statuses=[['all','All files'],['available','Available'],['unassigned','Unassigned'],['missing','Missing'],['errors','Processing errors']];
@@ -70,7 +70,7 @@ function FileDetails({file,library,close,api,changed}){
     {file.videoId&&<section className="group"><h3>Video</h3>
       <p className="hint">A locked video keeps manual corrections: plugins and API keys change it only when they state the lock explicitly. Releasing this version makes the file unassigned, so the plugins match it again.</p>
       <div className="actions"><Button type="button" icon="key" disabled={working} label={file.videoLocked?'Unlock video':'Lock video'} onClick={()=>act(()=>api('libraries/'+library+'/videos/'+file.videoId+'/lock','PUT',{locked:!file.videoLocked}),file.videoLocked?'Video unlocked.':'Video locked.')}/>
-        <Button type="button" icon="close" disabled={working} label="Release this version" onClick={()=>{if(confirm('Release '+filename+' from its video?'))act(()=>api('libraries/'+library+'/files/'+file.id+'/video','DELETE'),'Version released.');}}/></div>
+        <Button type="button" icon="close" disabled={working} label="Release this version" onClick={async()=>{if(await ask({title:'Release this version?',body:filename+' is released from its video and becomes an unassigned file.',confirm:'Release version',danger:true}))act(()=>api('libraries/'+library+'/files/'+file.id+'/video','DELETE'),'Version released.');}}/></div>
     </section>}
     {[['Analysis',file.analysisError],['OSHash',file.hashError],['SHA-256',file.shaError]].filter(([,error])=>error).map(([label,error])=><p key={label} className="callout" role="alert"><strong>{label} error:</strong> {error}</p>)}
   </FileDrawer>;

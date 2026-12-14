@@ -10,7 +10,7 @@ aside :is(a, button):hover { background: var(--surface); color: var(--text) }
 aside nav [aria-current] { background: var(--selected); color: var(--accent); font-weight: 650 }
 aside svg { width: 20px; height: 20px; flex: none }
 .mobile-path, aside .menu-toggle { display: none }
-main { width: 100%; max-width: 72rem; padding: clamp(2rem, 4vw, 4rem); padding-top: 1.25rem; outline: none; overflow-wrap: anywhere }
+main { --gutter: clamp(2rem, 4vw, 4rem); width: 100%; max-width: calc(56rem + 2 * var(--gutter)); padding: var(--gutter); padding-top: 1.25rem; outline: none; overflow-wrap: anywhere }
 
 /* Page structure */
 .shell main h1 { font-size: clamp(2rem, 3.2vw, 2.875rem); line-height: 1.1 }
@@ -23,7 +23,15 @@ main { width: 100%; max-width: 72rem; padding: clamp(2rem, 4vw, 4rem); padding-t
 .back svg { width: 1rem; height: 1rem }
 .back:hover { color: var(--text) }
 main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
-.stack { display: grid; gap: 1.75rem; max-width: 44rem }
+.notice.status { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem }
+.notice.status > span { padding-block: .1rem; min-width: 0 }
+.notice-close { flex: none; width: 28px; height: 28px; min-height: 0; padding: 0; margin: -.1rem -.35rem -.1rem 0; border: 0; color: inherit }
+.notice-close svg { width: 1rem; height: 1rem }
+/* On a page the message floats above the content, so it shows wherever the page is scrolled. */
+.shell main .notice.status:not(:empty):not(dialog *) { position: fixed; z-index: 3; bottom: 1.25rem; left: calc(clamp(200px, 20vw, 250px) + var(--gutter)); width: min(32rem, calc(100vw - clamp(200px, 20vw, 250px) - 2 * var(--gutter))); margin: 0; box-shadow: 0 10px 28px rgb(0 0 0 / 50%); pointer-events: none }
+.shell main .notice.status:not(dialog *) .notice-close { pointer-events: auto }
+.stack { display: grid; gap: 1.5rem }
+.stack > p, .group > p { max-width: 46rem }
 .stack > * { margin: 0 }
 .group > :last-child, .stack form > :last-child { margin-bottom: 0 }
 .hint, .steps { color: var(--muted) }
@@ -31,7 +39,19 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .empty { color: var(--muted) }
 .empty-page { max-width: 36rem }
 .callout { padding: .7rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: .9rem }
-.danger-zone { padding: 1rem 1.1rem; border: 1px solid #6b4a46; border-radius: 8px }
+.group { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--line); border-radius: 10px; min-width: 0 }
+.group > .heading { margin-bottom: .6rem }
+.group > .heading :is(h2, h3) { margin: 0 }
+.group > .heading .actions { margin: 0 }
+.group > .hint { font-size: .9rem }
+.group > .facts > div:last-child { border-bottom: 0; padding-bottom: 0 }
+.group > .facts > div:first-child { padding-top: 0 }
+.group .group { padding: 0; border: 0; border-radius: 0 }
+.group + .hint, .group > form + form { margin-top: 1rem }
+.editor .group { padding: 1rem }
+.editor .group :is(h2, h3) { font-size: 1rem }
+.danger-zone { border-color: #6b4a46 }
+.stack > fieldset.stack { max-width: none }
 .danger-zone h2, .danger-zone h3 { color: var(--danger) }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
@@ -45,6 +65,21 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 
 /* Metadata sources */
 .suggestion-count { margin-left: .4rem; padding: 0 .45rem; border-radius: 1rem; font-size: .8rem; color: var(--accent); background: var(--accent-soft) }
+/* Metadata source and plugin pages: new rules go directly below this line. */
+aside nav .suggestion-count, .catalog-nav .suggestion-count { margin-left: auto }
+.add-source ul { width: min(22rem, calc(100vw - 2rem)) }
+.add-source li > a, .add-source li > button { display: flex; align-items: flex-start; justify-content: flex-start; gap: .65rem; width: 100%; min-height: 44px; padding: .55rem .65rem; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; text-decoration: none; white-space: normal; cursor: pointer }
+.add-source li > a:hover, .add-source li > button:hover { background: var(--selected); color: var(--accent) }
+.add-source li > * > span { flex: 1 }
+.add-source li svg { flex: none; width: 18px; height: 18px; margin-top: .1rem; color: var(--muted) }
+.add-source li small { display: block; margin-top: .1rem; color: var(--muted); font-size: .82rem; font-weight: 400 }
+.group > .stats.source-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: .5rem; padding-block: 0; border-bottom: 0 }
+.source-description { margin: 0; color: var(--muted) }
+.library-catalog { display: grid; gap: .75rem; margin-top: .5rem; padding-top: 1rem; border-top: 1px solid var(--line) }
+.library-catalog h3, .library-catalog > .hint { margin: 0 }
+@media (max-width: 560px) {
+  .group > .stats.source-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
 .source-list .card-main { flex: 1 1 14rem }
 .plugin-updates { flex-basis: 100%; display: grid; gap: .65rem }
 .plugin-updates .actions { justify-content: space-between }
@@ -78,6 +113,37 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .stats dt { color: var(--muted); font-size: .875rem }
 .stats dd { margin: .2rem 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.2 }
 .stats dd small { font-size: .95rem; font-weight: 500; letter-spacing: 0 }
+
+/* Library pages: new rules go directly below this line. */
+.group > .stats { padding-block: .25rem 0; border-bottom: 0 }
+.attention .cards > li { justify-content: space-between }
+.attention .card-main { display: block; flex: 1 1 20rem }
+.attention .links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; font-size: .95rem }
+.priority-list .card-main, .addable .card-main { flex: 1 1 16rem }
+.priority-list .actions, .addable .actions { margin: 0 }
+.addable > .hint:last-child { margin: .9rem 0 0 }
+.group > .facts.library-id { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line) }
+.directory th small .folder { display: inline-block; max-width: 100%; overflow-wrap: anywhere }
+.directory th small .folder + .folder::before { content: '·'; padding-inline: .4rem }
+.preview { margin-bottom: 1rem }
+.preview > .hint { margin: 0 0 .5rem; font-size: .9rem }
+.file-table.preview-table thead th { padding-inline: .6rem }
+.file-table.preview-table thead th:first-child { width: 34% }
+.file-table.preview-table thead th:nth-child(2) { width: 24% }
+.file-table.preview-table thead th:nth-child(3) { width: 18% }
+.file-table.preview-table thead th:nth-child(4) { width: 13% }
+.file-table.preview-table thead th:last-child { width: 11% }
+.file-table.preview-table tbody :is(th, td) { padding: .75rem .6rem; font-size: .85rem }
+.file-table.preview-table tbody th { font-size: .82rem }
+@media (max-width: 700px) {
+  .file-table.preview-table tbody :is(th, td) { padding: 0 }
+  .file-table.preview-table td:empty { display: none }
+}
+@media (max-width: 480px) {
+  .priority-list .actions { flex: 1 1 100%; justify-content: flex-end; gap: .4rem }
+  .priority-list .button { padding-inline: .75rem }
+  .priority-list .button svg { display: none }
+}
 .qr { margin: 0; display: grid; justify-items: start; gap: .5rem }
 .qr svg { border-radius: 6px }
 .qr figcaption { color: var(--muted); font-size: .875rem }
@@ -143,6 +209,27 @@ fieldset:disabled :is(input, select, textarea) { opacity: .7 }
 .segmented input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: -3px }
 .editor .access-row { grid-template-columns: 1fr }
 .editor .segmented { grid-column: 1; grid-row: auto; justify-self: start }
+
+/* Users, API keys and system pages: new rules go directly below this line. */
+.status-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem }
+.no-access { color: var(--warn); font-weight: 600 }
+.group > .access-list { margin-top: .25rem }
+.group > .access-list > .access-row:last-child { border-bottom: 0; padding-bottom: 0 }
+.group > .key { margin-top: 0 }
+.connect-ways { display: grid }
+.connect-way { display: grid; grid-template-columns: 1fr minmax(12rem, auto); gap: .5rem 1.5rem; align-items: start; padding: 1rem 0; border-bottom: 1px solid var(--line) }
+.connect-way:first-child { padding-top: .25rem }
+.connect-way:last-child { border-bottom: 0; padding-bottom: 0 }
+.connect-way h3 { margin: 0 0 .25rem; font-size: 1rem }
+.connect-way p { margin: 0; color: var(--muted); font-size: .92rem; max-width: 34rem }
+.connect-way > :nth-child(2) { justify-self: end }
+.connect-way .phone-pairing { display: grid; justify-items: end; gap: .5rem }
+.connect-way .phone-pairing p:empty { display: none }
+.connect-way .qr figcaption code { font-size: .8rem; word-break: break-all }
+@media (max-width: 700px) {
+  .connect-way { grid-template-columns: 1fr }
+  .connect-way > :nth-child(2), .connect-way .phone-pairing { justify-self: start; justify-items: start }
+}
 
 /* Tables */
 .files-stack { max-width: 76rem }
@@ -253,7 +340,7 @@ button.file-preview-start:hover { background: var(--raised); border-color: var(-
   .file-pagination .button svg { width: 16px }
   .file-drawer .file-facts > div { grid-template-columns: 7rem 1fr }
 }
-.directory { min-width: 0; max-width: 60rem }
+.directory { min-width: 0 }
 .directory table { width: 100%; border-collapse: collapse; text-align: left }
 .directory th, .directory td { padding: .85rem 1rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: middle }
 .directory thead th { background: var(--surface); color: var(--muted); font-size: .85rem; font-weight: 550 }
@@ -309,7 +396,9 @@ button.demo-console:not(:disabled):hover { background: transparent; color: white
   aside[data-open="false"] #menu { display: none }
   #menu { gap: .5rem; padding: .5rem 0 1rem }
   aside footer { margin-top: .75rem }
-  main { padding: 1.5rem 1rem }
+  main { --gutter: 1rem; padding: 1.5rem 1rem }
+  .shell main .notice.status:not(:empty):not(dialog *) { left: 1rem; width: calc(100vw - 2rem) }
+  .group { padding: .9rem 1rem 1rem }
   h1 { font-size: 1.6rem }
   .directory thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .directory tbody, .directory table { display: block }

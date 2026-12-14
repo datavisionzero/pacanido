@@ -146,8 +146,8 @@ with sync_playwright() as playwright:
     page.get_by_label("Title").fill("   ")
     page.get_by_role("button", name="Save changes").click()
     expect(page.locator(".field.invalid")).to_have_count(1)
-    page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Cancel").click()
+    page.get_by_role("button", name="Discard changes").click()
     expect(page.get_by_role("link", name="Edit metadata")).to_be_visible()
 
     # Several videos change at once: select them, add a new studio and lock them.

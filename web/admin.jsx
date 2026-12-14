@@ -2,24 +2,22 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {UserAccount} from './user.jsx';
 import {Directory} from './directory.jsx';
-import {Button,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
+import {Button,ConfirmHost,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
 import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
-import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
-import {Setup,AccessList,Overview} from './library.jsx';
-import {Catalog,CatalogNav} from './catalog.jsx';
-import {Plugins,pluginSections} from './plugins.jsx';
+import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-settings.jsx';
+import {Processing,Server,Demo,systemSections,systemRedirects,processingLabel} from './system.jsx';
+import {Setup,AccessList,Overview,librarySections,libraryRedirects} from './library.jsx';
+import {Catalog,CatalogNav,suggestionsChanged} from './catalog.jsx';
+import {Plugins,pluginSections,sourceTabs,suggestionsHash} from './plugins.jsx';
+import {ProfileCatalog} from './profiles.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
-import {LibraryProfile} from './profiles.jsx';
 
 const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
-const sections={
-  libraries:{overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
-  users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
-  providers:{overview:'Overview',keys:'Key'},
-  plugins:pluginSections,
-  system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
-};
+// Each area defines its own sections next to the components that render them.
+const sections={libraries:librarySections,plugins:pluginSections,system:systemSections};
+// Users and API keys are one view each; their former tabs lead there.
+const formerTabs={users:['details','permissions','recovery'],providers:['overview','keys']};
 const detailPages=new Set(['libraries','providers']);
 async function api(path,method='GET',body,keepalive=false) {
   const r=await fetch('/admin/'+path,{method,headers:{'Content-Type':'application/json','X-Pacanido-Request':'admin'},body:JSON.stringify(body),keepalive});
@@ -31,7 +29,7 @@ const icons={
   libraries:'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
   catalog:'M3 5h18v14H3z M7 5v14 M17 5v14 M3 9.5h4 M3 14.5h4 M17 9.5h4 M17 14.5h4',
   users:'M16 20v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a4 4 0 0 1 0 7m1 3c2 0 3 2 3 4v2',
-  providers:'M8 3v5m8-5v5M5 8h14v2a7 7 0 0 1-14 0z M12 17v5',
+  providers:'M14 4a5 5 0 1 1-2 9l-6 6H3v-3l7-7a5 5 0 0 1 4-5zM16 7h.01',
   plugins:'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
   system:'M3 6h8m5 0h5M3 17h3m5 0h10 M15 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   player:'M6 3l14 9-14 9z',logout:'M10 3H4v18h6m4-14 5 5-5 5m-6-5h11'
@@ -69,14 +67,19 @@ function resolve(route,state){
     try{return {page,id,entity,valid:true,view:'page',query,catalogPath:[child,...extra].filter(Boolean).map(decodeURIComponent)};}catch{return none;}
   }
   if(!Object.hasOwn(pages,page)||extra.length)return none;
+  if(page==='system'&&Object.hasOwn(systemRedirects,id)&&!child)return {page,valid:true,redirect:'#system/'+systemRedirects[id]};
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
   if(page==='plugins'){
     if(state.readOnly)return none;
-    const tab=id||'installed';
-    if(child)return none;
-    if(Object.hasOwn(sections.plugins,tab))return {page,tab,valid:true,view:'page'};
+    if(!id)return {page,tab:'sources',valid:true,view:'page'};
+    // Former sections: installed sources and plugins share one list, suggestions live in the catalog, profiles under System.
+    const moved={installed:'#plugins',packages:'#plugins',profiles:'#system/profiles',
+      suggestions:suggestionsHash((state.libraries.find(l=>l.id===catalogLibrary)||state.libraries[0])?.id)}[id];
+    if(moved)return child?none:{page,valid:true,redirect:moved};
+    if(id==='catalog')return child?none:{page,tab:'catalog',valid:true,view:'page'};
+    if(child&&!Object.hasOwn(sourceTabs,child))return none;
     // A malformed escape such as #plugins/% would otherwise throw during render.
-    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),valid:true,view:'page'};}catch{return none;}
+    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),sourceTab:child||'overview',valid:true,view:'page'};}catch{return none;}
   }
   if(state.readOnly&&(id==='new'||child==='setup'))return none;
   const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
@@ -85,6 +88,11 @@ function resolve(route,state){
   const entity=state[page].find(row=>row.id===id);
   if(!entity)return none;
   if(page==='libraries'&&child==='setup')return {page,id,entity,tab:'setup',valid:true,view:'list',drawer:'setup'};
+  if(Object.hasOwn(formerTabs,page)){
+    if(!child)return page==='providers'?{page,id,entity,valid:true,view:'page'}:{page,id,entity,valid:true,view:'list',drawer:'edit'};
+    return formerTabs[page].includes(child)?{page,valid:true,redirect:'#'+page+'/'+id}:none;
+  }
+  if(page==='libraries'&&Object.hasOwn(libraryRedirects,child))return {page,valid:true,redirect:'#libraries/'+id+'/'+libraryRedirects[child]};
   const tab=child||Object.keys(sections[page])[0];
   if(!Object.hasOwn(sections[page],tab))return none;
   return detailPages.has(page)?{page,id,entity,tab,valid:true,view:'page'}:{page,id,entity,tab,valid:true,view:'list',drawer:'edit'};
@@ -110,7 +118,14 @@ function Console(){
   useEffect(()=>{
     fetch('/api/discovery').then(r=>r.json()).then(info=>{if(info.demo)setDemo({adminPreview:info.demoAdminPreview,...info.demo});}).catch(()=>{});
   },[]);
-  const report=(text,tone='ok')=>setNotice({text,tone});
+  const clearNotice=()=>setNotice({text:'',tone:'ok'});
+  const report=(text,tone='ok')=>setNotice({text,tone,close:text?clearNotice:undefined});
+  // A confirmation disappears by itself. An error stays until it is dismissed or the next action starts.
+  useEffect(()=>{
+    if(!notice.text||notice.tone==='error')return;
+    const timer=setTimeout(()=>setNotice(current=>current===notice?{text:'',tone:'ok'}:current),6000);
+    return ()=>clearTimeout(timer);
+  },[notice]);
   const returnTo=useRef(null);
   const lock=useRef(false), generation=useRef(0), main=useRef(null),menuButton=useRef(null);
   async function refresh(){
@@ -150,6 +165,16 @@ function Console(){
   const view=state?resolve(route,state):{page:'libraries'};
   const {page,id,entity,tab}=view;
   useEffect(()=>{if(view.redirect)location.replace(view.redirect);},[view.redirect]);
+  // Open suggestions across all libraries, shown on the Catalog item. Updated on navigation and after each decision.
+  const [openSuggestions,setOpenSuggestions]=useState(0),signedIn=!!state&&!state.readOnly;
+  useEffect(()=>{
+    if(!signedIn){setOpenSuggestions(0);return;}
+    let live=true;
+    const load=()=>api('plugins').then(data=>{if(live)setOpenSuggestions(data.suggestions||0);}).catch(()=>{});
+    load();
+    window.addEventListener(suggestionsChanged,load);
+    return ()=>{live=false;window.removeEventListener(suggestionsChanged,load);};
+  },[route,signedIn]);
   // The Catalog menu item opens the library last shown, in the catalog or under Libraries.
   if((page==='catalog'||page==='libraries')&&entity)catalogLibrary=id;
   useEffect(()=>{
@@ -158,7 +183,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?sourceTabs[view.sourceTab]+' · Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -181,6 +206,11 @@ function Console(){
       try{await api('libraries/'+id+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'});report('Access updated.');await refresh();}
       catch(e){report(e.message,'error');throw e;}
     }}/>;
+  // Access of one account to one library, saved from the account's own view.
+  async function saveGrant(library,kind,account,value){
+    try{await api('libraries/'+library+'/grants/'+kind+'/'+account,'PUT',{enabled:value!=='none',writable:value==='write'});report('Access updated.');await refresh();}
+    catch(e){report(e.message,'error');throw e;}
+  }
 
   if(loading)return <main className="signin-page" ref={main} tabIndex="-1"><p>Loading administration …</p></main>;
   if(!state&&setup){
@@ -239,36 +269,42 @@ function Console(){
       {view.empty?<p className="callout">The catalog lists the videos of a library. <a href="#libraries/new">Add a library</a> first.</p>:
         <div className="stack catalog-stack"><Catalog key={id} lib={entity} api={api} path={view.catalogPath} query={view.query} onChanged={refresh} report={report}/></div>}</>;
     if(page==='system')return <>
-      <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
-      <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
-    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} notice={notice} {...props}/>;
+      <header className="page-heading"><h1>System</h1></header>
+      <Tabs label="System sections" current={tab} items={Object.entries(systemSections).map(([slug,label])=>['#system/'+slug,slug==='processing'?processingLabel(state.errors.length):label,slug])}/><Notice notice={notice}/>
+      <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,profiles:state.readOnly?<p className="empty">Profiles are not shown in the read-only demo.</p>:<ProfileCatalog {...props} notice={notice}/>,demo:<Demo {...props}/>}[tab]}</div></>;
+    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} sourceTab={view.sourceTab} notice={notice} {...props}/>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
-      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
-        plugins:<LibraryPlugins key={id} {...props} lib={entity} notice={notice}/>,
-        access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
+      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,
+        folders:<><Folders {...props} lib={entity}/><ScanSettings {...props} lib={entity}/></>,
+        metadata:<><LibraryPlugins key={id} {...props} lib={entity} notice={notice}/><LibraryProfile {...props} lib={entity}/></>,
+        access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
     return <>
       <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>API keys</a><h1>{entity.name}</h1></header>
-      {tabsFor('#providers/'+id,tab)}<Notice notice={notice}/>
-      <div className="stack"><Provider {...props} provider={entity} section={tab}/></div></>;
+      <Notice notice={notice}/>
+      <div className="stack"><Provider {...props} provider={entity} saveGrant={saveGrant}/></div></>;
   }
   function drawer(){
     const close=()=>{location.hash=page;};
     if(view.drawer==='create')return <Drawer title={createTitle} busy={busy} close={close} notice={notice}>
       {page==='libraries'?<Setup api={api} profiles={state.profiles} create={(name,folder,profileId)=>run(async()=>{
-        const res=await api('libraries','POST',{name,folders:[folder],profileId});await refresh();location.hash='libraries/'+res.id+'/setup';
+        const res=await api('libraries','POST',{name,folders:[folder],profileId});
+        // Administrators need a grant to play a library too, so the one setting it up can read it right away.
+        await api('libraries/'+res.id+'/grants/user/'+state.account,'PUT',{enabled:true,writable:false}).catch(()=>{});
+        await refresh();location.hash='libraries/'+res.id+'/setup';
       },'')} mediaRoot={state.mediaRoot}/>:
       page==='users'?<form onSubmit={submit(async data=>{
         await api('users','POST',data);if(location.hash==='#users/new')location.hash='users';
       },'')}><Fields password/><Button primary icon="add" label="Create account"/></form>:
       <NewProvider {...props}/>}</Drawer>;
     if(view.drawer==='setup')return <Drawer title={entity.name} busy={busy} close={close} notice={notice}>
-      <p className="steps">Step 3 of 3 · Choose who can use this library</p>{access}
+      <p className="steps">Step 3 of 3 · Choose who can use this library</p>
+      <p className="hint">Administrators also need access to play a library, so your account can already read this one.</p>{access}
       <div className="actions"><Button primary icon="save" label="Finish setup" href={'#libraries/'+id}/></div></Drawer>;
-    return <Drawer title={entity.name} busy={busy} close={close} notice={notice} tabs={tabsFor('#users/'+id,tab)}>
-      <fieldset disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
+    return <Drawer title={entity.name} busy={busy} close={close} notice={notice}>
+      <fieldset className="stack" disabled={state.readOnly}><UserAccount {...props} user={entity} saveGrant={saveGrant}/></fieldset></Drawer>;
   }
   const inCatalog=page==='catalog'&&!!view.catalogPath;
   const catalogHref=lastCatalog.current?.id===catalogLibrary&&state.libraries.some(l=>l.id===catalogLibrary)
@@ -280,11 +316,14 @@ function Console(){
       {inCatalog&&!showMain?<CatalogNav lib={id} path={view.catalogPath} onMain={()=>switchNavigation(true)}/>:
       <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
         key==='catalog'&&inCatalog?<button key={key} className="quiet" type="button" aria-current="location" onClick={()=>switchNavigation(false)}><Icon name={key}/>{label}</button>:
-        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>}
+        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}
+          aria-describedby={key==='catalog'&&openSuggestions>0?'open-suggestions':undefined}><Icon name={key}/>{label}
+          {key==='catalog'&&openSuggestions>0&&<><span className="suggestion-count" aria-hidden="true">{openSuggestions}</span>
+            <span id="open-suggestions" hidden>{openSuggestions===1?'1 open suggestion':openSuggestions+' open suggestions'}</span></>}</a>)}</nav>}
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
     <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
       <fieldset disabled={busy}>{view.view==='page'?<fieldset disabled={state.readOnly}>{pageContent()}</fieldset>:<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}
-        {view.drawer&&drawer()}</fieldset>}</main></div>;
+        {view.drawer&&drawer()}</fieldset>}</main><ConfirmHost/></div>;
 }
 createRoot(document.getElementById('root')).render(<Console/>);

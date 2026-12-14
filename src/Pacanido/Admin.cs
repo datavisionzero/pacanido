@@ -53,6 +53,8 @@ static class Admin
             return new
             {
                 readOnly,
+                // The signed-in account, so that the console can tell the administrator's own row apart.
+                account = user,
                 libraries = db.Rows("""
                     SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,l.profile AS profileId,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,
                     (SELECT count(*) FROM videos WHERE library=l.id AND owner IS NULL) AS unowned,(SELECT count(*) FROM libraryPlugins WHERE library=l.id) AS pluginCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
