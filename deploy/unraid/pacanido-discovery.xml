@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>pacanido-discovery</Name>
+  <Repository>ghcr.io/datavisionzero/pacanido:next</Repository>
+  <Registry>https://github.com/datavisionzero/pacanido/pkgs/container/pacanido</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/datavisionzero/pacanido/issues</Support>
+  <Project>https://github.com/datavisionzero/pacanido</Project>
+  <Overview>Announces the pacanido server on the LAN (DNS-SD), so Android TV lists it without an address. Install it next to the pacanido template. It runs in the host network, because multicast does not leave Docker's bridge network, detects the LAN address and uses the server name as label. It checks the server every ten seconds and logs why it does not announce it.</Overview>
+  <Category>MediaServer:Video Network:Other</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/datavisionzero/pacanido/main/deploy/unraid/pacanido-discovery.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/datavisionzero/pacanido/main/design/bildfenster/bildfenster-512.png</Icon>
+  <ExtraParams>--entrypoint python3 --read-only --cap-drop ALL --security-opt no-new-privileges:true --no-healthcheck</ExtraParams>
+  <PostArgs>-u /app/advertise.py</PostArgs>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>The pacanido template.</Requires>
+  <Config Name="Server port" Target="PACANIDO_DISCOVERY_PORT" Default="8080" Mode="" Description="The web UI port of the pacanido container." Type="Variable" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Server label" Target="PACANIDO_DISCOVERY_NAME" Default="" Mode="" Description="Optional. The name shown on the TV. Defaults to the server's host name." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="LAN address" Target="PACANIDO_DISCOVERY_IP" Default="" Mode="" Description="Optional. The IPv4 address to announce on. Defaults to the address of the default route." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

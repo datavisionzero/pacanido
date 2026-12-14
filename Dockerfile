@@ -25,6 +25,17 @@ ENV PACANIDO_DATA=/data PACANIDO_MEDIA=/media
 # open mode of /data, so it is writable for whichever user starts first.
 USER 1000:1000
 EXPOSE 8080
+# Store catalogs, GHCR and container managers show these. The release scripts pass version and commit.
+ARG PACANIDO_VERSION=""
+ARG PACANIDO_REVISION=""
+LABEL org.opencontainers.image.title="Pacanido" \
+      org.opencontainers.image.description="Self-hosted video catalog and Direct Play server" \
+      org.opencontainers.image.source="https://github.com/datavisionzero/pacanido" \
+      org.opencontainers.image.url="https://github.com/datavisionzero/pacanido" \
+      org.opencontainers.image.documentation="https://github.com/datavisionzero/pacanido/blob/main/docs/nas.md" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${PACANIDO_VERSION}" \
+      org.opencontainers.image.revision="${PACANIDO_REVISION}"
 # The runtime image has no curl; Python is already present for LAN discovery.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/discovery', timeout=4)"]

@@ -11,7 +11,7 @@ old=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj
 [ "$old" != "$new" ] || { echo "Already at $new"; exit 0; }
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-git ls-files -- src/Pacanido/Pacanido.csproj README.md sdk/README.md 'compose*.yaml' \
+git ls-files -- src/Pacanido/Pacanido.csproj README.md sdk/README.md 'docs/*.md' 'compose*.yaml' \
     scripts/package-pilot.sh scripts/package-arm64.sh 'tests/*.sh' .github/workflows/kotlin-sdk.yml |
 while IFS= read -r file; do
     # Match the version as a whole token: 0.1.0-rc.1 must not match inside 0.1.0-rc.10 or 10.1.0-rc.1.

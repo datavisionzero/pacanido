@@ -33,11 +33,12 @@ cleanup() {
 trap cleanup EXIT
 git archive "$revision" | tar -xf - -C "$source"
 git archive --format=tar.gz -o "$output/pacanido-developer-kit.tar.gz" "$revision" -- \
-    LICENSE README.md ACCEPTANCE.md VISION.md ROADMAP.md PLUGINS.md Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples plugins tests scripts deploy src web
+    LICENSE README.md ACCEPTANCE.md VISION.md ROADMAP.md PLUGINS.md docs Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples plugins tests scripts deploy src web
 echo "$revision" > "$output/revision.txt"
 cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
-docker build -t "$image" .
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj)
+docker build --build-arg PACANIDO_VERSION="$version" --build-arg PACANIDO_REVISION="$revision" -t "$image" .
 if [ "${1:-}" = --acceptance ]; then
     sh tests/acceptance.sh "$image"
 fi

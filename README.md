@@ -14,7 +14,7 @@ The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.
 docker compose up -d
 ```
 
-On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack (Synology Container Manager, QNAP Container Station, UGREEN Docker, Portainer) and change the media folder line to the folder with your videos, for example `/volume1/video`. If port 8080 is taken on the NAS, as by QNAP's web interface, change the first 8080 in the ports line.
+On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack and change the media folder line to the folder with your videos. [Install Pacanido on a NAS](docs/nas.md) has step-by-step guides for Synology, QNAP, UGREEN, TrueNAS, Portainer and Unraid, and describes the image tags.
 
 The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. See [Files and permissions on a NAS](#files-and-permissions-on-a-nas).
 
@@ -180,6 +180,10 @@ Plugin packages and plugin data live in the data volume and are part of its back
 [The Nginx configuration](deploy/nginx.conf) forwards requests to the Compose service on port 8080. Run the proxy on the same Docker network and set `PACANIDO_BASE_URL` to the external URL. For TLS deployments configure the certificate and key at the proxy. Set `PACANIDO_TRUSTED_PROXIES` to the proxy's address or network (comma-separated addresses or CIDR ranges) so that the server reads the client address from `X-Forwarded-For`; without it every client shares the proxy's address and sign-in throttling applies to all of them together. Only list proxies that overwrite this header, and keep the backend port unreachable from other hosts. `compose.https.yaml` sets it for the bundled Caddy proxy. Admin session cookies use the Secure flag when the base URL starts with HTTPS. A session ends after 90 days without use. The browser player keeps its session in the browser's local storage until sign-out, so reloading the page or receiving a new player version does not require signing in again. The proxy acceptance test uses HTTP and verifies seeking through a real range request after a restore.
 
 For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the HTTP Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
+
+## Store assets
+
+NAS templates and app catalogs refer to the square icon at `https://raw.githubusercontent.com/datavisionzero/pacanido/main/design/bildfenster/bildfenster-512.png` and to the templates in [`deploy/unraid`](deploy/unraid). Keep these paths stable. Release images carry OCI labels with title, description, source, license, version and commit. Publishing a release also moves `next` to it, and from 0.1.0 a stable release moves its minor line (for example `0.1`) and `latest`.
 
 ## Builds and tests
 

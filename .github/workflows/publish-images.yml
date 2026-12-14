@@ -44,5 +44,18 @@ jobs:
             refs+=("$target")
             docker image rm "$source" "$target"
           done
-          docker buildx imagetools create -t "$image:$version" "${refs[@]}"
+          # Moving tags: stable releases update the minor line and latest, prereleases update next.
+          # latest only ever points at a stable release, because the database migrates forward only.
+          tags=(-t "$image:$version")
+          if [[ "$version" == *-* ]]; then
+            tags+=(-t "$image:next")
+          else
+            tags+=(-t "$image:${version%.*}" -t "$image:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/${GH_REPO}" \
+            --annotation "index:org.opencontainers.image.description=Self-hosted video catalog and Direct Play server" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            --annotation "index:org.opencontainers.image.version=$version" \
+            "${refs[@]}"
           docker buildx imagetools inspect "$image:$version" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
