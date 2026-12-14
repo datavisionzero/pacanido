@@ -66,6 +66,20 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 /* Metadata sources */
 .suggestion-count { margin-left: .4rem; padding: 0 .45rem; border-radius: 1rem; font-size: .8rem; color: var(--accent); background: var(--accent-soft) }
 /* Metadata source and plugin pages: new rules go directly below this line. */
+aside nav .suggestion-count, .catalog-nav .suggestion-count { margin-left: auto }
+.add-source ul { width: min(22rem, calc(100vw - 2rem)) }
+.add-source li > a, .add-source li > button { display: flex; align-items: flex-start; justify-content: flex-start; gap: .65rem; width: 100%; min-height: 44px; padding: .55rem .65rem; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; text-decoration: none; white-space: normal; cursor: pointer }
+.add-source li > a:hover, .add-source li > button:hover { background: var(--selected); color: var(--accent) }
+.add-source li > * > span { flex: 1 }
+.add-source li svg { flex: none; width: 18px; height: 18px; margin-top: .1rem; color: var(--muted) }
+.add-source li small { display: block; margin-top: .1rem; color: var(--muted); font-size: .82rem; font-weight: 400 }
+.group > .stats.source-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: .5rem; padding-block: 0; border-bottom: 0 }
+.source-description { margin: 0; color: var(--muted) }
+.library-catalog { display: grid; gap: .75rem; margin-top: .5rem; padding-top: 1rem; border-top: 1px solid var(--line) }
+.library-catalog h3, .library-catalog > .hint { margin: 0 }
+@media (max-width: 560px) {
+  .group > .stats.source-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
 .source-list .card-main { flex: 1 1 14rem }
 .plugin-updates { flex-basis: 100%; display: grid; gap: .65rem }
 .plugin-updates .actions { justify-content: space-between }

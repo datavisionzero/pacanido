@@ -108,7 +108,7 @@ function SwitchToApi({lib,plugin,plugins,busy,notice,close,submit}){
   if(plugin.suggestions>0)return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
     <p>{plugin.name} has {plural(plugin.suggestions,'open suggestion','open suggestions')} in {lib.name}.
       Accept or dismiss them before switching this library.</p>
-    <div><Button primary icon="next" label="Review suggestions" href="#plugins/suggestions"/></div>
+    <div><Button primary icon="next" label="Review suggestions" href={'#catalog/'+lib.id+'/suggestions'}/></div>
   </Drawer>;
   return <Drawer title="Switch to API" busy={busy} notice={notice} close={close}>
     <p>Replace <strong>{plugin.name}</strong> in <strong>{lib.name}</strong> at the same priority.
@@ -218,7 +218,7 @@ export function LibraryPlugins({lib,state,api,run,report,busy,notice}){
         <div className="actions">{p.id===FILENAMES?<Button icon="add" label="Enable…" aria-label={'Enable '+p.name+'…'} onClick={()=>configure(p)}/>:
           <Button icon="add" label={p.remote?'Enable as reference':'Enable'} aria-label={(p.remote?'Enable as reference ':'Enable ')+p.name} disabled={!p.supported} onClick={()=>toggle(p,true)}/>}</div></li>)}</ul>:
         <p className="empty">All available sources are enabled.</p>}
-      <p className="hint"><a href="#plugins">Connect an API source</a> or <a href="#plugins/packages">install a plugin</a> to add more.</p>
+      <p className="hint"><a href="#plugins">Connect an API source</a> or <a href="#plugins/catalog">install a plugin</a> to add more.</p>
     </Section>
     {(data.unowned>0||data.handovers.length>0)&&<Section title="Videos without an owner"
       hint="Videos lose their owner when their source is removed or their API key is disabled. Any source except the file name plugin takes them over when it recognizes them.">

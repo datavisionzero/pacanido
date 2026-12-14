@@ -75,7 +75,7 @@ export function LibraryProfile({lib,state,api,run}){
     <form key={lib.profileId} className="profile-form" onSubmit={onSubmit(form=>run(()=>api('libraries/'+lib.id+'/profile','PUT',{profileId:form.get('profile')}),'Profile selected.'))}>
       <label>Metadata standard<select name="profile" defaultValue={lib.profileId}>{state.profiles.map(p=><option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
         {!profile&&<option value={lib.profileId}>{lib.profileId}</option>}</select>
-        <small>The profile can change while no record uses custom fields, coded fields or external IDs. Titles, dates, studios, tags and the other standard fields keep their meaning. <a href="#plugins/profiles">Manage profiles</a></small></label>
+        <small>The profile can change while no record uses custom fields, coded fields or external IDs. Titles, dates, studios, tags and the other standard fields keep their meaning. <a href="#system/profiles">Manage profiles</a></small></label>
       <Button icon="save" label="Save profile"/>
     </form>
   </Section>;

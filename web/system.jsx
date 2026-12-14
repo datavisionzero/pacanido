@@ -3,7 +3,7 @@ import {QRCodeSVG} from 'qrcode.react';
 import {PhonePairing,loopback} from './phone-pairing.jsx';
 import React,{useState} from 'react';
 
-export const systemSections={server:'Server',processing:'Processing',demo:'Demo mode'};
+export const systemSections={server:'Server',processing:'Processing',profiles:'Profiles',demo:'Demo mode'};
 // Old addresses of system pages and where they lead now.
 export const systemRedirects={errors:'processing'};
 
