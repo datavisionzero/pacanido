@@ -113,14 +113,17 @@ with sync_playwright() as playwright:
     expect(actions).to_have_attribute("aria-expanded", "true")
     page.keyboard.press("Escape")
     expect(actions).to_be_focused()
-    expect(link("Edit role")).to_have_count(0)
+    expect(link("Manage account")).to_have_count(0)
     actions.click()
-    link("Edit role").click()
+    link("Manage account").click()
     drawer = page.get_by_role("dialog", name="visitor")
     expect(drawer).to_be_visible()
     assert drawer.evaluate("d => d.matches(':modal')")
     assert drawer.bounding_box()["width"] == 416
-    current("Edit role")
+    # One view without tabs: role, library access, recovery, status and deletion.
+    expect(drawer.get_by_role("navigation")).to_have_count(0)
+    for name in ["Role", "Library access", "Recover account", "Deactivate account", "Delete account"]:
+        expect(drawer.get_by_role("heading", level=3, name=name, exact=True)).to_be_visible()
     assert geometry() == before
     page.keyboard.press("Escape")
     expect(actions).to_be_focused()
@@ -128,29 +131,41 @@ with sync_playwright() as playwright:
     spacing.evaluate("node => node.remove()")
 
     page.set_viewport_size({"width": 375, "height": 812})
-    page.get_by_role("row").filter(has_text="visitor").get_by_role("link", name="visitor").click()
-    current("Account")
+    visitor_row = page.get_by_role("row").filter(has_text="visitor")
+    expect(visitor_row).to_contain_text("None")
+    visitor_row.get_by_role("link", name="visitor").click()
+    # The former tabs lead to the single view.
+    visitor = page.url.split("#")[1]
+    page.goto(base + "/#" + visitor + "/permissions")
+    page.wait_for_url("**#" + visitor)
     page.reload()
     assert drawer.bounding_box()["width"] == 375
     assert no_page_scroll()
-    link("Edit role").click()
+    # Library access saves immediately from the user's own view.
+    drawer.get_by_role("group", name="UI pilot").get_by_role("radio", name="Read", exact=True).check()
+    expect(page.get_by_role("status")).to_contain_text("Access updated")
+    visitor_id = visitor.split("/")[1]
+    pilot_id = library.split("#libraries/")[1].split("/")[0]
+    assert {"library": pilot_id, "id": visitor_id} in page.request.get(base + "/admin/status").json()["userGrants"]
+    expect(drawer.get_by_role("group", name="UI pilot").get_by_text("Disabled")).to_have_count(0)
+    expect(visitor_row).to_contain_text("1 of 1")
+    # The library's Access tab grants it again below.
+    drawer.get_by_role("group", name="UI pilot").get_by_role("radio", name="No access", exact=True).check()
+    expect(visitor_row).to_contain_text("None")
     expect(page.get_by_label("Account role")).to_have_value("Member")
     page.get_by_label("Account role").select_option("Administrator")
     button("Save role").click()
     expect(page.get_by_role("status")).to_contain_text("Role saved")
     expect(page.get_by_role("row").filter(has=actions)).to_contain_text("Administrator")
-    link("Recover account").click()
     page.get_by_label("Your administrator password").fill(password)
     button("Issue recovery code").click()
     expect(page.locator(".key code")).to_be_visible()
-    link("Done").click()
+    button("Done").click()
     expect(page.locator(".key code")).to_have_count(0)
-    actions.click()
-    link("Account").click()
     button("Deactivate account").click()
     expect(page.locator(".editor")).to_contain_text("Disabled")
     button("Activate account").click()
-    expect(page.locator(".editor .facts")).to_contain_text("Active")
+    expect(page.locator(".editor .status-line")).to_contain_text("Active")
     button("Close").click()
 
     # Mobile navigation menu.
@@ -174,10 +189,24 @@ with sync_playwright() as playwright:
     link("Open API key").click()
     expect(page.get_by_role("heading", level=1, name="UI catalog")).to_be_visible()
     expect(page.locator(".key code")).to_have_count(0)
-    current("Overview")
+    # One page without tabs: facts, library access, status and key replacement.
+    expect(page.get_by_role("navigation", name="UI catalog sections")).to_have_count(0)
+    expect(page.locator(".facts")).to_contain_text("Key ID")
     expect(button("Disable API key")).to_be_visible()
-    link("Key").click()
     expect(button("Replace key…")).to_be_visible()
+    key_page = page.url
+    page.goto(key_page + "/keys")
+    page.wait_for_url(key_page)
+    page.get_by_role("group", name="UI pilot").get_by_role("radio", name="Read and write", exact=True).check()
+    expect(page.get_by_role("status")).to_contain_text("Access updated")
+    key_id = key_page.split("#providers/")[1]
+    assert any(g["id"] == key_id and g["library"] == pilot_id and g["writable"]
+               for g in page.request.get(base + "/admin/status").json()["grants"])
+    page.get_by_role("group", name="UI pilot").get_by_role("radio", name="No access", exact=True).check()
+    expect(page.get_by_role("status")).to_contain_text("Access updated")
+    menu("API keys").click()
+    expect(page.get_by_role("row").filter(has_text="UI catalog")).to_contain_text("None")
+    page.goto(key_page)
 
     # A failed request must not leave the parent selected. Retry and save the subfolder on mobile.
     menu("Libraries").click()
@@ -327,14 +356,29 @@ with sync_playwright() as playwright:
     expect(phone.get_by_role("status")).to_contain_text("Device connected")
     phone.close()
     assert page.request.post(base + "/api/device/token", data={"deviceCode": pair["device_code"]}).json()["username"] == "operator"
-    for name in ["Processing", "Error log", "Demo mode"]:
-        link(name).click()
-        current(name)
+    expect(page.get_by_role("heading", name="Connect devices")).to_be_visible()
+    # The Processing label carries the number of failed jobs when there are any.
+    for name in ["Processing", "Demo mode"]:
+        tab = page.get_by_role("navigation", name="System sections").get_by_role("link", name=name)
+        tab.click()
+        expect(tab).to_have_attribute("aria-current", "page")
         expect(page.get_by_role("dialog")).to_have_count(0)
         assert no_page_scroll()
+    # The former error log is the Failed jobs section of Processing.
+    page.goto(base + "/#system/errors")
+    page.wait_for_url("**#system/processing")
+    expect(page.get_by_role("heading", name="Failed jobs")).to_be_visible()
+    failed = len(page.request.get(base + "/admin/status").json()["errors"])
+    if failed:
+        expect(page.locator(".tabs .suggestion-count")).to_contain_text(str(failed))
+        expect(button("Retry").first).to_be_visible()
+    else:
+        expect(page.get_by_text("No failed jobs.")).to_be_visible()
+        expect(page.locator(".tabs .suggestion-count")).to_have_count(0)
+    page.goto(base + "/#system/demo")
     page.reload()
     current("Demo mode")
-    expect(page.get_by_label("Reset every value")).to_be_disabled()
+    expect(page.get_by_label("Reset every value")).to_have_count(0)
     page.get_by_label("Enable demo").check()
     expect(page.get_by_label("Reset every value")).to_be_enabled()
     page.get_by_role("group", name="Showcase libraries").get_by_label("UI pilot").check()

@@ -19,3 +19,21 @@ export function AccessRow({row,kind,value,save}){
         onChange={()=>choose(level)}/><span>{label}</span></label>)}</div>
   </fieldset>;
 }
+
+/** One access row per library for an account. `grants` holds `{library,id,writable}` rows. */
+export function LibraryAccess({kind,account,state,grants,save}){
+  if(!state.libraries.length)return <p className="empty">No libraries yet. <a href="#libraries/new">Add library</a></p>;
+  return <div className="access-list">{state.libraries.map(lib=>{
+    const grant=grants.find(g=>g.id===account&&g.library===lib.id);
+    // Library rows have no account status, so they never show the Disabled badge.
+    return <AccessRow key={lib.id} row={{id:lib.id,name:lib.name,active:true}} kind={kind}
+      value={grant?(grant.writable?'write':'read'):'none'} save={(_,library,level)=>save(library,level)}/>;
+  })}</div>;
+}
+
+/** How many libraries an account may use, for list columns. */
+export function libraryCount(state,grants,account){
+  const count=state.libraries.filter(lib=>grants.some(g=>g.id===account&&g.library===lib.id)).length;
+  if(!state.libraries.length)return <span className="hint">No libraries</span>;
+  return count?count+' of '+state.libraries.length:<span className="no-access">None</span>;
+}

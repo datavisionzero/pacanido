@@ -168,6 +168,25 @@ fieldset:disabled :is(input, select, textarea) { opacity: .7 }
 .editor .segmented { grid-column: 1; grid-row: auto; justify-self: start }
 
 /* Users, API keys and system pages: new rules go directly below this line. */
+.status-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem }
+.no-access { color: var(--warn); font-weight: 600 }
+.group > .access-list { margin-top: .25rem }
+.group > .access-list > .access-row:last-child { border-bottom: 0; padding-bottom: 0 }
+.group > .key { margin-top: 0 }
+.connect-ways { display: grid }
+.connect-way { display: grid; grid-template-columns: 1fr minmax(12rem, auto); gap: .5rem 1.5rem; align-items: start; padding: 1rem 0; border-bottom: 1px solid var(--line) }
+.connect-way:first-child { padding-top: .25rem }
+.connect-way:last-child { border-bottom: 0; padding-bottom: 0 }
+.connect-way h3 { margin: 0 0 .25rem; font-size: 1rem }
+.connect-way p { margin: 0; color: var(--muted); font-size: .92rem; max-width: 34rem }
+.connect-way > :nth-child(2) { justify-self: end }
+.connect-way .phone-pairing { display: grid; justify-items: end; gap: .5rem }
+.connect-way .phone-pairing p:empty { display: none }
+.connect-way .qr figcaption code { font-size: .8rem; word-break: break-all }
+@media (max-width: 700px) {
+  .connect-way { grid-template-columns: 1fr }
+  .connect-way > :nth-child(2), .connect-way .phone-pairing { justify-self: start; justify-items: start }
+}
 
 /* Tables */
 .files-stack { max-width: 76rem }
