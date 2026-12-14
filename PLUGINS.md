@@ -49,6 +49,25 @@ A profile names the metadata standard of a library: labels, the meaning of custo
 
 A plugin bundles profiles as `profiles/*.json` in its package, each `{"id":"org.acme.profile","name":"Acme","description":"…","definition":{"labels":{},"externalIds":{},"codes":{}}}`. They are registered when the server starts, even while the plugin is disabled, and a new package version revises them. A new revision may add codes and labels but must keep the meaning of existing codes and external ID sources. The manifest field `profiles` lists the profiles the plugin writes; `["*"]` or no field means any. A plugin can be enabled only in libraries whose profile it supports.
 
+### Profile revisions
+
+pacanido counts the changes of each installed profile in its local `revision`: 1 when the profile is added, one more for each change of its definition or publisher revision. The revision drives the profile's ETag and change events and appears in sidecar exports of this server.
+
+A profile file can also carry the optional `publisherRevision`, a whole number from 1 to 2^53−1 that its publisher raises with every published change, for example `{"id":"org.example.archive","name":"Archive","publisherRevision":3,"definition":{…}}`. Metadata sources state their [minimum profile revisions](contracts/metadata-source-v1.md#profile-revisions) in this number, so a new installation that imports revision 3 can use a source that requires 3 at once, at local revision 1. The rules apply to uploads, URL downloads, **Check for update** and bundled plugin profiles alike:
+
+| Installed | File | Result |
+| --- | --- | --- |
+| Nothing | Revision 3 | Added at local revision 1 with publisher revision 3. |
+| No publisher revision | First file with one | Accepted after the usual compatibility checks, whatever the local revision. |
+| Revision 3 | Revision 3, same definition | Nothing changes. The order of JSON keys does not matter; name and description are updated. |
+| Revision 3 | Revision 3, other definition | Refused with 409 `profile_revision_conflict`. |
+| Revision 3 | Revision 7 | Accepted if compatible, also when numbers are skipped. The local revision goes up by one, even if the definition stays the same. |
+| Revision 7 | Revision 5 | Refused with 409 `profile_rollback`. |
+| Revision 7 | No revision | Refused with 409 `profile_unversioned` if the definition differs; otherwise nothing changes and revision 7 stays. |
+| No publisher revision | No revision | Unchanged behavior: the local revision counts the changes. |
+
+A refused file leaves the installed profile untouched. A plugin package that downgrades a bundled profile to a lower publisher revision keeps the newer one and lists the refusal among the plugin's profile errors. Profiles without a publisher revision keep working; sources that require a minimum revision compare their local revision instead, which is not comparable across servers. Publisher revisions need pacanido 0.1.0-rc.27 or later; older servers ignore the field.
+
 ## Matching
 
 A plugin that matches metadata checks each new file once, after the server has analyzed and hashed it. Exact matches are imported right away; turn off **Import exact matches automatically** to confirm each one under **Catalog → Suggestions**. Probable matches always wait there. **Check unmatched files again** queues the files without a match or with an error once more, for example after changing the settings.

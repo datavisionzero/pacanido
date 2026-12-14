@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 19;
+    public const int SchemaVersion = 20;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -79,6 +79,7 @@ sealed class Database
             AddColumn("profiles", "source", "TEXT NOT NULL DEFAULT 'admin'");
             AddColumn("profiles", "origin", "TEXT");
             AddColumn("profiles", "updatedAt", "INTEGER");
+            AddColumn("profiles", "publisherRevision", "INTEGER");
             AddColumn("videos", "owner", "TEXT");
             AddColumn("videos", "locked", "INTEGER NOT NULL DEFAULT 0");
             if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0) AddColumn("plugins", "name", "TEXT");
@@ -124,7 +125,7 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS recovery(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,code TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL,active INTEGER NOT NULL DEFAULT 1,lastUsed INTEGER);
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, owner TEXT REFERENCES providers, definition TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,
-                name TEXT,description TEXT,source TEXT NOT NULL DEFAULT 'admin',origin TEXT,updatedAt INTEGER);
+                name TEXT,description TEXT,source TEXT NOT NULL DEFAULT 'admin',origin TEXT,updatedAt INTEGER,publisherRevision INTEGER);
             CREATE TABLE IF NOT EXISTS userAccess(user TEXT REFERENCES users, library TEXT REFERENCES libraries, PRIMARY KEY(user,library));
             CREATE TABLE IF NOT EXISTS providerAccess(provider TEXT REFERENCES providers, library TEXT REFERENCES libraries, writable INTEGER NOT NULL, PRIMARY KEY(provider,library));
             CREATE TABLE IF NOT EXISTS playback(id TEXT PRIMARY KEY, session TEXT REFERENCES sessions ON DELETE CASCADE, file TEXT REFERENCES files, expires INTEGER NOT NULL, ticket TEXT NOT NULL UNIQUE);

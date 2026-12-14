@@ -1,3 +1,4 @@
+import {revisionLabel} from './profiles.jsx';
 import {MatchingMode} from './matching-mode.jsx';
 import {LibraryCatalog,LocalRecords} from './source-cache.jsx';
 import {SourceConnection,CatalogPreview,MigrateLookup} from './source-tools.jsx';
@@ -384,7 +385,7 @@ function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
     {canUpdate(plugin)&&<UpdateFromFile plugin={plugin} run={run} reload={reload} report={report} busy={busy} notice={notice}/>}
     {plugin.migration&&plugin.libraries.length>0&&<MigrateLookup plugin={plugin} api={api} run={run} suggestions={suggestionsHash(plugin.libraries[0])}/>}
     {(plugin.bundledProfiles.length>0||plugin.profileErrors.length>0)&&<Section title="Profiles in the package" hint={<>All profiles are listed under <a href="#system/profiles">System → Profiles</a>.</>}>
-      <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · revision {p.revision}</li>)}</ul>
+      <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · {revisionLabel(p)}</li>)}</ul>
       {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</Section>}
     {plugin.connection&&<Section danger title="Remove source" hint="Removing this connection erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.">
       <div><Button danger icon="trash" label="Remove source…" onClick={async()=>{

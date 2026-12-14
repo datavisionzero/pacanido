@@ -10,6 +10,8 @@ static class Profiles
 {
     public const string Standard = "org.pacanido.standard";
     const long MaxFileSize = 1024 * 1024;
+    /// <summary>The largest publisher revision: integers up to 2^53-1 survive every JSON client unchanged.</summary>
+    public const long MaxPublisherRevision = 9007199254740991;
     static readonly Regex IdPattern = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", RegexOptions.CultureInvariant);
     // The standard profile labels the standard fields and defines no custom fields, external IDs or codes.
     static readonly JsonObject StandardDefinition = new()
@@ -80,7 +82,7 @@ static class Profiles
             }
     }
 
-    /// <summary>Reads a profile file: <c>{"id","name","description","definition"}</c>.</summary>
+    /// <summary>Reads a profile file: <c>{"id","name","description","publisherRevision","definition"}</c>.</summary>
     public static ProfileFile Parse(JsonNode? node, string field = "profile")
     {
         if (node is not JsonObject file) throw new ApiError(400, "invalid_profile", "A profile file is a JSON object with id, name and definition.", field);
@@ -90,23 +92,34 @@ static class Profiles
         if (name is not { Length: >= 1 and <= 100 }) throw new ApiError(400, "invalid_profile", "Give the profile a name of up to 100 characters.", "name");
         var description = JsonFields.Text(file["description"], "description")?.Trim();
         if (description is { Length: > 1000 }) throw new ApiError(400, "invalid_profile", "Shorten the description to 1000 characters.", "description");
+        long? publisherRevision = null;
+        // Like a missing field, null means a file without a publisher revision.
+        if (file["publisherRevision"] != null)
+            publisherRevision = file["publisherRevision"] is JsonValue value && value.TryGetValue<long>(out var number) && number is >= 1 and <= MaxPublisherRevision
+                ? number : throw new ApiError(400, "invalid_profile", "Use a whole number from 1 to " + MaxPublisherRevision + " for the publisher revision, or leave it out.", "publisherRevision");
         var definition = file["definition"] as JsonObject ?? throw new ApiError(400, "invalid_profile", "Supply the definition object.", "definition");
         CheckDefinition(definition);
-        return new ProfileFile(id, name, description is "" ? null : description, (JsonObject)definition.DeepClone());
+        return new ProfileFile(id, name, description is "" ? null : description, (JsonObject)definition.DeepClone(), publisherRevision);
     }
 
     /// <summary>
     /// Adds a profile to the catalog or revises it. Only the source that registered a profile can revise it.
-    /// Returns true when the profile was added or its definition changed.
+    /// Returns true when the profile was added or its definition or publisher revision changed.
     /// </summary>
+    /// <remarks>
+    /// The local <c>revision</c> counts every change clients can see and drives ETags and change events. The optional
+    /// publisher revision is the number the profile's publisher gave the file; it never goes backwards, and one
+    /// publisher revision always names the same definition. Name and description may change freely.
+    /// </remarks>
     public static bool Register(SqliteConnection db, ProfileFile file, string source, string? origin)
     {
         var row = db.Rows("SELECT * FROM profiles WHERE id=$id", ("id", file.Id)).FirstOrDefault();
         var definition = file.Definition.ToJsonString();
         if (row == null)
         {
-            db.Run("INSERT INTO profiles(id,definition,revision,name,description,source,origin,updatedAt) VALUES($id,$definition,1,$name,$description,$source,$origin,$now)",
-                ("id", file.Id), ("definition", definition), ("name", file.Name), ("description", file.Description), ("source", source), ("origin", origin), ("now", Scanner.Now));
+            db.Run("INSERT INTO profiles(id,definition,revision,publisherRevision,name,description,source,origin,updatedAt) VALUES($id,$definition,1,$publisher,$name,$description,$source,$origin,$now)",
+                ("id", file.Id), ("definition", definition), ("publisher", file.PublisherRevision), ("name", file.Name), ("description", file.Description),
+                ("source", source), ("origin", origin), ("now", Scanner.Now));
             return true;
         }
         var registered = (string)row["source"]!;
@@ -118,17 +131,48 @@ static class Profiles
                 _ => "The ID belongs to a profile that the administrator added."
             }, "id");
         var previous = JsonNode.Parse((string)row["definition"]!)!.AsObject();
+        // Object key order does not matter here: DeepEquals compares objects by property name.
+        var sameDefinition = JsonNode.DeepEquals(previous, file.Definition);
+        var installed = (long?)row["publisherRevision"];
+        if (installed is long current && file.PublisherRevision is long next)
+        {
+            if (next < current)
+                throw new ApiError(409, "profile_rollback", $"Publisher revision {current} of this profile is installed. The file has the older revision {next}.", "publisherRevision");
+            if (next == current && !sameDefinition)
+                throw new ApiError(409, "profile_revision_conflict", $"Publisher revision {current} is installed with a different definition. The same revision must always name the same definition; the publisher has to issue a new revision.", "publisherRevision");
+        }
+        else if (installed is long versioned && !sameDefinition)
+            throw new ApiError(409, "profile_unversioned", $"Publisher revision {versioned} of this profile is installed. Load a file that names a newer publisherRevision.", "publisherRevision");
         CheckDefinition(file.Definition, previous);
-        var changed = !JsonNode.DeepEquals(previous, file.Definition);
-        db.Run("UPDATE profiles SET name=$name,description=$description,origin=coalesce($origin,origin),definition=$definition,revision=revision+$step,updatedAt=$now WHERE id=$id",
-            ("id", file.Id), ("name", file.Name), ("description", file.Description), ("origin", origin), ("definition", definition), ("step", changed ? 1 : 0), ("now", Scanner.Now));
+        var publisher = file.PublisherRevision ?? installed;
+        var changed = !sameDefinition || publisher != installed;
+        db.Run("""
+            UPDATE profiles SET name=$name,description=$description,origin=coalesce($origin,origin),definition=$definition,publisherRevision=$publisher,
+                revision=revision+$step,updatedAt=$now WHERE id=$id
+            """, ("id", file.Id), ("name", file.Name), ("description", file.Description), ("origin", origin), ("definition", definition),
+            ("publisher", publisher), ("step", changed ? 1 : 0), ("now", Scanner.Now));
         // Every library that uses the profile reports the new revision through its change cursor.
         if (changed)
             db.Run("""
-                INSERT INTO changes(library,kind,id,data,at) SELECT l.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,'definition',json(p.definition)),$now
+                INSERT INTO changes(library,kind,id,data,at) SELECT l.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,
+                    'publisherRevision',p.publisherRevision,'definition',json(p.definition)),$now
                 FROM libraries l JOIN profiles p ON p.id=l.profile WHERE p.id=$id
                 """, ("id", file.Id), ("now", Scanner.Now));
         return changed;
+    }
+
+    /// <summary>
+    /// Checks a minimum revision that a metadata source or one of its documents requires. Requirements refer to the
+    /// publisher revision; a profile without one is compared by its local revision, as before publisher revisions.
+    /// Returns null when the installed profile satisfies the requirement, otherwise an explanation.
+    /// </summary>
+    public static string? MissingRevision(SqliteConnection db, string profile, long minimum)
+    {
+        var row = db.Rows("SELECT revision,publisherRevision FROM profiles WHERE id=$id", ("id", profile)).FirstOrDefault();
+        if (row == null) return "The profile " + profile + " is not installed.";
+        var installed = (long?)row["publisherRevision"] ?? (long)row["revision"]!;
+        return installed >= minimum ? null
+            : $"The source requires revision {minimum} of the profile {profile}, but revision {installed} is installed. Update the profile under System → Profiles.";
     }
 
     // Values whose meaning depends on the profile: custom fields, coded fields and external IDs.
@@ -174,6 +218,7 @@ static class Profiles
         name = (string?)row["name"] ?? (string)row["id"]!,
         description = (string?)row["description"],
         revision = (long)row["revision"]!,
+        publisherRevision = (long?)row["publisherRevision"],
         definition = JsonNode.Parse((string)row["definition"]!)
     };
 
@@ -246,6 +291,7 @@ static class Profiles
                 name = (string?)row["name"] ?? (string)row["id"]!,
                 description = (string?)row["description"],
                 revision = (long)row["revision"]!,
+                publisherRevision = (long?)row["publisherRevision"],
                 source = (string)row["source"]!,
                 url = (string)row["source"]! == "admin" ? (string?)row["origin"] : null,
                 plugin = (string)row["source"]! == "plugin" ? (string?)row["origin"] : null,
@@ -263,10 +309,10 @@ static class Profiles
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var revised = db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", file.Id)).Count > 0;
-            Register(db, file, "admin", url);
-            var revision = (long)db.Rows("SELECT revision FROM profiles WHERE id=$id", ("id", file.Id))[0]["revision"]!;
+            var changed = Register(db, file, "admin", url);
+            var stored = db.Rows("SELECT revision,publisherRevision FROM profiles WHERE id=$id", ("id", file.Id))[0];
             tx.Commit();
-            return Results.Ok(new { id = file.Id, revision, revised });
+            return Results.Ok(new { id = file.Id, revision = (long)stored["revision"]!, publisherRevision = (long?)stored["publisherRevision"], revised, changed });
         });
         app.MapPost("/admin/profiles/{id}/refresh", async (HttpContext ctx, string id, CancellationToken cancel) =>
         {
@@ -280,9 +326,9 @@ static class Profiles
             using var write = store.Open();
             using var tx = write.BeginTransaction();
             var changed = Register(write, file, "admin", url);
-            var revision = (long)write.Rows("SELECT revision FROM profiles WHERE id=$id", ("id", id))[0]["revision"]!;
+            var stored = write.Rows("SELECT revision,publisherRevision FROM profiles WHERE id=$id", ("id", id))[0];
             tx.Commit();
-            return Results.Ok(new { id, revision, changed });
+            return Results.Ok(new { id, revision = (long)stored["revision"]!, publisherRevision = (long?)stored["publisherRevision"], changed });
         });
         app.MapDelete("/admin/profiles/{id}", (HttpContext ctx, string id) =>
         {
@@ -305,5 +351,5 @@ static class Profiles
         });
     }
 }
-sealed record ProfileFile(string Id, string Name, string? Description, JsonObject Definition);
+sealed record ProfileFile(string Id, string Name, string? Description, JsonObject Definition, long? PublisherRevision = null);
 record LibraryProfile(string ProfileId);

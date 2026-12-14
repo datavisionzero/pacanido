@@ -17,6 +17,7 @@ Exit check: the same library can use two independent connections and a plugin. A
 - [x] Describe discovery and single-file lookup in [OpenAPI 3.1](contracts/metadata-source-v1.json). Validate examples against its JSON Schemas and the shared sidecar definitions.
 - [x] Include [fixtures](examples/metadata-source/fixture.json), an [independent example service](examples/metadata-source/service.py) and a [conformance suite](tests/metadata-source-contract.py). Define compatibility, deprecation and release rules.
 - [x] Add connection diagnostics, capability refresh, credential verification and profile revision checks. Accept services that offer only catalogs or search.
+- [x] Keep the publisher's profile revision when a profile file is imported, so that minimum revisions mean the same on every server. Refuse rollbacks and conflicting definitions under one revision.
 - [x] Add batch lookup with per-item results, request limits, cancellation, backoff and rate-limit handling. Define artwork downloads, size limits and credential boundaries.
 - [x] Offer an explicit migration path for compatible HTTP lookup configurations. Keep custom templates working and preserve ownership and priorities.
 - [x] Add a read-only, paginated catalog and search preview for people, studios and taxonomies.

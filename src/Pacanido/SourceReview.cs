@@ -62,9 +62,9 @@ static class SourceReview
             var video = kind == "videos";
             var fields = Fields(video ? item["video"]!.AsObject() : item);
             if (fields.Any(pair => pair.Value is not JsonValue)) throw Invalid();
-            if (video && item["profileRevision"] != null &&
-                db.Rows("SELECT 1 FROM profiles WHERE id=$id AND revision>=$rev", ("id", profile),
-                    ("rev", JsonFields.Integer(item["profileRevision"], "profileRevision"))).Count == 0) throw Invalid();
+            if (video && JsonFields.Integer(item["profileRevision"], "profileRevision") is long minimum
+                && Profiles.MissingRevision(db, profile, minimum) is { } missing)
+                throw new ApiError(409, "profile_unsupported", missing);
             var linked = Binding(db, library, plugin, kind, record.Id);
             var matches = db.Rows(video ? """
                 SELECT id,revision,data,title AS name FROM videos WHERE library=$lib AND (id=$linked OR

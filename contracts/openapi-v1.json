@@ -1546,7 +1546,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision, publisherRevision and definition (labels, externalIds and codes). revision is this server's own counter and changes with every visible change, including a new publisherRevision; publisherRevision is the publisher's number from the profile file, or null for profiles without one. Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
         "parameters": [
           {
             "name": "library",
@@ -1662,7 +1662,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "The library's profile from the profile catalog: profileId, name, description, revision and definition (labels, externalIds and codes). Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
+        "description": "The library's profile from the profile catalog: profileId, name, description, revision, publisherRevision and definition (labels, externalIds and codes). revision is this server's own counter and changes with every visible change, including a new publisherRevision; publisherRevision is the publisher's number from the profile file, or null for profiles without one. Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.",
         "parameters": [
           {
             "name": "library",
