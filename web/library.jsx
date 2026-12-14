@@ -1,5 +1,6 @@
 import {Badge,Button,formatDate} from './actions.jsx';
 import {FolderBrowser} from './folder-browser.jsx';
+import {AccessRow} from './access.jsx';
 import React,{useEffect,useState} from 'react';
 
 export const librarySections={overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'};
@@ -23,7 +24,6 @@ export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
     </div>}</>;
 }
 
-const levels={user:[['none','No access'],['read','Read']],provider:[['none','No access'],['read','Read'],['write','Read and write']]};
 
 /** One segmented choice per account; every change is saved immediately. */
 export function AccessList({lib,state,save}) {
@@ -38,22 +38,6 @@ export function AccessList({lib,state,save}) {
       })}</div>:<p className="empty">No {users?'users':'API keys'} yet. <a href={users?'#users/new':'#providers/new'}>{users?'Add user':'Add API key'}</a></p>}
     </section>;
   })}</>;
-}
-
-function AccessRow({row,kind,value,save}){
-  const [current,setCurrent]=useState(value);
-  useEffect(()=>{setCurrent(value);},[value]);
-  async function choose(level){
-    setCurrent(level);
-    try{await save(kind,row.id,level);}catch{setCurrent(value);}
-  }
-  return <fieldset className="access-row">
-    <legend className="visually-hidden">{row.name}</legend>
-    <div className="access-name"><span aria-hidden="true">{row.name}</span>{kind==='user'&&row.admin?<Badge tone="accent">Administrator</Badge>:null}{!row.active&&<Badge tone="warn">Disabled</Badge>}</div>
-    <div className="segmented">{levels[kind].map(([level,label])=><label key={level}>
-      <input type="radio" name={'access-'+kind+'-'+row.id} value={level} checked={current===level}
-        onChange={()=>choose(level)}/><span>{label}</span></label>)}</div>
-  </fieldset>;
 }
 
 export function folderStatus(f){
