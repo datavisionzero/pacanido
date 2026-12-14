@@ -1,4 +1,4 @@
-<h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido" width="272"></h1>
+<h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido Server" width="320"></h1>
 
 A self-hosted video catalog and Direct Play server. The 0.1.0-rc.26 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
@@ -182,6 +182,8 @@ Plugin packages and plugin data live in the data volume and are part of its back
 For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/README.md) and `compose.https.yaml` **instead of** the HTTP Compose file. The Android touch app requires a trusted HTTPS connection, including artwork, media and subtitles. A self-signed certificate is not trusted automatically.
 
 ## Store assets
+
+Use the [pacanido Server wordmark](design/bildfenster/pacanido.svg) on dark backgrounds. The gold “Server” distinguishes it from the Android and TV apps. For square icons and compact navigation, use the [shared play mark](design/bildfenster/bildfenster.svg) on its own.
 
 NAS templates and app catalogs refer to the square icon at `https://raw.githubusercontent.com/datavisionzero/pacanido/main/design/bildfenster/bildfenster-512.png` and to the templates in [`deploy/unraid`](deploy/unraid). Keep these paths stable. Release images carry OCI labels with title, description, source, license, version and commit. Publishing a release also moves `next` to it, and from 0.1.0 a stable release moves its minor line (for example `0.1`) and `latest`.
 

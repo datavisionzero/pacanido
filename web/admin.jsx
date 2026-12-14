@@ -38,7 +38,7 @@ function Icon({name}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="n
 function Brand({ compact = false }) {
   return <picture className="brand">
     {compact && <source media="(max-width: 700px)" srcSet="/brand/bildfenster.svg"/>}
-    <img src="/brand/pacanido.svg" alt="pacanido"/>
+    <img src="/brand/pacanido.svg" alt="pacanido Server"/>
   </picture>;
 }
 function Fields({password=false}){return <><label>Username<input required name="username" autoComplete="username"/></label>
