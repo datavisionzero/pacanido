@@ -42,7 +42,10 @@ with sync_playwright() as playwright:
     button(root).click()
     expect(button("artwork")).to_be_visible()
     button("Create library").click()
-    expect(page.get_by_role("dialog", name="UI pilot")).to_contain_text("Step 3 of 3")
+    wizard = page.get_by_role("dialog", name="UI pilot")
+    expect(wizard).to_contain_text("Step 3 of 3")
+    # The administrator who sets up the library can play it right away.
+    expect(wizard.get_by_role("group", name="operator").get_by_label("Read", exact=True)).to_be_checked()
     link("Finish setup").click()
     expect(page.get_by_role("heading", level=1, name="UI pilot")).to_be_visible()
     current("Overview")
@@ -50,28 +53,47 @@ with sync_playwright() as playwright:
     library = page.url
     button("Scan now").click()
     expect(page.get_by_role("status")).to_contain_text("Scan requested")
-    for name in ["Media folders", "Scan & previews", "Access", "Settings"]:
+    tabs = page.get_by_role("navigation", name="UI pilot sections")
+    expect(tabs.get_by_role("link")).to_have_text(["Overview", "Folders & scan", "Metadata", "Access", "Settings"])
+    for name in ["Folders & scan", "Metadata", "Access", "Settings"]:
         link(name).click()
         current(name)
     expect(page.get_by_text("Library ID")).to_be_visible()
-    expect(page.locator("select[name=profile]")).to_have_value("org.pacanido.standard")
+    expect(button("Delete library…")).to_be_visible()
+    expect(page.locator("select[name=profile]")).to_have_count(0)
+    # The former tabs lead to the tabs that took them over.
+    for old, new in [("plugins", "metadata"), ("scan", "folders")]:
+        page.goto(library + "/" + old)
+        expect(page).to_have_url(library + "/" + new)
+    current("Folders & scan")
 
-    # The library's plugins: the built-in file name plugin with its preview, enabled on request.
-    page.get_by_role("navigation", name="UI pilot sections").get_by_role("link", name="Metadata sources", exact=True).click()
-    expect(page.get_by_role("heading", name="Folder and file names")).to_be_visible()
+    # The library's metadata: profile and sources. The file name plugin is enabled through its drawer.
+    link("Metadata").click()
+    expect(page.locator("select[name=profile]")).to_have_value("org.pacanido.standard")
     expect(page.get_by_text("No source is enabled.")).to_be_visible()
-    page.locator("select[name=template]").select_option("custom")
-    expect(page.locator("input[name=pattern]")).to_have_value("{studio}/**/{title}")
-    page.locator("select[name=template]").select_option("studioTitle")
+    expect(page.locator("select[name=template]")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Videos without an owner")).to_have_count(0)
+    button("Enable Folder and file names…").click()
+    configure = page.get_by_role("dialog", name="Enable Folder and file names")
+    configure.locator("select[name=template]").select_option("custom")
+    expect(configure.locator("input[name=pattern]")).to_have_value("{studio}/**/{title}")
+    configure.locator("select[name=template]").select_option("studioTitle")
     with page.expect_response(lambda r: r.url.endswith("/preview") and r.status == 200):
         button("Preview").click()
     button("Enable with these settings").click()
+    expect(configure).to_have_count(0)
     expect(page.get_by_role("status")).to_contain_text("File name plugin enabled")
-    expect(button("Save settings")).to_be_visible()
-    expect(page.locator(".cards")).to_contain_text("Built in · always last")
+    expect(page.locator(".priority-list")).to_contain_text("1. Folder and file names")
+    expect(page.locator(".priority-list")).to_contain_text("Built in · always last")
+    button("Configure Folder and file names").click()
+    configure = page.get_by_role("dialog", name="Configure Folder and file names")
+    expect(configure.locator("select[name=template]")).to_have_value("studioTitle")
+    expect(configure.get_by_role("button", name="Save settings")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(configure).to_have_count(0)
 
     # Durations are entered with a unit and stored in seconds.
-    link("Scan & previews").click()
+    link("Folders & scan").click()
     page.get_by_label("Scan every value").fill("2")
     page.get_by_label("Scan every unit").select_option("hours")
     with page.expect_response(lambda r: r.url.endswith("/processing") and r.request.method == "PATCH" and r.status == 204) as patched:
@@ -82,7 +104,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_label("Scan every unit")).to_have_value("3600")
 
     # Folder browser lists the media mount and can be dismissed.
-    link("Media folders").click()
+    link("Folders & scan").click()
     button("Add folder").click()
     expect(page.get_by_role("navigation", name="Folder location")).to_contain_text("/media")
     button("Enter path").click()
@@ -223,7 +245,9 @@ with sync_playwright() as playwright:
     assert page.get_by_role("dialog").evaluate("d => d.scrollWidth <= d.clientWidth")
     button("Create library").click()
     link("Finish setup").click()
-    expect(page.locator(".cards .path")).to_have_text(root + "/artwork")
+    # Folder paths are shown relative to the media root.
+    expect(page.locator(".cards .path")).to_have_text("artwork")
+    expect(page.locator(".cards .path")).to_have_attribute("title", root + "/artwork")
     page.set_viewport_size({"width": 1200, "height": 812})
 
     # Access changes save immediately per account.
@@ -413,7 +437,7 @@ with sync_playwright() as playwright:
     expect(link("Add library")).to_have_count(0)
     page.goto(library)
     expect(button("Scan now")).to_be_disabled()
-    link("Scan & previews").click()
+    link("Folders & scan").click()
     expect(button("Save scan settings")).to_be_disabled()
     response = page.request.put(base + "/admin/processing", data={"paused": True, "concurrency": 1},
                                 headers={"X-Pacanido-Request": "admin"})

@@ -1,11 +1,11 @@
 import React from 'react';
-import {Badge,Button,RowMenu,formatDate} from './actions.jsx';
+import {Badge,Button,RowMenu,formatDate,shortPath} from './actions.jsx';
 import {libraryCount} from './access.jsx';
 
 const lists={
   libraries:{title:'Libraries',name:'Library',add:'Add library',empty:'No libraries yet.',
     columns:[['Playable videos',(row)=>row.playable],['Files assigned',row=>row.assigned+' of '+row.discovered]],
-    menu:[['','Overview','next'],['/folders','Media folders','folder'],['/scan','Scan & previews','scan'],['/access','Access','access'],['/general','Settings','settings']]},
+    menu:[['','Overview','next'],['/folders','Folders & scan','folder'],['/metadata','Metadata','tag'],['/access','Access','access'],['/general','Settings','settings']]},
   users:{title:'Users',name:'User',add:'Add user',empty:'No users yet.',
     columns:[['Role',row=>row.admin?<Badge tone="accent">Administrator</Badge>:<Badge>Member</Badge>],
       ['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>],
@@ -31,7 +31,8 @@ export function Directory({page,state,selected}){
           if(!event.target.closest('a, button, .row-menu'))location.hash=href(row);
         }}>
           <th scope="row"><a href={href(row)}>{row.name}</a>
-            {page==='libraries'&&<small>{state.folders.filter(f=>f.library===row.id&&!f.removed).map(f=>f.path).join(' · ')||'No media folder'}</small>}</th>
+            {page==='libraries'&&<small>{state.folders.filter(f=>f.library===row.id&&!f.removed).map(f=><span key={f.id} className="folder" title={f.path}>{shortPath(f.path,state.mediaRoot)}</span>)}
+              {!state.folders.some(f=>f.library===row.id&&!f.removed)&&'No media folder'}</small>}</th>
           {config.columns.map(([name,value])=><td key={name} data-label={name}>{value(row,state)}</td>)}
           <td className="row-actions"><RowMenu label={'Actions · '+row.name} items={config.menu.map(([suffix,name,icon])=>[base+suffix,name,icon])}/></td>
         </tr>;

@@ -1,9 +1,12 @@
-import {Badge,Button,formatDate} from './actions.jsx';
+import {Badge,Button,Section,formatDate,shortPath} from './actions.jsx';
 import {FolderBrowser} from './folder-browser.jsx';
 import {AccessRow} from './access.jsx';
-import React,{useEffect,useState} from 'react';
+import React,{useState} from 'react';
 
-export const librarySections={overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'};
+export const librarySections={overview:'Overview',folders:'Folders & scan',metadata:'Metadata',access:'Access',general:'Settings'};
+// Tabs that were merged into others keep working as addresses.
+export const libraryRedirects={plugins:'metadata',scan:'folders'};
+const plural=(n,one,many)=>n+' '+(n===1?one:many);
 
 export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
   const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState(mediaRoot), [profile,setProfile]=useState('org.pacanido.standard');
@@ -29,14 +32,13 @@ export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
 export function AccessList({lib,state,save}) {
   return <>{['user','provider'].map(kind=>{
     const users=kind==='user', rows=users?state.users:state.providers, grants=users?state.userGrants:state.grants;
-    return <section key={kind} className="group"><h2>{users?'Users':'API keys'}</h2>
-      <p className="hint">{users?'Users with read access can browse and play this library. Administrators need a grant as well.':
-        'Scripts and agents with write access create videos and assign discovered files. Connect services and enable plugins under Metadata sources.'}</p>
+    return <Section key={kind} title={users?'Users':'API keys'} hint={users?'Users with read access can browse and play this library. Administrators need a grant as well.':
+        'Scripts and agents with write access create videos and assign discovered files. Connect services and enable plugins under Metadata sources.'}>
       {rows.length?<div className="access-list">{rows.map(row=>{
         const grant=grants.find(g=>g.id===row.id&&g.library===lib.id);
         return <AccessRow key={row.id} row={row} kind={kind} value={grant?(grant.writable?'write':'read'):'none'} save={save}/>;
       })}</div>:<p className="empty">No {users?'users':'API keys'} yet. <a href={users?'#users/new':'#providers/new'}>{users?'Add user':'Add API key'}</a></p>}
-    </section>;
+    </Section>;
   })}</>;
 }
 
@@ -46,22 +48,39 @@ export function folderStatus(f){
   return f.reachable?<Badge tone="ok">Reachable</Badge>:<Badge tone="warn">Unavailable</Badge>;
 }
 
+/** A folder path relative to the media root, with the full path on hover. */
+export function FolderPath({path,root}){
+  return <strong className="path" title={path}>{shortPath(path,root)}</strong>;
+}
+
 export function Overview({state,lib}) {
   const folders=state.folders.filter(f=>f.library===lib.id&&!f.removed);
+  const base='#libraries/'+lib.id, unassigned=lib.discovered-lib.assigned;
+  const unreachable=folders.filter(f=>f.lastScan&&!f.reachable&&!f.activeScan);
+  const attention=[
+    unassigned>0&&['unassigned',<>{plural(unassigned,'discovered file is','discovered files are')} not assigned to a video yet.
+      {!lib.pluginCount&&' The file name plugin creates videos from folder and file names; other sources and API keys add richer metadata.'}</>,
+      [['#catalog/'+lib.id+'/unassigned','Show files without video'],...lib.pluginCount?[]:[[base+'/metadata','Set up metadata sources']]]],
+    lib.unowned>0&&['unowned',<>{plural(lib.unowned,'video has','videos have')} no owner.</>,[[base+'/metadata','Hand them to a source']]],
+    unreachable.length>0&&['unreachable',<>{plural(unreachable.length,'media folder is','media folders are')} unavailable: {unreachable.map(f=>shortPath(f.path,state.mediaRoot)).join(', ')}.</>,
+      [[base+'/folders','Check folders']]]
+  ].filter(Boolean);
   return <>
-    <dl className="stats">
-      <div><dt>Playable videos</dt><dd>{lib.playable}</dd></div>
-      <div><dt>Files assigned</dt><dd>{lib.assigned} <small>of {lib.discovered}</small></dd></div>
-      <div><dt>Catalog videos</dt><dd>{lib.videoCount}</dd></div>
-    </dl>
-    <p className="overview-links"><a href={"#catalog/"+lib.id}>Browse the catalog</a>{lib.discovered>lib.assigned&&<> · <a href={"#catalog/"+lib.id+"/unassigned"}>{lib.discovered-lib.assigned} without video</a></>}</p>
-    {lib.discovered>lib.assigned&&!lib.pluginCount&&<p className="callout">{lib.discovered-lib.assigned} discovered {lib.discovered-lib.assigned===1?'file is':'files are'} not assigned to a video yet. The file name plugin creates videos from folder and file names; other sources and API keys add richer metadata. <a href={'#libraries/'+lib.id+'/plugins'}>Set up metadata sources</a></p>}
-    {lib.unowned>0&&<p className="hint">{lib.unowned} {lib.unowned===1?'video has':'videos have'} no owner. <a href={'#libraries/'+lib.id+'/plugins'}>Hand them to a source</a></p>}
-    <section className="group"><div className="heading"><h2>Media folders</h2><a href={'#libraries/'+lib.id+'/folders'}>Manage folders</a></div>
-      {folders.length?<ul className="cards">{folders.map(f=><li key={f.id}><strong className="path">{f.path}</strong>{folderStatus(f)}
-        {f.lastSuccessfulScan>0&&<small>Last successful scan · {formatDate(f.lastSuccessfulScan)}</small>}</li>)}</ul>:
-        <p className="empty">No media folders. <a href={'#libraries/'+lib.id+'/folders'}>Add folder</a></p>}
-    </section>
-    <p><a href="/player.html">Open library player</a></p>
+    <Section title="Videos" actions={<Button icon="video" label="Browse catalog" href={'#catalog/'+lib.id}/>}>
+      <dl className="stats">
+        <div><dt>Playable videos</dt><dd>{lib.playable}</dd></div>
+        <div><dt>Files assigned</dt><dd>{lib.assigned} <small>of {lib.discovered}</small></dd></div>
+        <div><dt>Catalog videos</dt><dd>{lib.videoCount}</dd></div>
+      </dl>
+    </Section>
+    {attention.length>0&&<Section title="Needs attention" className="attention">
+      <ul className="cards">{attention.map(([key,text,links])=><li key={key}><span className="card-main">{text}</span>
+        <span className="links">{links.map(([href,label])=><a key={href} href={href}>{label}</a>)}</span></li>)}</ul>
+    </Section>}
+    <Section title="Media folders" actions={<a href={base+'/folders'}>Manage folders</a>}>
+      {folders.length?<ul className="cards">{folders.map(f=><li key={f.id}><div className="card-main"><FolderPath path={f.path} root={state.mediaRoot}/>{folderStatus(f)}
+        <small>{f.lastSuccessfulScan>0?'Last successful scan · '+formatDate(f.lastSuccessfulScan):'Not scanned yet'}</small></div></li>)}</ul>:
+        <p className="empty">No media folders. <a href={base+'/folders'}>Add folder</a></p>}
+    </Section>
   </>;
 }

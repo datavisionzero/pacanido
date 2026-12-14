@@ -7,7 +7,7 @@ import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-settings.jsx';
 import {Processing,Server,Demo,systemSections,systemRedirects,processingLabel} from './system.jsx';
-import {Setup,AccessList,Overview,librarySections} from './library.jsx';
+import {Setup,AccessList,Overview,librarySections,libraryRedirects} from './library.jsx';
 import {Catalog,CatalogNav} from './catalog.jsx';
 import {Plugins,pluginSections} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
@@ -87,6 +87,7 @@ function resolve(route,state){
     if(!child)return page==='providers'?{page,id,entity,valid:true,view:'page'}:{page,id,entity,valid:true,view:'list',drawer:'edit'};
     return formerTabs[page].includes(child)?{page,valid:true,redirect:'#'+page+'/'+id}:none;
   }
+  if(page==='libraries'&&Object.hasOwn(libraryRedirects,child))return {page,valid:true,redirect:'#libraries/'+id+'/'+libraryRedirects[child]};
   const tab=child||Object.keys(sections[page])[0];
   if(!Object.hasOwn(sections[page],tab))return none;
   return detailPages.has(page)?{page,id,entity,tab,valid:true,view:'page'}:{page,id,entity,tab,valid:true,view:'list',drawer:'edit'};
@@ -261,9 +262,10 @@ function Console(){
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
-      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,folders:<Folders {...props} lib={entity}/>,scan:<ScanSettings {...props} lib={entity}/>,
-        plugins:<LibraryPlugins key={id} {...props} lib={entity} notice={notice}/>,
-        access,general:<><LibraryProfile {...props} lib={entity}/><GeneralSettings {...props} lib={entity}/></>}[tab]}</div></>;
+      <div className="stack">{{overview:<Overview state={state} lib={entity}/>,
+        folders:<><Folders {...props} lib={entity}/><ScanSettings {...props} lib={entity}/></>,
+        metadata:<><LibraryPlugins key={id} {...props} lib={entity} notice={notice}/><LibraryProfile {...props} lib={entity}/></>,
+        access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
     return <>
       <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>API keys</a><h1>{entity.name}</h1></header>
       <Notice notice={notice}/>
@@ -273,14 +275,18 @@ function Console(){
     const close=()=>{location.hash=page;};
     if(view.drawer==='create')return <Drawer title={createTitle} busy={busy} close={close} notice={notice}>
       {page==='libraries'?<Setup api={api} profiles={state.profiles} create={(name,folder,profileId)=>run(async()=>{
-        const res=await api('libraries','POST',{name,folders:[folder],profileId});await refresh();location.hash='libraries/'+res.id+'/setup';
+        const res=await api('libraries','POST',{name,folders:[folder],profileId});
+        // Administrators need a grant to play a library too, so the one setting it up can read it right away.
+        await api('libraries/'+res.id+'/grants/user/'+state.account,'PUT',{enabled:true,writable:false}).catch(()=>{});
+        await refresh();location.hash='libraries/'+res.id+'/setup';
       },'')} mediaRoot={state.mediaRoot}/>:
       page==='users'?<form onSubmit={submit(async data=>{
         await api('users','POST',data);if(location.hash==='#users/new')location.hash='users';
       },'')}><Fields password/><Button primary icon="add" label="Create account"/></form>:
       <NewProvider {...props}/>}</Drawer>;
     if(view.drawer==='setup')return <Drawer title={entity.name} busy={busy} close={close} notice={notice}>
-      <p className="steps">Step 3 of 3 · Choose who can use this library</p>{access}
+      <p className="steps">Step 3 of 3 · Choose who can use this library</p>
+      <p className="hint">Administrators also need access to play a library, so your account can already read this one.</p>{access}
       <div className="actions"><Button primary icon="save" label="Finish setup" href={'#libraries/'+id}/></div></Drawer>;
     return <Drawer title={entity.name} busy={busy} close={close} notice={notice}>
       <fieldset className="stack" disabled={state.readOnly}><UserAccount {...props} user={entity} saveGrant={saveGrant}/></fieldset></Drawer>;
