@@ -2,10 +2,11 @@ import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {UserAccount} from './user.jsx';
 import {Directory} from './directory.jsx';
-import {Button,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
+import {Button,ConfirmHost,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
 import {revokeShown} from './phone-pairing.jsx';
 import {Provider,NewProvider} from './provider.jsx';
-import {Folders,ScanSettings,GeneralSettings,Processing,ErrorLog,Server,Demo} from './settings.jsx';
+import {Folders,ScanSettings,GeneralSettings} from './library-settings.jsx';
+import {Processing,ErrorLog,Server,Demo} from './system.jsx';
 import {Setup,AccessList,Overview} from './library.jsx';
 import {Catalog,CatalogNav} from './catalog.jsx';
 import {Plugins,pluginSections} from './plugins.jsx';
@@ -31,7 +32,7 @@ const icons={
   libraries:'M3 4h4v16H3z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
   catalog:'M3 5h18v14H3z M7 5v14 M17 5v14 M3 9.5h4 M3 14.5h4 M17 9.5h4 M17 14.5h4',
   users:'M16 20v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a4 4 0 0 1 0 7m1 3c2 0 3 2 3 4v2',
-  providers:'M8 3v5m8-5v5M5 8h14v2a7 7 0 0 1-14 0z M12 17v5',
+  providers:'M14 4a5 5 0 1 1-2 9l-6 6H3v-3l7-7a5 5 0 0 1 4-5zM16 7h.01',
   plugins:'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
   system:'M3 6h8m5 0h5M3 17h3m5 0h10 M15 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   player:'M6 3l14 9-14 9z',logout:'M10 3H4v18h6m4-14 5 5-5 5m-6-5h11'
@@ -110,7 +111,14 @@ function Console(){
   useEffect(()=>{
     fetch('/api/discovery').then(r=>r.json()).then(info=>{if(info.demo)setDemo({adminPreview:info.demoAdminPreview,...info.demo});}).catch(()=>{});
   },[]);
-  const report=(text,tone='ok')=>setNotice({text,tone});
+  const clearNotice=()=>setNotice({text:'',tone:'ok'});
+  const report=(text,tone='ok')=>setNotice({text,tone,close:text?clearNotice:undefined});
+  // A confirmation disappears by itself. An error stays until it is dismissed or the next action starts.
+  useEffect(()=>{
+    if(!notice.text||notice.tone==='error')return;
+    const timer=setTimeout(()=>setNotice(current=>current===notice?{text:'',tone:'ok'}:current),6000);
+    return ()=>clearTimeout(timer);
+  },[notice]);
   const returnTo=useRef(null);
   const lock=useRef(false), generation=useRef(0), main=useRef(null),menuButton=useRef(null);
   async function refresh(){
@@ -268,7 +276,7 @@ function Console(){
       <p className="steps">Step 3 of 3 · Choose who can use this library</p>{access}
       <div className="actions"><Button primary icon="save" label="Finish setup" href={'#libraries/'+id}/></div></Drawer>;
     return <Drawer title={entity.name} busy={busy} close={close} notice={notice} tabs={tabsFor('#users/'+id,tab)}>
-      <fieldset disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
+      <fieldset className="stack" disabled={state.readOnly}><UserAccount {...props} user={entity} section={tab}/></fieldset></Drawer>;
   }
   const inCatalog=page==='catalog'&&!!view.catalogPath;
   const catalogHref=lastCatalog.current?.id===catalogLibrary&&state.libraries.some(l=>l.id===catalogLibrary)
@@ -285,6 +293,6 @@ function Console(){
     </div></aside>
     <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
       <fieldset disabled={busy}>{view.view==='page'?<fieldset disabled={state.readOnly}>{pageContent()}</fieldset>:<Directory page={page} state={state} selected={view.drawer==='edit'?id:undefined}/>}
-        {view.drawer&&drawer()}</fieldset>}</main></div>;
+        {view.drawer&&drawer()}</fieldset>}</main><ConfirmHost/></div>;
 }
 createRoot(document.getElementById('root')).render(<Console/>);

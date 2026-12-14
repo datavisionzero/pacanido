@@ -3,7 +3,7 @@ import {SourceCache} from './source-cache.jsx';
 import {SourceTools,MigrateLookup} from './source-tools.jsx';
 import React,{useEffect,useState} from 'react';
 import {ProfileCatalog} from './profiles.jsx';
-import {Badge,Button,Drawer,Glyph,Notice,Tabs,failure,formatDate,onSubmit} from './actions.jsx';
+import {Badge,Button,Drawer,Glyph,Notice,Tabs,failure,formatDate,onSubmit,ask} from './actions.jsx';
 
 export const pluginSections={installed:'Sources',packages:'Plugins',suggestions:'Suggestions',profiles:'Profiles',catalog:'Plugin catalog'};
 const statusLabels={running:['ok','Running'],disabled:['neutral','Disabled'],stopped:['warn','Stopped after errors'],
@@ -29,8 +29,8 @@ function RestartNotice({data,api,run,reload}){
   if(data.safeMode)return <p className="callout">Safe mode · Only the file name fallback is available.</p>;
   if(!data.restartRequired)return null;
   return <section className="group"><div className="heading"><h2>Restart required</h2>
-    <Button primary icon="power" label="Restart server" onClick={()=>{
-      if(!confirm('Restart the server now? Playback and scans pause for a few seconds.'))return;
+    <Button primary icon="power" label="Restart server" onClick={async()=>{
+      if(!await ask({title:'Restart the server now?',body:'Playback and scans pause for a few seconds.',confirm:'Restart server'}))return;
       run(async()=>{
         await api('server/restart','POST');
         const deadline=Date.now()+90000;
@@ -300,8 +300,8 @@ function Detail({id,state,api,run,data,reload,report,busy,notice}){
         <p>{plural(plugin.ownedVideos,'video belongs','videos belong')} to this source.{plugin.profiles&&!plugin.profiles.includes('*')&&<> Supported profiles: {plugin.profiles.join(', ')}.</>}</p>
         <fieldset className="options"><legend>Enabled for</legend>
           {state.libraries.map(l=>plugin.connection?<div key={l.id}>
-            <MatchingMode label={l.name} available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={mode=>{
-              if(!mode&&!confirm('Disable this source for '+l.name+' and clear its local reference catalog for this library?'))return;
+            <MatchingMode label={l.name} available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={async mode=>{
+              if(!mode&&!await ask({title:'Disable this source for '+l.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
               run(async()=>{await api(path+'/libraries/'+l.id,'PUT',{enabled:!!mode,matchMode:mode||null});await reload();},'Library saved.');
             }}/>
             <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></div>:
@@ -338,12 +338,12 @@ function Detail({id,state,api,run,data,reload,report,busy,notice}){
       {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</section>}
     {plugin.connection&&<section className="group danger-zone"><h2>Remove source</h2>
       <p>Removing this connection erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.</p>
-      <Button danger icon="trash" label="Remove source…" onClick={()=>{
-        if(confirm('Remove '+plugin.name+' now?'))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
+      <Button danger icon="trash" label="Remove source…" onClick={async()=>{
+        if(await ask({title:'Remove '+plugin.name+'?',body:'Erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.',confirm:'Remove source',danger:true}))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
       }}/></section>}
     {!plugin.builtin&&!plugin.connection&&<section className="group danger-zone"><h2>Remove plugin</h2><p>Removes the plugin at the next restart. Metadata it imported stays in the libraries; its videos no longer have an owner and other plugins can take them over. Its profiles stay in the catalog.</p>
-      <Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={()=>{
-        if(confirm('Remove '+plugin.name+'?'))run(async()=>{await api(path,'DELETE');await reload();},'The plugin is removed at the next restart.');
+      <Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={async()=>{
+        if(await ask({title:'Remove '+plugin.name+'?',body:'The plugin is removed at the next restart. Its videos no longer have an owner.',confirm:'Remove plugin',danger:true}))run(async()=>{await api(path,'DELETE');await reload();},'The plugin is removed at the next restart.');
       }}/></section>}
   </>;
 }

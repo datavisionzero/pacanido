@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Badge,Button} from './actions.jsx';
+import {Badge,Button,ask} from './actions.jsx';
 
 export function UserAccount({user,section,api,run}){
   const [recovery,setRecovery]=useState(null);
@@ -41,8 +41,8 @@ export function UserAccount({user,section,api,run}){
       <Button icon="power" label={user.active?'Deactivate account':'Activate account'} onClick={()=>run(()=>api(path,'PATCH',{active:!user.active}),user.active?'Account deactivated.':'Account activated.')}/>
     </section>
     <section className="group danger-zone"><h3>Delete account</h3><p>Permanently removes the account with its history and personal data.</p>
-      <Button danger icon="trash" label="Delete account…" onClick={()=>{
-        if(confirm('Permanently delete '+user.name+' and their personal data?'))
+      <Button danger icon="trash" label="Delete account…" onClick={async()=>{
+        if(await ask({title:'Delete '+user.name+'?',body:'Permanently removes the account with its history and personal data.',confirm:'Delete account',danger:true}))
           run(async()=>{await api(path,'PATCH',{confirmDelete:true});location.hash='users';},'');
       }}/></section>
   </>;

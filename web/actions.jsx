@@ -37,7 +37,57 @@ export function Badge({tone='neutral',children}){
   return <span className={'badge '+tone}>{children}</span>;
 }
 
-export function Notice({notice}){return <p className={'notice '+notice.tone} role="status">{notice.text}</p>;}
+/** Message after an action. On a page it floats above the content; in a drawer it stays in the flow. */
+export function Notice({notice}){
+  return <div className={'notice status '+notice.tone} role="status">{notice.text&&<><span>{notice.text}</span>
+    {notice.close&&<button type="button" className="notice-close quiet" aria-label="Dismiss message" onClick={notice.close}><Glyph icon="close"/></button>}</>}</div>;
+}
+
+/** A titled block of a settings page. `actions` sit beside the title; `danger` marks destructive blocks. */
+export function Section({title,hint,actions,danger=false,level=2,className='',children,...props}){
+  const Heading='h'+level;
+  return <section {...props} className={['group',danger&&'danger-zone',className].filter(Boolean).join(' ')}>
+    <div className="heading"><Heading>{title}</Heading>{actions&&<div className="actions">{actions}</div>}</div>
+    {hint&&<p className="hint">{hint}</p>}
+    {children}
+  </section>;
+}
+
+let openConfirm=null;
+/** Ask before a consequential action. Resolves to true when the user confirms.
+ *  `title` is the question, `body` names the consequences, `confirm` labels the confirming button. */
+export function ask({title,body,confirm='Confirm',danger=false}){
+  return new Promise(resolve=>{
+    if(openConfirm)openConfirm({title,body,confirm,danger,resolve});
+    else resolve(window.confirm([title,body].filter(Boolean).join('\n\n')));
+  });
+}
+/** Renders the dialog for `ask`. Mounted once, outside any disabled fieldset. */
+export function ConfirmHost(){
+  const [request,setRequest]=useState(null),dialog=useRef(null);
+  useEffect(()=>{openConfirm=setRequest;return ()=>{openConfirm=null;};},[]);
+  useLayoutEffect(()=>{
+    if(!request)return;
+    const trigger=document.activeElement;
+    dialog.current.showModal();
+    return ()=>{if(trigger?.isConnected)trigger.focus({preventScroll:true});};
+  },[request]);
+  if(!request)return null;
+  const answer=value=>{request.resolve(value);setRequest(null);};
+  return <dialog className="confirm-dialog" ref={dialog} aria-labelledby="ask-title" onCancel={event=>{event.preventDefault();answer(false);}}>
+    <h2 id="ask-title">{request.title}</h2>
+    {request.body&&<p>{request.body}</p>}
+    <div className="actions"><Button type="button" danger={request.danger} primary={!request.danger} label={request.confirm} onClick={()=>answer(true)}/>
+      <Button type="button" label="Cancel" onClick={()=>answer(false)}/></div>
+  </dialog>;
+}
+
+/** A folder path as shown in lists: relative to the media root when it lies inside it. */
+export function shortPath(path,root){
+  if(!root||path===root)return path;
+  const separator=root.includes('\\')?'\\':'/',base=root.endsWith(separator)?root:root+separator;
+  return path.startsWith(base)?path.slice(base.length):path;
+}
 export function Drawer({title,busy,close,notice,tabs,children,wide=false}){
   const dialog=useRef(null);
   useLayoutEffect(()=>{

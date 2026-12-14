@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Button,formatDate,onSubmit} from './actions.jsx';
+import {Button,formatDate,onSubmit,ask} from './actions.jsx';
 import {collections} from './source-cache.jsx';
 
 export function SourceTools({plugin,api,run,reload}){
@@ -47,8 +47,8 @@ export function MigrateLookup({plugin,api,run}){
     <p>Checks whether this service supports API v1. A successful switch transfers all library priorities, video ownership and pending handovers.
       The plugin is disabled with its original settings intact. The new connection starts in review mode.</p>
     {plugin.stats.suggested>0?<p className="callout">Review the remaining <a href="#plugins/suggestions">suggestions</a> before switching.</p>:
-      <form onSubmit={onSubmit(form=>{
-        if(!confirm('Switch all connected libraries to the API service at '+endpoint+'?'))return;
+      <form onSubmit={onSubmit(async form=>{
+        if(!await ask({title:'Switch to the built-in API client?',body:'All connected libraries switch to the API service at '+endpoint+'.',confirm:'Switch'}))return;
         run(async()=>{
           const result=await api('metadata-sources/migrate','POST',{endpoint,apiKey:form.get('apiKey')});
           location.hash='#plugins/'+encodeURIComponent(result.id);

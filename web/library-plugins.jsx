@@ -1,6 +1,6 @@
 import {MatchingMode} from './matching-mode.jsx';
 import React,{useEffect,useState} from 'react';
-import {Action,Badge,Button,Drawer,onSubmit} from './actions.jsx';
+import {Action,Badge,Button,Drawer,onSubmit,ask} from './actions.jsx';
 import {SettingField,SourceFields} from './plugins.jsx';
 
 const FILENAMES='org.pacanido.filenames';
@@ -151,9 +151,10 @@ export function LibraryPlugins({lib,state,api,run,report,busy,notice}){
   const filenames=data.plugins.find(p=>p.id===FILENAMES);
   const available=data.plugins.filter(p=>!p.enabled&&p.id!==FILENAMES);
   const order=ids=>run(async()=>{await api('libraries/'+lib.id+'/plugins/order','PUT',{plugins:ids});await load();},'Order saved.');
-  const toggle=(p,on,matchMode=p.remote?'off':undefined)=>run(async()=>{
-    if(!on&&p.remote&&!confirm('Disable '+p.name+' and clear its local reference catalog for this library?'))return;
-    await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on,matchMode});await load();},on?p.name+' enabled.':p.name+' disabled.');
+  const toggle=async(p,on,matchMode=p.remote?'off':undefined)=>{
+    if(!on&&p.remote&&!await ask({title:'Disable '+p.name+' for '+lib.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
+    run(async()=>{await api('plugins/'+encodeURIComponent(p.id)+'/libraries/'+lib.id,'PUT',{enabled:on,matchMode});await load();},on?p.name+' enabled.':p.name+' disabled.');
+  };
   const move=(index,step)=>{const ids=enabled.map(p=>p.id);const [item]=ids.splice(index,1);ids.splice(index+step,0,item);order(ids);};
   const owners=[...enabled.filter(p=>p.matches),...(filenames?.enabled?[filenames]:[])];
   return <>
@@ -173,8 +174,8 @@ export function LibraryPlugins({lib,state,api,run,report,busy,notice}){
           <details><summary>Settings for this library</summary><GenericSettings lib={lib} plugin={p} api={api} run={run} reload={load}/></details>}</div>
           <div className="actions">
             {!p.remote&&<Button icon="next" label="Switch to API…" onClick={()=>{report('');setSwitching(p);}}/>}
-            <Action type="button" icon="back" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
-            <Action type="button" icon="next" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
+            <Action type="button" icon="up" label={'Move '+p.name+' up'} disabled={i===0} onClick={()=>move(i,-1)}/>
+            <Action type="button" icon="down" label={'Move '+p.name+' down'} disabled={i===enabled.length-1} onClick={()=>move(i,1)}/>
             <Button icon="power" label="Disable" onClick={()=>toggle(p,false)}/></div></li>)}
         {filenames?.enabled&&<li><div className="card-main"><strong>{enabled.length+1}. {filenames.name}</strong><Badge>Built in · always last</Badge>
           <small>{plural(filenames.ownedVideos,'video','videos')} owned. Waits until the sources above have answered for each file.</small></div>

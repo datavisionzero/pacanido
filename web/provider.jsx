@@ -1,4 +1,4 @@
-import {Badge,Button,formatDate} from './actions.jsx';
+import {Badge,Button,formatDate,ask} from './actions.jsx';
 import React,{useState} from 'react';
 
 function IssuedKey({token}){
@@ -37,15 +37,15 @@ export function Provider({provider,section,api,run}){
     </dl>
     {issued&&<IssuedKey token={issued.token}/>}
     <section className="group danger-zone"><h2>Replace key</h2><p>The current key stops working immediately. Update the script or agent with the new key afterwards.</p>
-      <Button danger icon="key" label="Replace key…" onClick={()=>{
-        if(confirm('Replace the current key for '+provider.name+'?'))run(async()=>setIssued(await api(path+'/rotate','POST')),'Key replaced.');
+      <Button danger icon="key" label="Replace key…" onClick={async()=>{
+        if(await ask({title:'Replace the key of '+provider.name+'?',body:'The current key stops working immediately.',confirm:'Replace key',danger:true}))run(async()=>setIssued(await api(path+'/rotate','POST')),'Key replaced.');
       }}/></section>
   </>;
   return <>
     <dl className="facts"><div><dt>Status</dt><dd>{provider.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>}</dd></div></dl>
     <section className="group"><h2>{provider.active?'Disable API key':'Enable API key'}</h2>
       <p>{provider.active?'Requests with this key are rejected while it is disabled. Its videos keep their metadata but lose their owner, so plugins can take them over.':'Enabling restores the access granted in each library. Videos it owned before stay without owner until it takes them over again.'}</p>
-      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={()=>{if(!provider.active||confirm('Disable '+provider.name+'? Its videos lose their owner.'))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
+      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={async()=>{if(!provider.active||await ask({title:'Disable '+provider.name+'?',body:'Requests with this key are rejected and its videos lose their owner.',confirm:'Disable API key',danger:true}))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
     </section>
   </>;
 }

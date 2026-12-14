@@ -1,4 +1,5 @@
 import React,{useState} from 'react';
+import {ask} from './actions.jsx';
 
 const modes={
   off:['Reference only','No file matching. You can still sync collections and select records in the editor.'],
@@ -10,10 +11,10 @@ const modes={
 export function MatchingMode({label,available=Object.keys(modes),value,onChange,disable=false}){
   const [selected,setSelected]=useState('off');
   const mode=value??selected;
-  const change=onChange?e=>{
+  const change=onChange?async e=>{
     const mode=e.target.value;
-    if(mode==='remote'&&!confirm('Send supported file hashes from this library to the service for matching?'))return;
-    if(mode==='offline'&&!confirm('Switch to offline matching? This pauses active syncs and sets all updates for this source and library to manual.'))return;
+    if(mode==='remote'&&!await ask({title:'Use remote lookup?',body:'Supported file hashes from this library are sent to the service for matching.',confirm:'Use remote lookup'}))return;
+    if(mode==='offline'&&!await ask({title:'Switch to offline matching?',body:'This pauses active syncs and sets all updates for this source and library to manual.',confirm:'Switch to offline'}))return;
     onChange(mode);
   }:e=>setSelected(e.target.value);
   return <label>{label}

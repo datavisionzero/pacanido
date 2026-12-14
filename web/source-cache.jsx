@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,formatDate,onSubmit} from './actions.jsx';
+import {Badge,Button,formatDate,onSubmit,ask} from './actions.jsx';
 
 export const collections={people:'People',studios:'Studios',genres:'Genres',tags:'Tags',categories:'Categories',sources:'Video sources',videos:'Videos and versions',hashIndex:'Hash index'};
 
@@ -98,8 +98,8 @@ function LibraryCache({api,run,path,plugin,info,mode}){
       </form>}
     {job&&<div className="actions">
       {job.state!=='paused'&&(job.state==='syncing'||!!job.due)&&<Button icon="power" label="Pause sync" onClick={()=>change('/pause','POST',undefined,'Sync paused.')}/>}
-      <Button danger icon="trash" label="Clear collection…" onClick={()=>{
-        if(confirm('Clear the local '+collections[kind]+' collection and its schedule for this library?'))change('','DELETE',undefined,'Local collection cleared.');
+      <Button danger icon="trash" label="Clear collection…" onClick={async()=>{
+        if(await ask({title:'Clear the local '+collections[kind]+' collection?',body:'Removes the local copy and its update schedule for this library.',confirm:'Clear collection',danger:true}))change('','DELETE',undefined,'Local collection cleared.');
       }}/>
     </div>}
     {!!job?.completedAt&&<LocalSearch key={kind+job.completedAt} api={api} path={target} kind={kind}/>}

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,formatDate,onSubmit} from './actions.jsx';
+import {Badge,Button,formatDate,onSubmit,ask} from './actions.jsx';
 
 const sources={builtin:['accent','Built in'],plugin:['neutral','Plugin'],admin:['ok','Added here']};
 
@@ -29,8 +29,8 @@ export function ProfileCatalog({api,run,report}){
             const result=await api('profiles/'+encodeURIComponent(p.id)+'/refresh','POST');await load();
             report(result.changed?'Revision '+result.revision+' loaded.':'The profile is up to date.');
           },'')}/>}
-          {p.source==='admin'&&!p.libraries.length&&<Button danger icon="trash" label="Remove" onClick={()=>{
-            if(confirm('Remove the profile '+p.name+'?'))run(async()=>{await api('profiles/'+encodeURIComponent(p.id),'DELETE');await load();},'Profile removed.');
+          {p.source==='admin'&&!p.libraries.length&&<Button danger icon="trash" label="Remove" onClick={async()=>{
+            if(await ask({title:'Remove the profile '+p.name+'?',confirm:'Remove profile',danger:true}))run(async()=>{await api('profiles/'+encodeURIComponent(p.id),'DELETE');await load();},'Profile removed.');
           }}/>}
         </div></li>;
     })}</ul>

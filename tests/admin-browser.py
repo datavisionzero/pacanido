@@ -314,7 +314,7 @@ with sync_playwright() as playwright:
     menu("System").click()
     expect(page.get_by_role("heading", name="System", exact=True)).to_be_visible()
     current("Server")
-    expect(page.get_by_text("Not configured")).to_be_visible()
+    expect(page.get_by_text("Automatic")).to_be_visible()
     expect(link("Connect a TV or app")).to_have_attribute("href", "/pair.html")
     pair = page.request.post(base + "/api/device/authorize", data={"name": "Living Room TV"}).json()
     phone = page.context.new_page()
