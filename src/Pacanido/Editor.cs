@@ -18,7 +18,7 @@ static class Editor
             return new
             {
                 contractVersion = "1.0.0", serverId = db.Rows("SELECT id FROM installation")[0]["id"],
-                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "addVersion", "deleteFile" },
+                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "rename", "addVersion", "deleteFile" },
                 limits = new { videos = 10000, records = 1000, fileOperations = FileOperations.Limit, reservationSeconds = FileOperations.Lifetime, retentionSeconds = Sync.RetentionSeconds },
                 libraries = db.Rows("SELECT id,name FROM libraries ORDER BY name").Select(l =>
                 {

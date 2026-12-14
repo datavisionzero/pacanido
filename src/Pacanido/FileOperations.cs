@@ -119,7 +119,7 @@ sealed class FileOperations(Database store, ILogger<FileOperations> log) : Backg
     static Plan Check(SqliteConnection db, string library, string op, Intent i, HashSet<string> affected)
     {
         bool source = i.Kind != "addVersion", destination = i.Kind != "deleteFile";
-        if (i.Kind is not ("move" or "deleteFile" or "addVersion") || source != (i.From != null) || destination != (i.To != null)
+        if (i.Kind is not ("move" or "rename" or "deleteFile" or "addVersion") || source != (i.From != null) || destination != (i.To != null)
             || source != (i.FileId != null) || source != (i.FileRevision != null) || !source && i.VideoId == null
             || (i.VideoId != null) != (i.VideoRevision != null) || i.VersionLabel != null && (source || i.VersionLabel.Length > 255))
             throw Conflict("invalid_intent");
@@ -147,6 +147,10 @@ sealed class FileOperations(Database store, ILogger<FileOperations> log) : Backg
         }
         var from = Resolve(i.From);
         var to = Resolve(i.To);
+        if (i.Kind == "rename" && (i.From!.FolderId != i.To!.FolderId ||
+            Path.GetDirectoryName(i.From.RelativePath) != Path.GetDirectoryName(i.To.RelativePath) ||
+            Path.GetExtension(i.From.RelativePath) != Path.GetExtension(i.To.RelativePath)))
+            throw Conflict("invalid_intent");
         if (affected.Count != 0) throw Conflict("shared_root");
         if (i.To != null && db.Rows("SELECT 1 FROM files WHERE folder=$folder AND rel=$rel AND NOT missing",
             ("folder", i.To.FolderId), ("rel", i.To.RelativePath)).Count > 0) throw Conflict("destination_occupied");
@@ -187,7 +191,8 @@ sealed class FileOperations(Database store, ILogger<FileOperations> log) : Backg
                     throw Conflict("path_reserved");
         }
         catch (ApiError e) { error = e.Code; }
-        var impact = new { affectedLibraries = affected, lastAvailableVersion = plan?.LastAvailable, verification = i.Kind == "deleteFile" ? "absence" : "sha256" };
+        var verification = i.Kind switch { "deleteFile" => "absence", "rename" => "metadata", _ => "sha256" };
+        var impact = new { affectedLibraries = affected, lastAvailableVersion = plan?.LastAvailable, verification };
         db.Run("""
             INSERT INTO editorItems(operation,item,request,state,error,impact,file,fileRevision,video,videoRevision,due)
             VALUES($op,$item,$request,$state,$error,$impact,$file,$rev,$video,$vr,$due)
@@ -258,8 +263,17 @@ sealed class FileOperations(Database store, ILogger<FileOperations> log) : Backg
             throw Conflict("source_changed");
         if (before != null || plan.To != null && after == null) throw new IOException();
         if (after == null) return new("completed");
-        var hash = await Digest(after, stop);
-        if (!hash.Equals((string?)row["digest"], StringComparison.OrdinalIgnoreCase)) throw Conflict("digest_mismatch");
+        string? hash = null;
+        if (i.Kind == "rename")
+        {
+            if (after.Length != plan.Size || after.LastWriteTimeUtc.Ticks != plan.Modified)
+                throw Conflict("source_changed");
+        }
+        else
+        {
+            hash = await Digest(after, stop);
+            if (!hash.Equals((string?)row["digest"], StringComparison.OrdinalIgnoreCase)) throw Conflict("digest_mismatch");
+        }
         string? analysis = null;
         if (i.Kind == "addVersion")
         {
@@ -292,9 +306,12 @@ sealed class FileOperations(Database store, ILogger<FileOperations> log) : Backg
             case "deleteFile":
                 db.Run("UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE id=$file", args);
                 break;
+            case "rename":
             case "move":
+                // A rename keeps the existing digest (including NULL) and scanner state.
                 db.Run("""
-                    UPDATE files SET folder=$folder,rel=$rel,modified=$modified,sha256=$digest,shaError=NULL,revision=revision+1 WHERE id=$file;
+                    UPDATE files SET folder=$folder,rel=$rel,modified=$modified,sha256=coalesce($digest,sha256),
+                        shaError=CASE WHEN $digest IS NULL THEN shaError END,revision=revision+1 WHERE id=$file;
                     DELETE FROM pluginMatches WHERE file=$file AND state<>'applied'
                     """, args);
                 break;

@@ -58,7 +58,7 @@ For records, use `people`, `studios`, `sources`, `genres`, `tags` or `categories
 
 ## Local media changes
 
-The Mac performs all file writes and handles companion files. Keep server mounts read-only. Convert outside discovery and prepare just before publishing. The server verifies paths and bytes and never moves, converts or deletes media. Use one fresh operation ID for each batch and distinct item IDs (1–128 ASCII letters, digits, hyphens or underscores). Up to 100 items share one deadline, one hour after preparation. Example POST to `/file-operations` for an assigned file:
+The Mac performs all file writes and handles companion files. Keep server mounts read-only. Convert outside discovery and prepare just before publishing. The server verifies the reported result and never moves, converts or deletes media. Use one fresh operation ID for each batch and distinct item IDs (1–128 ASCII letters, digits, hyphens or underscores). Up to 100 items share one deadline, one hour after preparation. Example POST to `/file-operations` for an assigned file:
 
 ```json
 {
@@ -88,6 +88,7 @@ Poll `GET /file-operations/edit-42` while preparing. A ready item looks like thi
 
 Only publish a **ready** item before expiry after rechecking the mapped paths and local state. A ready receipt never proves a local action has not already happened. Persist local outcomes before sending reports. Wait for verification without repeating disk changes.
 
+* `rename` is optional. Use it only when the server advertises the `rename` feature. Send the same fields as for `move` and change only the filename stem. The folder ID, parent directory and extension must match. The client must rename the existing file in place. The server reports `impact.verification` as `metadata`, checks that the original path disappeared and compares the destination size and last write time with the original catalog values. It retains any existing SHA-256 without reading the media. A replacement with identical size and modification time cannot be detected by these checks. Use `move` when content verification is needed.
 * `move` needs the current file ID, file revision and exact source and destination. For an unassigned file use null videoId and omit videoRevision. SHA-256 is computed on demand before moving and must match the new file after the source disappears. File ID, history, links, label and assets survive. External subtitles are rediscovered.
 * `addVersion` takes videoId, videoRevision, to and optional versionLabel. Leave the original alone. Report the new file's full SHA-256. The server checks the digest and video stream and attaches one new file. Use the same reviewed video revision for siblings in one operation. Only this batch's successful changes are credited.
 * `deleteFile` takes the same source information as move and no destination. Show the last available version warning before deletion. Absence must be verified on a readable share. Missing files keep their association and history.
