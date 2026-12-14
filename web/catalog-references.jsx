@@ -112,7 +112,8 @@ function Review({item,profile,path,form,setForm,file,videoId,done}){
       {item.matches.filter(m=>m.id!==videoId).map(m=><p className="hint" key={m.id}>Possible existing video · {m.name} · {m.id}</p>)}
       <Differences profile={profile} kind="videos" fields={item.fields} current={form.fields} checked={fields}
         toggle={key=>setFields(fields.includes(key)?fields.filter(k=>k!==key):[...fields,key])}/>
-      {file&&<label>Version label<select value={version} onChange={e=>setVersion(e.target.value)}>
+      {!item.versions.length&&<p className="hint">The source lists no file version for this video yet, so no file is matched to it automatically. You can still use its metadata. The video stays linked to this source entry, and a file that matches a later version joins it.</p>}
+      {file&&item.versions.length>0&&<label>Version label<select value={version} onChange={e=>setVersion(e.target.value)}>
         <option value="">Keep draft label</option>
         {item.versions.map(v=><option value={v.id} key={v.id}>{v.versionLabel||v.id} · {Object.values(v.hashes).join(' · ')}</option>)}
       </select></label>}
@@ -171,6 +172,7 @@ export function ReferencePanel({lib,...props}){
       {picture(path,item)}
       <div className="card-main"><strong>{item.name}</strong>
         {item.linked?<Badge>Linked</Badge>:item.matches.length>0&&<Badge tone="warn">Possible match</Badge>}
+        {item.kind==='videos'&&!item.versions.length&&<Badge>No file version</Badge>}
         <small>{[source.name,item.id,toInput(item.fields.handle),item.fields.externalId1,item.fields.externalId2].filter(Boolean).join(' · ')}</small>
       </div>
       <Button type="button" icon="next" label="Review" onClick={()=>setSelected(item)}/>

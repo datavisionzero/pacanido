@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 20;
+    public const int SchemaVersion = 21;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -82,7 +82,11 @@ sealed class Database
             AddColumn("profiles", "publisherRevision", "INTEGER");
             AddColumn("videos", "owner", "TEXT");
             AddColumn("videos", "locked", "INTEGER NOT NULL DEFAULT 0");
-            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0) AddColumn("plugins", "name", "TEXT");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0)
+            {
+                AddColumn("plugins", "name", "TEXT");
+                AddColumn("plugins", "recheckDays", "INTEGER NOT NULL DEFAULT 0");
+            }
         }
         db.Run("PRAGMA user_version=" + SchemaVersion);
         db.Run("""
@@ -150,7 +154,9 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
             CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
-                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT);
+                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT,
+                -- Remote lookup asks again for files without a match after this many days; 0 never does.
+                recheckDays INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS metadataSources(plugin TEXT PRIMARY KEY REFERENCES plugins ON DELETE CASCADE,connection TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
                 priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',matchMode TEXT NOT NULL DEFAULT 'remote',

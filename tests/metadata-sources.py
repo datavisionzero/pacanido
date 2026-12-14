@@ -351,6 +351,190 @@ def check_artwork(directory):
             service.shutdown()
 
 
+def check_unversioned(directory):
+    """Use a catalog video that has no file version yet, then match its first version by hash."""
+    import runpy
+    sample = runpy.run_path("examples/metadata-source/service.py")
+    state = {"released": False}
+    requests = []
+
+    class Catalog(sample["Service"]):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(self.path)
+            if self.path != "/v1/sync" or body["collection"] != "videos":
+                return self.reply({}, 400)
+            signal, announced = sample["collection_items"]("videos")
+            if not state["released"]:
+                signal["versions"] = []
+            self.reply({"mode": "changes" if "cursor" in body else "snapshot", "items": [signal, announced], "deleted": [],
+                        "checkpoint": "released" if state["released"] else "announced"})
+
+    media = directory / "media"
+    media.mkdir()
+    shutil.copy("samples/library/signal-320.mp4", media)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as service, running(env) as call:
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        try:
+            library = call("/admin/libraries", "POST", {"name": "Announced", "folders": [str(media)]})["id"]
+            source = call("/admin/metadata-sources", "POST", {"endpoint": f"http://127.0.0.1:{service.server_port}",
+                          "libraries": [library], "matchMode": "offline", "autoApply": True})["id"]
+            lib = f"/admin/libraries/{library}"
+            cache = lib + "/metadata-sources/" + source + "/cache"
+            refs = lib + "/references"
+
+            def sync():
+                call(cache + "/videos", "PUT", {})
+                wait(lambda: call(cache)[0]["state"] != "syncing")
+                assert call(cache)[0]["state"] == "idle", call(cache)
+
+            def match():
+                with sqlite3.connect(database) as db:
+                    return db.execute("SELECT state,video FROM pluginMatches WHERE plugin=?", (source,)).fetchone()
+
+            with sqlite3.connect(database) as db:
+                file, = wait(lambda: db.execute("SELECT id FROM files").fetchone())
+                db.execute("UPDATE files SET observed=observed-60")
+            sync()
+            # Both videos are cached and found by title. Neither has a hash, so the file matches nothing.
+            assert wait(match) == ("none", None)
+            assert call(cache)[0]["records"] == 2
+            assert [(v["id"], v["versions"]) for v in call(cache + "/videos")] == [("relay", 0), ("signal", 0)]
+            assert not call(cache + "/videos?field=hash&query=e1cd9aff5da0dca5")
+            entry, = call(refs + "/" + source, "POST", {"collection": "videos", "query": "signal"})["items"]
+            assert entry["versions"] == [] and not entry["linked"] and len(entry["parts"]) == 2
+            with sqlite3.connect(database) as db:
+                assert not db.execute("SELECT 1 FROM sourceHashes").fetchall() and not db.execute("SELECT 1 FROM videos").fetchall()
+
+            # The administrator uses the metadata for a library video, here before any file belongs to it.
+            links = [{"kind": p["entry"]["kind"], "role": p.get("role"), "reference": {"token": p["entry"]["token"], "create": True}}
+                     for p in entry["parts"]]
+            video = call(lib + "/videos", "POST", {"fields": entry["fields"], "locked": True, "associations": links,
+                                                   "videoReference": entry["token"]})["id"]
+            assert call(refs + "/links/videos/" + video)[0]["remoteId"] == "signal"
+
+            # The source adds the first version under the same ID. The link stays and the file now matches by hash.
+            state["released"] = True
+            sync()
+            assert [(v["id"], v["versions"]) for v in call(cache + "/videos")] == [("relay", 0), ("signal", 1)]
+            found, = call(cache + "/videos?field=hash&query=e1cd9aff5da0dca5")
+            assert found["id"] == "signal"
+            entry, = call(refs + "/" + source, "POST", {"collection": "videos", "query": "signal"})["items"]
+            assert entry["linked"] == video and entry["versions"][0]["hashes"]["oshash"] == "e1cd9aff5da0dca5"
+            # The linked video is locked, so the match waits for the administrator instead of creating a duplicate.
+            suggestion, = wait(lambda: call("/admin/plugins/suggestions"))
+            assert suggestion["file"] == file and "linked to" in suggestion["error"] and "locked" in suggestion["error"], suggestion
+            with sqlite3.connect(database) as db:
+                assert db.execute("SELECT id FROM videos").fetchall() == [(video,)]
+                assert db.execute("SELECT video FROM files").fetchone() == (None,)
+            call(f"/admin/plugins/suggestions/{source}/{file}", "POST", {"accept": True})
+            assert match() == ("applied", video)
+            with sqlite3.connect(database) as db:
+                assert db.execute("SELECT id,title,locked FROM videos").fetchall() == [(video, "Signal study", 1)]
+                assert db.execute("SELECT video FROM files").fetchone() == (video,)
+                assert db.execute("SELECT count(*) FROM records").fetchone() == (2,)
+            assert call(refs + "/links/videos/" + video)[0]["remoteId"] == "signal"
+            assert set(requests) == {"/v1/sync"}, requests
+        finally:
+            service.shutdown()
+
+
+def check_versions(directory):
+    """Recognize a second version late: it leaves its file name video and joins the video of its source video."""
+    import runpy
+    sample = runpy.run_path("examples/metadata-source/service.py")
+    first, second = "e1cd9aff5da0dca5", "875f31b11a0ff60a"
+    known = {first}
+    asked = []
+
+    class Lookup(sample["Service"]):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/v1/lookup/batch":
+                return self.reply({}, 400)
+            results = []
+            for item in body["items"]:
+                value = item["hashes"]["oshash"]
+                asked.append(value)
+                match = sample["lookup"](sample["fixture"]["hashes"])
+                # Both files are versions of the one source video.
+                match["document"]["versions"] = [{"hashes": {"oshash": value}}]
+                results.append({"id": item["id"], "status": "match", "match": match} if value in known
+                               else {"id": item["id"], "status": "missing"})
+            self.reply({"results": results})
+
+    media = directory / "media"
+    for folder, name in (("one", "signal-320.mp4"), ("two", "signal-480.webm")):
+        (media / folder).mkdir(parents=True)
+        shutil.copy("samples/library/" + name, media / folder)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+
+    def rows(sql, *args):
+        with sqlite3.connect(database) as db:
+            return db.execute(sql, args).fetchall()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Lookup) as service, running(env) as call:
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        try:
+            library = call("/admin/libraries", "POST", {"name": "Versions", "folders": [str(media)]})["id"]
+            source = call("/admin/metadata-sources", "POST", {"endpoint": f"http://127.0.0.1:{service.server_port}",
+                          "libraries": [library], "matchMode": "remote", "autoApply": True})["id"]
+            names = "org.pacanido.filenames"
+            call(f"/admin/plugins/{names}/libraries/{library}", "PUT", {"enabled": True})
+            wait(lambda: rows("SELECT count(*) FROM files")[0][0] == 2)
+            rows("UPDATE files SET observed=observed-60")
+
+            def answers():
+                return dict(rows("SELECT f.oshash,m.state FROM pluginMatches m JOIN files f ON f.id=m.file WHERE m.plugin=?", source))
+
+            # The source knows the first file. The other one gets its video from the file name plugin.
+            wait(lambda: rows("SELECT count(*) FROM videos")[0][0] == 2)
+            assert answers() == {first: "applied", second: "none"}, answers()
+            (video,), = rows("SELECT video FROM files WHERE oshash=?", first)
+            (placeholder,), = rows("SELECT video FROM files WHERE oshash=?", second)
+            assert placeholder and placeholder != video
+            # An applied match remembers its source video without the administrator's help.
+            assert rows("SELECT remoteId,video,sourceName FROM sourceLinks WHERE kind='videos'") == [("signal", video, "Signal archive")]
+            assert call(f"/admin/libraries/{library}/references/links/videos/{video}")[0]["remoteId"] == "signal"
+            rows("INSERT INTO feedback(user,subject,favorite,favoriteAt) SELECT id,?,1,1 FROM users", placeholder)
+
+            # Remote lookup asks once. A source can have files without a match asked again after a week or a month.
+            settings = "/admin/plugins/" + source
+            state = lambda: next(p for p in call("/admin/plugins")["plugins"] if p["id"] == source)
+            assert state()["recheckDays"] == 0
+            call(settings, "PATCH", {"recheckDays": 5}, 400)
+            call("/admin/plugins/" + names, "PATCH", {"recheckDays": 7}, 400)
+            call(settings, "PATCH", {"recheckDays": 7})
+            assert state()["recheckDays"] == 7
+            known.add(second)
+            time.sleep(3)
+            assert asked.count(second) == 1 and answers()[second] == "none"
+
+            # After a week the source is asked again. It now knows the file as a version of the same video.
+            rows("UPDATE pluginMatches SET at=at-8*86400 WHERE state='none'")
+            call(settings, "PATCH", {"recheckDays": 7})
+            # The old answer is forgotten first, so the file has none for a moment.
+            wait(lambda: answers().get(second) == "applied")
+            assert asked.count(second) == 2 and asked.count(first) == 1, asked
+            assert rows("SELECT id,title FROM videos") == [(video, "Signal study")]
+            assert rows("SELECT DISTINCT video FROM files") == [(video,)]
+            assert rows("SELECT remoteId,video FROM sourceLinks WHERE kind='videos'") == [("signal", video)]
+            assert rows("SELECT subject,favorite FROM feedback") == [(video, 1)]
+            assert rows("SELECT count(*) FROM records") == [(2,)]
+        finally:
+            service.shutdown()
+
+
 def check_matching(directory):
     """Match the same file against an index and an offline copy, with no lookup fallback."""
     import runpy
@@ -611,6 +795,9 @@ def check_editor(directory):
             assert live["id"] == "p1"
             clip, = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "query": "Signal"})["items"]
             assert clip["id"] == "signal" and clip["parts"][1]["role"] == "Director"
+            # A live result without a file version is reviewed like any other video.
+            announced, = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "query": "Relay"})["items"]
+            assert announced["id"] == "relay" and announced["versions"] == [] and announced["parts"][1]["role"] == "Actor"
         finally:
             process.terminate()
             process.wait(timeout=10)
@@ -873,6 +1060,10 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
         base_url = f"http://127.0.0.1:{service.server_port}"
         with tempfile.TemporaryDirectory() as gallery_dir:
             check_artwork(Path(gallery_dir).resolve())
+        with tempfile.TemporaryDirectory() as unversioned_dir:
+            check_unversioned(Path(unversioned_dir).resolve())
+        with tempfile.TemporaryDirectory() as versions_dir:
+            check_versions(Path(versions_dir).resolve())
         with tempfile.TemporaryDirectory() as matching_dir:
             check_matching(Path(matching_dir).resolve())
         with tempfile.TemporaryDirectory() as revisions_dir:

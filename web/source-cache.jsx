@@ -25,7 +25,8 @@ function LocalSearch({api,path,kind}){
     {results&&<>
       {results.items.length?<ul className="cards">{results.items.slice(0,20).map(item=><li key={item.id}>
         {item.image&&<img loading="lazy" alt="" width="56" height="56" style={{objectFit:'cover'}} src={'/admin/'+path+'/images/'+item.image}/>}
-        <div className="card-main"><strong>{item.name}</strong><small className="path">{[item.id,item.externalId1,item.externalId2].filter(Boolean).join(' · ')}</small></div>
+        <div className="card-main"><strong>{item.name}</strong>{kind==='videos'&&!item.versions&&<Badge>No file version</Badge>}
+          <small className="path">{[item.id,item.externalId1,item.externalId2].filter(Boolean).join(' · ')}</small></div>
       </li>)}</ul>:<p className="empty">No records found.</p>}
       <div className="actions">
         {results.offset>0&&<Button disabled={busy} icon="back" label="Previous page" onClick={()=>search(results.query,results.field,results.offset-20)}/>}

@@ -39,7 +39,10 @@ sealed partial record MetadataSource
         if (index && obj.Any(p => p.Key is not ("id" or "versions")))
             throw Invalid("A hash index record contains only an ID and versions.");
 
-        if (video && Text(obj["schemaVersion"]) != "1" || obj["versions"] is not JsonArray { Count: > 0 and <= 100 } versions
+        // A catalog video may be published before anyone has a file of it. It then has no versions and no
+        // hashes, so it can be found and reviewed but never matches a file.
+        var listed = video && !obj.ContainsKey("versions") ? new JsonArray() : obj["versions"];
+        if (video && Text(obj["schemaVersion"]) != "1" || listed is not JsonArray { Count: <= 100 } versions
             || obj.ContainsKey("profileId") && Text(obj["profileId"]) != profile
             || obj.ContainsKey("profileRevision") && (obj["profileId"] == null || obj["profileRevision"] is not JsonValue rev
                 || !rev.TryGetValue<long>(out var revision) || revision < 1))

@@ -1,6 +1,6 @@
 # Run a Metadata Source API service
 
-This [Python example](service.py) implements the [Metadata Source API v1 draft](../../contracts/metadata-source-v1.md) using only the standard library. It serves a fixed [Signal dataset](fixture.json) with one video, two people, a studio and [sample artwork](../../samples/library/artwork). For a smaller implementation, start with [discovery and a single lookup](../../contracts/metadata-source-v1.md#getting-started-in-5-minutes).
+This [Python example](service.py) implements the [Metadata Source API v1 draft](../../contracts/metadata-source-v1.md) using only the standard library. It serves a fixed [Signal dataset](fixture.json) with one video, a second video [without a file version](../../contracts/metadata-source-v1.md#videos-without-a-file-version), two people, a studio and [sample artwork](../../samples/library/artwork). For a smaller implementation, start with [discovery and a single lookup](../../contracts/metadata-source-v1.md#getting-started-in-5-minutes).
 
 Run all commands from the repository root or the extracted developer kit.
 

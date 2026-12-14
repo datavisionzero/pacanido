@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Metadata source API",
-    "version": "1.0.0-draft.6",
+    "version": "1.0.0-draft.7",
     "description": "External catalog service called by a metadata client. Retain the configured base path. Use either anonymous access or a service-issued Bearer key for all operations."
   },
   "security": [
@@ -1039,7 +1039,8 @@
           },
           "versions": {
             "type": "array",
-            "minItems": 1,
+            "description": "Known file versions. Empty for a video that has no file version yet: it can be browsed, searched and synchronized, and matches no file.",
+            "minItems": 0,
             "maxItems": 100,
             "items": {
               "type": "object",
@@ -1209,7 +1210,8 @@
           },
           "versions": {
             "type": "array",
-            "minItems": 1,
+            "description": "Videos without a file version need no index item. An item with no versions matches no file.",
+            "minItems": 0,
             "maxItems": 100,
             "items": {
               "type": "object",

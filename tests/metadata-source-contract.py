@@ -36,7 +36,7 @@ guide = (contracts / "metadata-source-v1.md").read_text()
 examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
 names = [
     "Capabilities", "Lookup", "Match",  # Two-endpoint quick start
-    "Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page",
+    "Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Page",
     "Sync", "SyncPage", "SyncPage", "SyncPage", "HashIndexRecord", "VideoFetch",
 ]
 assert len(examples) == len(names)
@@ -48,6 +48,13 @@ for name, payload in zip(names, examples):
         assert payload["hashes"] == {"oshash": fixture["hashes"]["oshash"]}
     if name == "Match":
         assert payload["document"]["versions"][0]["hashes"] == {"oshash": fixture["hashes"]["oshash"]}
+# A video may have no file version. A lookup match and a version always carry a hash.
+announced = {"schemaVersion": "1", "video": fixture["videoWithoutVersion"], "versions": []}
+validator_for("SyncVideo").validate(announced)
+validator_for("Page").validate({"items": [announced]})
+validator_for("SyncPage").validate({"mode": "snapshot", "items": [announced], "deleted": [], "checkpoint": "r1"})
+assert not validator_for("Match").is_valid({"confidence": "exact", "document": announced})
+assert not validator_for("SyncVideo").is_valid(dict(announced, versions=[{"id": "v1", "hashes": {}}]))
 print("Metadata source v1 examples passed.")
 
 
@@ -128,6 +135,13 @@ def conform(url, key):
             assert len(first["items"]) == 1
             if collection == "videos":
                 assert first["items"][0]["video"]["id"] == "signal"
+                if op == "catalog":
+                    # Videos with and without a file version share the catalog.
+                    second = call(op, "Page", dict(body, cursor=first["nextCursor"]))["items"][0]
+                    assert second["video"] == fixture["videoWithoutVersion"] and second["versions"] == []
+                else:
+                    found = call(op, "Page", dict(body, query="Relay"))["items"]
+                    assert [item["video"]["id"] for item in found] == ["relay"] and found[0]["versions"] == []
             elif op == "search":
                 assert "signal" in first["items"][0]["name"].casefold()
             elif collection == "people":
@@ -155,6 +169,7 @@ def conform(url, key):
                 index = records["signal"]
                 validator_for("HashIndexRecord").validate(index)
                 assert index["versions"][0]["hashes"] == fixture["hashes"]
+                assert not records.get("relay", {}).get("versions")
                 if "videoFetch" in features:
                     fetch = {"id": "signal"}
                     validator_for("VideoFetch").validate(fetch)
@@ -167,6 +182,7 @@ def conform(url, key):
                     call("video", data=dict(fetch, hashes=fixture["hashes"]), expected=(400,))
             elif collection == "videos":
                 assert records["signal"]["versions"][0]["hashes"] == fixture["hashes"]
+                assert records["relay"]["video"] == fixture["videoWithoutVersion"] and records["relay"]["versions"] == []
             else:
                 assert set(records) == {item["id"] for item in fixture[collection]}
             delta = call("sync", "SyncPage", dict(body, cursor=page["checkpoint"]))

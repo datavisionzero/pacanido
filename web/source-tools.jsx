@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Button,Section,formatDate,onSubmit,ask} from './actions.jsx';
+import {Badge,Button,Section,formatDate,onSubmit,ask} from './actions.jsx';
 import {collections} from './source-cache.jsx';
 
 /** The connection check of an API source: endpoint, authentication, last verification and lookup pauses. */
@@ -43,7 +43,8 @@ export function CatalogPreview({plugin,api,run}){
       <Button primary icon="search" disabled={!plugin.enabled} label="Show records"/>
     </form>
     {page&&(page.items.length?<ul className="cards">{page.items.map(item=><li key={item.video?.id??item.id}>
-      <div className="card-main"><strong>{item.video?.title??item.name}</strong><small className="path">{item.video?.id??item.id}</small></div></li>)}</ul>:
+      <div className="card-main"><strong>{item.video?.title??item.name}</strong>{item.video&&!item.versions?.length&&<Badge>No file version</Badge>}
+        <small className="path">{item.video?.id??item.id}</small></div></li>)}</ul>:
       <p className="empty">No records found.</p>)}
     {page?.nextCursor&&<Button icon="next" disabled={!plugin.enabled} label="Next page" onClick={()=>browse(page.selection,page.nextCursor)}/>}
   </Section>;

@@ -122,7 +122,7 @@ static class SourceReview
                 }
             }
             var result = new { token, kind, id = record.Id, name = record.Name, fields, linked, matches, dependency, parts,
-                versions = video ? item["versions"] : null, image = record.Token != null, source = name, plugin };
+                versions = video ? item["versions"] ?? new JsonArray() : null, image = record.Token != null, source = name, plugin };
             reviewed[(kind, record.Id)] = result;
             return result;
         }

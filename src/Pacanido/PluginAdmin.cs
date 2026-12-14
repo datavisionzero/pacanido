@@ -72,6 +72,7 @@ static class PluginAdmin
             disabledReason = (string?)row?["disabledReason"],
             enabled,
             autoApply = row == null || (long)row["autoApply"]! != 0,
+            recheckDays = row == null ? 0 : (long)row["recheckDays"]!,
             capabilities = new
             {
                 matchers = plugin?.Matchers.Length ?? 0,
@@ -381,6 +382,12 @@ static class PluginAdmin
                 db.Run("UPDATE plugins SET settings=$s WHERE id=$id", ("s", merged.ToJsonString()), ("id", id));
             }
             if (body.AutoApply != null) db.Run("UPDATE plugins SET autoApply=$v WHERE id=$id", ("v", body.AutoApply), ("id", id));
+            if (body.RecheckDays is { } days)
+            {
+                if (plugin.Source == null || days is not (0 or 7 or 30))
+                    throw new ApiError(400, "invalid_field", "A metadata source checks unmatched files again never (0), weekly (7) or monthly (30).", "recheckDays");
+                db.Run("UPDATE plugins SET recheckDays=$v WHERE id=$id", ("v", days), ("id", id));
+            }
             // Enabling clears an automatic stop; failed files get another attempt.
             if (body.Enabled == true) db.Run("UPDATE plugins SET enabled=1,failures=0,disabledReason=NULL WHERE id=$id; DELETE FROM pluginMatches WHERE plugin=$id AND state='failed'", ("id", id));
             if (body.Enabled == false) db.Run("UPDATE plugins SET enabled=0,disabledReason=NULL WHERE id=$id", ("id", id));
@@ -569,7 +576,7 @@ static class PluginAdmin
 record RepositoryInput(string[]? Urls);
 record PluginOrder(string[] Plugins);
 record InstallInput(string Repository, string Id, string? Version = null);
-record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null);
+record PluginInput(bool? Enabled = null, bool? AutoApply = null, JsonObject? Settings = null, int? RecheckDays = null);
 record SuggestionInput(bool Accept, string? MatchGeneration = null);
 record RefreshSourceInput(string? ApiKey = null, bool? AutoApply = null);
 record MigrateLookupInput(string Endpoint, string? ApiKey = null);

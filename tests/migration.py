@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as temp:
         db.execute("ALTER TABLE sprites DROP COLUMN format")
         db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchMode")
         db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchGeneration")
+        db.execute("ALTER TABLE plugins DROP COLUMN recheckDays")
         # The current trigger reads publisherRevision; older schemas had none that did.
         db.execute("DROP TRIGGER sync_profile_selection")
         db.execute("ALTER TABLE profiles DROP COLUMN publisherRevision")
@@ -48,6 +49,8 @@ with tempfile.TemporaryDirectory() as temp:
         assert [row[1] for row in db.execute("PRAGMA table_info(libraryPreferences)")] == ["user","library","videoCardSecondaryField"]
         assert all(db.execute(f"PRAGMA table_info({table})").fetchall() for table in ("editorOperations", "editorItems", "editorPaths", "metadataSources", "sourceSync", "sourceRecords", "sourceHashes", "sourcePayloads", "sourceLinks"))
         assert {"matchMode", "matchGeneration"} <= {row[1] for row in db.execute("PRAGMA table_info(libraryPlugins)")}
+        # Sources from before the timed recheck never ask again on their own.
+        assert [row[4] for row in db.execute("PRAGMA table_info(plugins)") if row[1]=="recheckDays"] == ["0"]
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))
         # Profiles from before publisher revisions keep their local revision and have none from a publisher.

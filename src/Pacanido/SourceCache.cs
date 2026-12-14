@@ -108,7 +108,8 @@ static class SourceCache
                 _ => throw new ApiError(400, "invalid_field", "Choose name, id or hash.")
             };
             return db.Page(ctx, """
-                SELECT remoteId AS id,name,externalId1,externalId2,CASE WHEN mime IS NOT NULL THEN id END AS image
+                SELECT remoteId AS id,name,externalId1,externalId2,CASE WHEN mime IS NOT NULL THEN id END AS image,
+                    (SELECT count(DISTINCT version) FROM sourceHashes WHERE record=sourceRecords.id) AS versions
                 FROM sourceRecords WHERE job=$job AND pending=0 AND
                 """ + " " + predicate + " ORDER BY name,remoteId", ("job", job), ("q", term));
         });

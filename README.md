@@ -155,6 +155,8 @@ Open the source and use **Libraries → Local reference catalog → Save and syn
 
 A local miss never triggers remote hash lookup. If the service only indexes SHA-256, enable SHA-256 in the library. Matching requires one unambiguous version and agreement on every shared hash. When the index and fetched video disagree, refresh the index. Publishing changed records rechecks eligible files and replaces outstanding suggestions. Applied or dismissed results, locks and source priorities are preserved.
 
+Remote lookup asks the service once for each file. A service may learn a file's hash later, so each source has the setting **Check files without a match again**: never, every week or every month. It applies to libraries that use Remote lookup and starts with never. A local hash index and an offline copy notice new hashes with every synchronization, so prefer them for a catalog that often lists videos before their files. **Check unmatched files again** asks at once.
+
 Open a connection to verify its credentials and refresh capabilities on its **Overview**. **Browse → Service catalog** previews available records: it sends search terms to the service and leaves your library unchanged.
 
 For a service advertising `sync`, choose a collection under **Local reference catalog** in the card of each library on the **Libraries** tab. Select manual, hourly, daily or weekly updates and choose **Save and sync now**. Repeat for each collection you want. People and videos can include portraits and covers if the service supports artwork. **Browse → Local records** works with the service offline. Use a partial name, an exact source or external ID, or a full video file hash. These records stay out of library lists and playback.
@@ -164,6 +166,10 @@ Each update keeps the last complete copy available. Pause to preserve progress a
 Disabling the whole source suspends downloads and keeps local copies. Removing its library access clears that library's copies and schedules. Removing the source clears them for every library. Existing library metadata remains available.
 
 In the video editor or when creating a video for an unassigned file, expand **Find metadata in a source**. Select a local copy or a live service, then choose a collection. Only a live query sends search terms to the service. Select **Review** to compare identities, field values and credits. Choose whether to create a record or reuse a possible match. Existing shared fields are kept unless you explicitly select replacements. Previews show available portraits and covers. Choosing **Use in draft** leaves the library untouched until you save the video. Reopen the search if a selection expires or another editor changes a selected record.
+
+A service can list a video before anyone has a file of it. Such a video shows **No file version**: you can find it, review it and use its metadata in a draft, and no file is matched to it automatically. When the service later adds a version, the link stays. A file matching that version joins the linked video. If that video is locked or belongs to another owner, the match waits under **Catalog → Suggestions**.
+
+An imported match links its service video to the library video in the same way. A file that matches another version of that service video later becomes a version of the same library video instead of a second video. If the file name plugin gave that file a video of its own in the meantime, that video is merged into the linked one, which keeps its favorites, ratings, playlist entries and playback history. Matches imported by earlier versions carry no link. Use the service video in the editor of such a video if you expect further versions.
 
 Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. The [web editor extension](contracts/editor-sources.md) is optional for native clients.
 

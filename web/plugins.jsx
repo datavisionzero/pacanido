@@ -361,7 +361,8 @@ function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
   return <>
     {!plugin.connection&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
     {installed&&(lookup||plugin.settings.length>0)&&<Section title="Settings">
-      <form key={JSON.stringify(plugin.settings)+plugin.autoApply} onSubmit={onSubmit((form,element)=>{
+      <form key={JSON.stringify(plugin.settings)+plugin.autoApply+plugin.recheckDays} onSubmit={onSubmit((form,element)=>{
+        const matching={autoApply:form.has('autoApply'),...(form.has('recheckDays')&&{recheckDays:Number(form.get('recheckDays'))})};
         const settings={};
         for(const s of plugin.settings){
           if(s.type==='boolean')settings[s.key]=form.has(s.key);
@@ -371,14 +372,18 @@ function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
         if(plugin.connection&&settings.apiKey){
           run(async()=>{
             await api('metadata-sources/'+encodeURIComponent(id)+'/refresh','POST',{apiKey:settings.apiKey,autoApply:form.has('autoApply')});
+            await api(path,'PATCH',matching);
             element.reset();await reload();
           },'New API key verified and saved.');
-        }else change({settings,autoApply:form.has('autoApply')},'Settings saved.');
+        }else change({settings,...matching},'Settings saved.');
       })}>
         {plugin.settings.map(s=><SettingField key={s.key} setting={s}/>)}
         {lookup&&<fieldset className="options"><legend>Matches</legend>
           <label><input type="checkbox" name="autoApply" defaultChecked={plugin.autoApply}/><span>Import exact matches automatically<small>Otherwise every match waits under Suggestions in the catalog until you accept it.</small></span></label>
         </fieldset>}
+        {lookup&&plugin.connection&&<label>Check files without a match again
+          <select name="recheckDays" defaultValue={plugin.recheckDays}><option value="0">Never</option><option value="7">Every week</option><option value="30">Every month</option></select>
+          <small>For libraries that use Remote lookup. The source may learn a file’s hash after the file was checked. A local hash index and an offline copy notice that with each synchronization.</small></label>}
         <Button primary icon="save" label="Save settings"/>
       </form>
     </Section>}

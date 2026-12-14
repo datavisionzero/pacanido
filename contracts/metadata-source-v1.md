@@ -58,6 +58,7 @@ curl -fsS -H "Authorization: Bearer $METADATA_SOURCE_KEY" https://metadata.examp
 | Match locally and fetch only the selected video by ID | [`sync` with `hashIndex` and `videoFetch`](#local-matching-and-selective-fetch) |
 | Match and import offline | [`sync` with `videos`](#local-matching-and-selective-fetch), including versions and associations |
 | Display covers or portraits | [`artwork`](#artwork) with image IDs in the records |
+| Find a video before anyone has a file of it | [`catalog`, `search` or `sync`](#videos-without-a-file-version) with `videos` and an empty `versions` array |
 
 Both local matching modes work independently of `hashLookup`. [Check your implementation](#implement-and-test-a-service) against the sample data before sharing your base URL.
 
@@ -188,6 +189,20 @@ Return HTTP 200 with up to 2 MiB. Named records follow the matching sidecar defi
 
 The administration preview reads live pages. It never writes these records to the library.
 
+### Videos without a file version
+
+A catalog can publish a video with its title, studio, credits and images before anyone has a file of it. Return it in `catalog`, `search` and `sync` like any other video, with an empty `versions` array. Videos with and without versions can share a page.
+
+```json
+{"items":[{"schemaVersion":"1","video":{"id":"relay","title":"Relay notes"},"versions":[]}]}
+```
+
+- Administrators can find the video, review it and use its metadata for a library video by hand. pacanido then remembers the video ID as the origin of that library video.
+- Without a hash the video matches no file. `POST v1/lookup` is unchanged: a match always carries one version with a submitted hash, so return HTTP 404 until you know one.
+- When the first version arrives, keep the video ID and return the video as a change with the new version and its hashes. Add it to `hashIndex` if you offer one. From then on files match by hash as usual. A matching file joins the library video that was linked by hand, under the usual ownership and lock rules.
+- pacanido notices the first version with the next synchronization of `videos` or `hashIndex`. With remote lookup alone it asks for a file once, and again only when the administrator requests it or has set a weekly or monthly recheck. Recommend the local hash index or the offline copy to users of a catalog that often lists videos before their files.
+- pacanido supports empty `versions` from 0.1.0-rc.28. Older servers reject the whole page, so publish such videos only once your users run 0.1.0-rc.28 or later.
+
 ## Synchronize a collection
 
 Advertise `sync` and the supported `syncCollections`. This list is independent of live browsing. It accepts any of the collections above and the sync-only collection `hashIndex`. A service may offer sync alone. Send `POST v1/sync` with one collection, an optional opaque cursor and a limit of 1–100. The first request omits the cursor.
@@ -213,14 +228,14 @@ Start the next update with the previous checkpoint as `cursor`. Return `changes`
 ```
 
 - Always include both arrays. Together they contain at most `limit` entries per page. Snapshots have no deletions. Each ID appears at most once across the entire snapshot or change set, including deletions. IDs are case-sensitive, stable, nonblank, at most 200 characters and free of control characters. Never reuse an ID for a different entity.
-- Named records use the same sidecar definitions as live browsing. Each video item uses the lookup `document` shape with 1–100 versions, each carrying a stable `id` unique within the video and nonempty `hashes`. Use lowercase OSHash or SHA-256 values. Omit local paths. A video replacement includes all remaining versions. A deleted video removes all its versions and hashes. Return a change when an associated image changes.
+- Named records use the same sidecar definitions as live browsing. Each video item uses the lookup `document` shape with 0–100 versions, each carrying a stable `id` unique within the video and nonempty `hashes`. A video [without a file version](#videos-without-a-file-version) has an empty `versions` array. Use lowercase OSHash or SHA-256 values. Omit local paths. A video replacement includes all remaining versions. A deleted video removes all its versions and hashes. Return a change when an associated image changes.
 - For an expired or unknown cursor return HTTP 410. The client discards unfinished pages and retries once from an empty cursor. A second expiry in that run reports an error.
 - While preparing a snapshot, return HTTP 503 with `Retry-After` if a page is not ready. For transport failures and HTTP 429, 502, 503 or 504, pacanido retries the same page up to eight times, waiting 2, 4, 8, 16, 32, 64, 120 and 120 seconds. A longer `Retry-After` delay or HTTP date takes precedence up to 24 hours. The cursor, retry count and next attempt persist per collection across restarts. Other collections can run during the wait. Committing a page resets the retry count. After exhaustion a scheduled or manual retry continues from the last committed page. Request a fresh snapshot to discard unfinished work explicitly.
 - pacanido publishes pages together at the final checkpoint. The last complete local copy remains searchable while a new one is pending or paused. A sync request contains no library identifiers, file hashes or search terms. Optional local artwork uses the person portrait or the primary video preview (first preview if unspecified), up to 4 MiB each and eight records per page. Missing images do not block updates.
 
 ## Local matching and selective fetch
 
-A service can support local comparison independently of `hashLookup`. Offer `sync` with `hashIndex` in `syncCollections` and advertise `videoFetch` for selective downloads. Each index item contains only the stable video ID and the complete set of versions. Use the same IDs and hashes as in the video document. The sync rules for replacement, deletion and cursors also apply to this collection.
+A service can support local comparison independently of `hashLookup`. Offer `sync` with `hashIndex` in `syncCollections` and advertise `videoFetch` for selective downloads. Each index item contains only the stable video ID and the complete set of versions. Use the same IDs and hashes as in the video document. The sync rules for replacement, deletion and cursors also apply to this collection. A video without versions needs no index item. Add it as a change when its first version arrives. An item with an empty `versions` array is accepted and matches nothing.
 
 ```json
 {"id":"signal","versions":[{"id":"320","hashes":{"oshash":"e1cd9aff5da0dca5"}}]}
@@ -253,6 +268,7 @@ Use this checklist before connecting a library.
 - [ ] Lookup returns one matching version for a known hash and HTTP 404 for an unknown hash. Use `probable` for uncertain matches.
 - [ ] For sync, verify that a snapshot ends with a checkpoint, changes include deletions and expired cursors return HTTP 410.
 - [ ] For selective fetch, verify that IDs, versions and hashes agree between the index and the fetched document.
+- [ ] A video without a file version has an empty `versions` array and keeps its ID when the first version arrives.
 
 Run the [conformance suite](../tests/metadata-source-contract.py) from the repository root in a Python environment with `jsonschema`, `referencing` and `openapi-spec-validator` installed. The first two commands check the specification, guide and bundled example. The last checks a running implementation serving the [Signal fixture](../examples/metadata-source/fixture.json). [Start the example](../examples/metadata-source/README.md) or replace the URL with your own test service.
 
@@ -262,7 +278,7 @@ python3 tests/metadata-source-contract.py
 python3 tests/metadata-source-contract.py --url http://127.0.0.1:8787/
 ```
 
-The default suite starts the example in public and protected modes. With `--url` it selects tests by advertised capability. Set `METADATA_SOURCE_KEY` in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available when offered and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
+The default suite starts the example in public and protected modes. With `--url` it selects tests by advertised capability. Set `METADATA_SOURCE_KEY` in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available when offered, the fixture video without versions listed after the Signal video when videos are offered and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
 
 ## Compatibility and releases
 
@@ -272,6 +288,7 @@ The protocol is versioned independently of the server. Draft revisions carry a p
 
 All drafts use `"apiVersion": "1"` in discovery.
 
+- **1.0.0-draft.7 · pacanido 0.1.0-rc.28** lets `catalog`, `search` and `sync` return [videos without a file version](#videos-without-a-file-version), with an empty `versions` array. Hash lookup and local matching are unchanged. Services that publish only videos with versions need no changes. Older servers reject a page that contains such a video.
 - **1.0.0-draft.6 · pacanido 0.1.0-rc.27** relates `profileRevisions` and a document's `profileRevision` to the [publisher revision](#profile-revisions) of the installed profile file. Profiles without one are compared by their local revision as before. Services that require no minimum revisions need no changes.
 - **1.0.0-draft.5 · pacanido 0.1.0-rc.22** adds [local matching](#local-matching-and-selective-fetch). To support selective fetch, add the `hashIndex` sync collection and `videoFetch`. Services already syncing complete `videos` can support offline matching without a new endpoint. Existing lookup services need no changes.
 - **1.0.0-draft.4 · pacanido 0.1.0-rc.21** introduces discovery, single and batch lookup, catalog browsing, search, artwork and synchronization. Existing HTTP lookup plugin users can [switch compatible configurations](../PLUGINS.md#switching-from-http-lookup).
