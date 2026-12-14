@@ -182,7 +182,7 @@ function Sources({state,data,api,run,reload,report,busy,notice}){
   function open(name){report('');setDrawer(name);}
   async function done(){setDrawer(null);await reload();}
   const names=new Map(state.libraries.map(l=>[l.id,l.name]));
-  return <Section title="Sources" hint="API sources and plugins add metadata to the files of a library. Enable them per library and set their order under Metadata sources in each library."
+  return <Section title="Sources" hint="API sources and plugins add metadata to the files of a library. Enable them per library and set their order on each library's Metadata tab."
     actions={<>{data.plugins.some(canUpdate)&&<CheckUpdates check={check}/>}<AddSource safeMode={data.safeMode} open={open}/></>}>
     <CatalogErrors {...check}/>
     <ul className="cards source-list">{data.plugins.map(p=>{
@@ -329,7 +329,7 @@ function Libraries({plugin,state,api,run,reload}){
   const cache=!!plugin.connection&&(offers('sync')||plugin.hasCache);
   if(!state.libraries.length)return <p className="empty">No libraries yet. <a href="#libraries/new">Add a library</a> first.</p>;
   return <>
-    <p className="hint">This source runs in the libraries where it is enabled. Change its priority under Metadata sources in each library.</p>
+    <p className="hint">This source runs in the libraries where it is enabled. Change its priority on each library's Metadata tab.</p>
     {state.libraries.map(l=>{
       const enabled=plugin.libraries.includes(l.id);
       return <Section key={l.id} title={l.name} className="source-library"

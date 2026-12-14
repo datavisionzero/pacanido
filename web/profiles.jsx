@@ -20,7 +20,7 @@ export function ProfileCatalog({api,run,report,busy,notice}){
     element.reset();await load();setAdding(false);
     report((result.revised?'Profile updated to revision ':'Profile added, revision ')+result.revision+'.');
   }
-  return <Section title="Profiles" hint="A profile names the metadata standard of a library: the labels of its fields, the meaning of custom fields and external IDs, and the codes of coded fields. Each library uses one profile, selected in its settings."
+  return <Section title="Profiles" hint="A profile names the metadata standard of a library: the labels of its fields, the meaning of custom fields and external IDs, and the codes of coded fields. Each library uses one profile, selected on its Metadata tab."
     actions={<Button primary icon="add" label="Add profile" onClick={()=>add(true)}/>}>
     <ul className="cards">{profiles.map(p=>{
       const [tone,label]=sources[p.source]||['neutral',p.source];
