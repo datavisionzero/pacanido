@@ -12,7 +12,7 @@ For compatible services use **Metadata sources → Sources → Add an API source
 2. **Install** downloads the package and checks it against the SHA-256 in the index. **Install from file** on the Plugins tab accepts a package directly.
 3. Installations, updates and removals take effect when the server starts again. Use **Restart server**. The supplied Compose files set `restart: unless-stopped`, so Docker brings the server back on its own.
 4. Open the plugin, enter its settings and select the libraries it should work in.
-5. In each library, the **Metadata sources** tab orders the enabled plugins by priority and holds their settings for that library.
+5. In each library, the **Metadata** tab orders the enabled plugins by priority. **Configure** next to a plugin holds its settings for that library.
 
 ## Updating a plugin
 
@@ -29,12 +29,12 @@ A video can have one owner, either a metadata source or an API key. The owner al
 
 - A plugin takes over unlocked videos without an owner and videos of plugins below it in the library's order. Videos of plugins above it, of API keys and locked videos are left alone: the plugin's result waits under **Metadata sources → Suggestions**, and accepting it takes the video over.
 - **Locked** videos keep manual corrections. The lock is set and removed in the file details of the console, or by an API key or plugin that states it explicitly.
-- A video loses its owner when its plugin is removed or its API key is disabled. **Hand over** on the library's Metadata sources tab asks a plugin to take all videos without an owner; it replaces their metadata when it recognizes them and leaves the others as they are.
+- A video loses its owner when its plugin is removed or its API key is disabled. **Hand over** on the library's **Metadata** tab asks a plugin to take all videos without an owner; it replaces their metadata when it recognizes them and leaves the others as they are.
 - **Release this version** in the file details detaches a file from its video, so the plugins match it again.
 
 ## The file name plugin
 
-The built-in plugin `org.pacanido.filenames` (**Folder and file names**) creates a video for every file that no other plugin recognizes. It is installed with the server, always comes last in a library's order and waits until every other enabled plugin has answered for a file. Enable it on the library's Metadata sources tab after checking the **Preview**.
+The built-in plugin `org.pacanido.filenames` (**Folder and file names**) creates a video for every file that no other plugin recognizes. It is installed with the server, always comes last in a library's order and waits until every other enabled plugin has answered for a file. Enable it on the library's **Metadata** tab: choose **Enable…**, check the **Preview** and choose **Enable with these settings**.
 
 - **Templates** describe how the path below the media folder becomes fields: file name only, studio / title, folder as title, category / subcategory / title, date and title, or a custom pattern such as `{studio}/**/{date} {title}` with the placeholders `{studio}`, `{title}`, `{category}`, `{subcategory}`, `{date}`, `{tag}` and `{ignore}`. `*` stands for one folder, `**` for any number. Paths that do not fit receive at least a title from the file name.
 - **Title cleanup** turns `The.Big.Trip.2019.1080p.BluRay.x264-GROUP.mkv` into "The Big Trip (2019)": dots and underscores become spaces in names without spaces, release markers are removed and a leading date becomes the recording date. **Keep the year** controls "(2019)".
@@ -45,7 +45,7 @@ The file name plugin writes standard fields only, so it suits every profile. It 
 
 ## Profiles
 
-A profile names the metadata standard of a library: labels, the meaning of custom fields and external IDs, and the codes of coded fields. Profiles live in the catalog under **Metadata sources → Profiles**: the built-in `org.pacanido.standard`, profiles that plugins bring along, and profiles the administrator uploads or downloads from a URL. Each library uses one profile, selected in its settings. It can change while no record uses custom fields, coded fields or external IDs.
+A profile names the metadata standard of a library: labels, the meaning of custom fields and external IDs, and the codes of coded fields. Profiles live in the catalog under **Metadata sources → Profiles**: the built-in `org.pacanido.standard`, profiles that plugins bring along, and profiles the administrator uploads or downloads from a URL. Each library uses one profile, selected on the library's **Metadata** tab. It can change while no record uses custom fields, coded fields or external IDs.
 
 A plugin bundles profiles as `profiles/*.json` in its package, each `{"id":"org.acme.profile","name":"Acme","description":"…","definition":{"labels":{},"externalIds":{},"codes":{}}}`. They are registered when the server starts, even while the plugin is disabled, and a new package version revises them. A new revision may add codes and labels but must keep the meaning of existing codes and external ID sources. The manifest field `profiles` lists the profiles the plugin writes; `["*"]` or no field means any. A plugin can be enabled only in libraries whose profile it supports.
 
@@ -141,7 +141,7 @@ You need the .NET 10 SDK and a pacanido server, 0.1.0-rc.12 or later, for exampl
 
    Start the server with `docker compose up -d`. To run it from source instead, use `dotnet run --project src/Pacanido` with `PACANIDO_PLUGIN_PATHS` set and `ffmpeg` and `ffprobe` on the `PATH`; then a debugger attached to the server process stops at breakpoints in the plugin.
 
-4. **Turn it on.** The plugin appears under **Metadata sources → Plugins**. Open it, enter its settings and select the libraries it works in. The library's **Metadata sources** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
+4. **Turn it on.** The plugin appears under **Metadata sources → Plugins**. Open it, enter its settings and select the libraries it works in. The library's **Metadata** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
 
 5. **Change and try again.** The server loads plugin code once, when it starts. After `dotnet build`, restart the server (`docker compose restart`). **Check unmatched files again** on the plugin's page queues the files without a match or with an error once more. Files the plugin already imported are not matched again; **Release this version** in the file details, or a new library, gives you fresh files.
 
@@ -404,7 +404,7 @@ Every plugin has a `plugin.json` next to its assembly, at the root of the packag
 | `sourceUrl` | An http or https link to the source code. |
 | `profiles` | The profiles the plugin writes; `["*"]` or no field means any. The plugin can be enabled only in libraries with one of these profiles. |
 | `settings` | Settings for the whole server, on the plugin's page. Read with `context.Settings`. |
-| `librarySettings` | Settings for each library, on the library's Metadata sources tab. Read with `request.LibrarySettings` or `context.GetLibrarySettings(library)`. |
+| `librarySettings` | Settings for each library, under **Configure** on the library's **Metadata** tab. Read with `request.LibrarySettings` or `context.GetLibrarySettings(library)`. |
 
 Each setting has a `key` (letters, digits and underscores, starting with a letter, unique), a `label` and a `type`: `text`, `secret`, `url`, `number`, `boolean` or `choice` with `options`. `required`, `description` (help text below the field) and `default` are optional. Read values with `GetString`, `GetNumber` and `GetBoolean`; a value that is not set is null, or the default. Secrets are never sent back to the console. `settings` existed in plugin API 1.0; `librarySettings` and `profiles` were added in 1.1, so plugins without them keep working.
 

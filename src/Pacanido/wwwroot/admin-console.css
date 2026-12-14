@@ -101,6 +101,35 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .stats dd small { font-size: .95rem; font-weight: 500; letter-spacing: 0 }
 
 /* Library pages: new rules go directly below this line. */
+.group > .stats { padding-block: .25rem 0; border-bottom: 0 }
+.attention .cards > li { justify-content: space-between }
+.attention .card-main { display: block; flex: 1 1 20rem }
+.attention .links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; font-size: .95rem }
+.priority-list .card-main, .addable .card-main { flex: 1 1 16rem }
+.priority-list .actions, .addable .actions { margin: 0 }
+.addable > .hint:last-child { margin: .9rem 0 0 }
+.group > .facts.library-id { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line) }
+.directory th small .folder { display: inline-block; max-width: 100%; overflow-wrap: anywhere }
+.directory th small .folder + .folder::before { content: '·'; padding-inline: .4rem }
+.preview { margin-bottom: 1rem }
+.preview > .hint { margin: 0 0 .5rem; font-size: .9rem }
+.file-table.preview-table thead th { padding-inline: .6rem }
+.file-table.preview-table thead th:first-child { width: 34% }
+.file-table.preview-table thead th:nth-child(2) { width: 24% }
+.file-table.preview-table thead th:nth-child(3) { width: 18% }
+.file-table.preview-table thead th:nth-child(4) { width: 13% }
+.file-table.preview-table thead th:last-child { width: 11% }
+.file-table.preview-table tbody :is(th, td) { padding: .75rem .6rem; font-size: .85rem }
+.file-table.preview-table tbody th { font-size: .82rem }
+@media (max-width: 700px) {
+  .file-table.preview-table tbody :is(th, td) { padding: 0 }
+  .file-table.preview-table td:empty { display: none }
+}
+@media (max-width: 480px) {
+  .priority-list .actions { flex: 1 1 100%; justify-content: flex-end; gap: .4rem }
+  .priority-list .button { padding-inline: .75rem }
+  .priority-list .button svg { display: none }
+}
 .qr { margin: 0; display: grid; justify-items: start; gap: .5rem }
 .qr svg { border-radius: 6px }
 .qr figcaption { color: var(--muted); font-size: .875rem }

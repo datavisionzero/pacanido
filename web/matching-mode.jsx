@@ -25,3 +25,6 @@ export function MatchingMode({label,available=Object.keys(modes),value,onChange,
     {mode&&<small>{modes[mode][1]}</small>}
   </label>;
 }
+
+/** The short name of a matching mode, such as "Remote lookup". */
+export const modeName=mode=>modes[mode]?.[0]??mode;
