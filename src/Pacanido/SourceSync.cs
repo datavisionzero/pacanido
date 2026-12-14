@@ -123,11 +123,11 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
         {
             var bytes = (record.Payload == null ? 0 : System.Text.Encoding.UTF8.GetByteCount(record.Payload)) + (record.Image?.Length ?? 0);
             var row = db.Rows("""
-                INSERT INTO sourceRecords(job,pending,remoteId,name,externalId1,externalId2,bytes,mime)
-                VALUES($job,1,$key,$name,$first,$second,$bytes,$mime)
+                INSERT INTO sourceRecords(job,pending,remoteId,name,externalId1,externalId2,bytes,mime,publishedOn)
+                VALUES($job,1,$key,$name,$first,$second,$bytes,$mime,$published)
                 ON CONFLICT(job,pending,remoteId) DO NOTHING RETURNING id
                 """, ("job", job.Id), ("key", record.Id), ("name", record.Name), ("first", record.External1),
-                ("second", record.External2), ("bytes", bytes), ("mime", record.Mime));
+                ("second", record.External2), ("bytes", bytes), ("mime", record.Mime), ("published", record.PublishedOn));
             if (row.Count == 0) throw new ApiError(502, "invalid_source", "The service repeated an ID across sync pages.");
             // Keep the large immutable body out of the index rows updated at publication.
             if (record.Payload != null)

@@ -1,5 +1,6 @@
 """Small, independent metadata source using only Python's standard library."""
 import argparse
+import datetime
 import hmac
 import json
 import os
@@ -15,7 +16,7 @@ key = os.environ.get("METADATA_SOURCE_KEY")
 capabilities = {"name": "Signal archive", "apiVersion": "1", "authentication": "bearer" if key else "none",
                 "profiles": ["*"], "capabilities": ["hashLookup", "batchLookup", "catalog", "search", "artwork", "sync", "videoFetch"],
                 "hashAlgorithms": ["oshash", "sha256"], "maxBatchSize": 50, "collections": ["people", "studios", "videos"],
-                "syncCollections": ["people", "studios", "videos", "hashIndex"]}
+                "syncCollections": ["people", "studios", "videos", "hashIndex"], "filters": {"videos": ["publishedOn"]}}
 
 
 def lookup(hashes):
@@ -63,6 +64,28 @@ def collection_items(collection):
                   "studios": fixture["studios"], "associatedIds": ["s1"]}]
 
 
+def day(value):
+    """Return a yyyy-MM-dd date unchanged, or raise ValueError."""
+    if not isinstance(value, str) or not re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError()
+    datetime.date.fromisoformat(value)
+    return value
+
+
+def published_range(collection, filters):
+    """Validate the optional release date filter. Both ends are inclusive and either can be left open."""
+    if filters is None:
+        return None
+    allowed = {"publishedFrom", "publishedTo"}
+    if not isinstance(filters, dict) or not filters or not set(filters) <= allowed \
+            or "publishedOn" not in capabilities["filters"].get(collection, []):
+        raise ValueError()
+    first, last = day(filters.get("publishedFrom", "0001-01-01")), day(filters.get("publishedTo", "9999-12-31"))
+    if first > last:
+        raise ValueError()
+    return first, last
+
+
 def page(body, search):
     collection = body["collection"]
     query = body["query"].strip().casefold() if search else ""
@@ -71,8 +94,10 @@ def page(body, search):
     limit, start = body["limit"], int(body.get("cursor", "0"))
     if start < 0 or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError()
+    dates = published_range(collection, body.get("filters"))
     records = [r for r in collection_items(collection)
-               if query in (r["video"]["title"] if collection == "videos" else r["name"]).casefold()]
+               if query in (r["video"]["title"] if collection == "videos" else r["name"]).casefold()
+               and (dates is None or dates[0] <= r["video"].get("publishedOn", "") <= dates[1])]
     result = {"items": records[start:start + limit]}
     if start + limit < len(records):
         result["nextCursor"] = str(start + limit)

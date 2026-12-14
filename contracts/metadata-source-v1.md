@@ -59,6 +59,7 @@ curl -fsS -H "Authorization: Bearer $METADATA_SOURCE_KEY" https://metadata.examp
 | Match and import offline | [`sync` with `videos`](#local-matching-and-selective-fetch), including versions and associations |
 | Display covers or portraits | [`artwork`](#artwork) with image IDs in the records |
 | Find a video before anyone has a file of it | [`catalog`, `search` or `sync`](#videos-without-a-file-version) with `videos` and an empty `versions` array |
+| Find videos released on a day or in a date range | [`filters`](#filter-videos-by-release-date) with `{"videos":["publishedOn"]}` alongside `catalog` or `search` |
 
 Both local matching modes work independently of `hashLookup`. [Check your implementation](#implement-and-test-a-service) against the sample data before sharing your base URL.
 
@@ -97,6 +98,8 @@ Required fields are `apiVersion` (the string `"1"`), `name` (1–100 characters)
 | `sync` | `syncCollections` | `POST v1/sync` |
 | `videoFetch` | Requires `sync` with `hashIndex` | `POST v1/video` |
 | `artwork` | Opaque image IDs in records | `GET v1/artwork/{id}` |
+
+The optional `filters` object lists, per collection, the filters that `catalog` and `search` accept, for example `{"videos":["publishedOn"]}`. Unknown collections and filter names are ignored. See [filter videos by release date](#filter-videos-by-release-date).
 
 List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Both requirements must be met. Imports use the current compatible local revision. A service never changes an installed profile through these values.
 
@@ -189,6 +192,20 @@ Return HTTP 200 with up to 2 MiB. Named records follow the matching sidecar defi
 
 The administration preview reads live pages. It never writes these records to the library.
 
+### Filter videos by release date
+
+Advertise `"filters": {"videos": ["publishedOn"]}` in discovery to accept a release date range for `videos` in both `catalog` and `search`. The client sends a filter only to a service that advertises it, so a service without the entry never receives one. Send `filters` with `publishedFrom`, `publishedTo` or both, each a date in the form `yyyy-MM-dd`. Both ends are inclusive and an omitted end is open. For one day send the same date twice. A filter in `catalog` without a query returns every video released in the range.
+
+```json
+{"collection":"videos","limit":20,"filters":{"publishedFrom":"2026-02-28","publishedTo":"2026-02-28"}}
+```
+
+- Compare `video.publishedOn` as a calendar day. Return only videos whose release date lies in the range. A video without `publishedOn` never matches a filter.
+- Apply the filter before paging. Repeat the same `filters` with each `cursor`. A filtered page may be empty on the last page only, as with any other selection.
+- Reject a malformed date, `publishedFrom` after `publishedTo`, an unknown filter member and a filter for another collection with HTTP 400.
+- pacanido treats a video outside the requested range as an invalid response and discards the whole page. It applies the same filter to the synchronized local copy of `videos` without contacting the service.
+- pacanido supports release date filters from 0.1.0-rc.29. Older servers never send them.
+
 ### Videos without a file version
 
 A catalog can publish a video with its title, studio, credits and images before anyone has a file of it. Return it in `catalog`, `search` and `sync` like any other video, with an empty `versions` array. Videos with and without versions can share a page.
@@ -269,6 +286,7 @@ Use this checklist before connecting a library.
 - [ ] For sync, verify that a snapshot ends with a checkpoint, changes include deletions and expired cursors return HTTP 410.
 - [ ] For selective fetch, verify that IDs, versions and hashes agree between the index and the fetched document.
 - [ ] A video without a file version has an empty `versions` array and keeps its ID when the first version arrives.
+- [ ] With `publishedOn` advertised, `catalog` and `search` return only videos released in the requested range and reject invalid ranges with HTTP 400.
 
 Run the [conformance suite](../tests/metadata-source-contract.py) from the repository root in a Python environment with `jsonschema`, `referencing` and `openapi-spec-validator` installed. The first two commands check the specification, guide and bundled example. The last checks a running implementation serving the [Signal fixture](../examples/metadata-source/fixture.json). [Start the example](../examples/metadata-source/README.md) or replace the URL with your own test service.
 
@@ -278,7 +296,7 @@ python3 tests/metadata-source-contract.py
 python3 tests/metadata-source-contract.py --url http://127.0.0.1:8787/
 ```
 
-The default suite starts the example in public and protected modes. With `--url` it selects tests by advertised capability. Set `METADATA_SOURCE_KEY` in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available when offered, the fixture video without versions listed after the Signal video when videos are offered and the Signal preview to be retrievable when artwork is offered. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
+The default suite starts the example in public and protected modes. With `--url` it selects tests by advertised capability. Set `METADATA_SOURCE_KEY` in the environment for protected services. The tests expect all-zero hashes to be unknown, both fixture people available when offered, the fixture video without versions listed after the Signal video when videos are offered, the Signal preview to be retrievable when artwork is offered and the fixture release dates to select each video when the `publishedOn` filter is advertised. Run `dotnet build src/Pacanido` and `python3 tests/metadata-sources.py` to exercise the client, including retries, restart and credential isolation.
 
 ## Compatibility and releases
 
@@ -288,6 +306,7 @@ The protocol is versioned independently of the server. Draft revisions carry a p
 
 All drafts use `"apiVersion": "1"` in discovery.
 
+- **1.0.0-draft.8 · pacanido 0.1.0-rc.29** adds an opt-in [release date filter](#filter-videos-by-release-date) for `videos` in `catalog` and `search`. A service advertises it with `"filters": {"videos": ["publishedOn"]}` and then accepts `filters` with `publishedFrom` and `publishedTo`. Services without the entry receive unchanged requests and need no changes.
 - **1.0.0-draft.7 · pacanido 0.1.0-rc.28** lets `catalog`, `search` and `sync` return [videos without a file version](#videos-without-a-file-version), with an empty `versions` array. Hash lookup and local matching are unchanged. Services that publish only videos with versions need no changes. Older servers reject a page that contains such a video.
 - **1.0.0-draft.6 · pacanido 0.1.0-rc.27** relates `profileRevisions` and a document's `profileRevision` to the [publisher revision](#profile-revisions) of the installed profile file. Profiles without one are compared by their local revision as before. Services that require no minimum revisions need no changes.
 - **1.0.0-draft.5 · pacanido 0.1.0-rc.22** adds [local matching](#local-matching-and-selective-fetch). To support selective fetch, add the `hashIndex` sync collection and `videoFetch`. Services already syncing complete `videos` can support offline matching without a new endpoint. Existing lookup services need no changes.

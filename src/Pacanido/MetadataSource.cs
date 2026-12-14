@@ -71,6 +71,8 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
             throw Invalid("Synchronization requires supported syncCollections.");
         if (info.Capabilities.Contains("videoFetch") && !info.CanSync("hashIndex"))
             throw Invalid("Selective video fetch requires a synchronized hash index.");
+        if (info.Filters?.Any(f => string.IsNullOrWhiteSpace(f.Key) || f.Value is not { Length: <= 100 } names || names.Any(string.IsNullOrWhiteSpace)) == true)
+            throw Invalid("Filters must list filter names per collection.");
         if (info.ProfileRevisions?.Any(p => p.Key == "*" || !info.Profiles.Contains(p.Key) || p.Value < 1) == true)
             throw Invalid("Minimum revisions must refer to an advertised profile.");
         if ((info.Authentication == "bearer") != (key != null))
@@ -145,8 +147,11 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
 
 sealed record SourceCapabilities(string ApiVersion, string Name, string Authentication, string[] Profiles, string[] Capabilities,
     string[]? HashAlgorithms = null, int? MaxBatchSize = null, string[]? Collections = null, Dictionary<string, long>? ProfileRevisions = null,
-    string[]? SyncCollections = null)
+    string[]? SyncCollections = null, Dictionary<string, string[]>? Filters = null)
 {
+    /// <summary>Whether live catalog and search requests for the collection accept the named filter.</summary>
+    internal bool SupportsFilter(string collection, string name) =>
+        HasCatalog && Collections?.Contains(collection) == true && Filters?.GetValueOrDefault(collection)?.Contains(name) == true;
     internal static bool BrowseCollection(string? kind) => SupportedCollection(kind) || kind == "videos";
     internal static bool SyncCollection(string? kind) => BrowseCollection(kind) || kind == "hashIndex";
     internal bool HasIndex => CanSync("hashIndex") && Capabilities.Contains("videoFetch");

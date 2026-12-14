@@ -36,7 +36,7 @@ guide = (contracts / "metadata-source-v1.md").read_text()
 examples = [json.loads(body) for body in re.findall(r"```json\n(.*?)\n```", guide, re.S)]
 names = [
     "Capabilities", "Lookup", "Match",  # Two-endpoint quick start
-    "Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Page",
+    "Capabilities", "Lookup", "Match", "BatchLookup", "BatchResponse", "Search", "Page", "Catalog", "Page",
     "Sync", "SyncPage", "SyncPage", "SyncPage", "HashIndexRecord", "VideoFetch",
 ]
 assert len(examples) == len(names)
@@ -55,6 +55,13 @@ validator_for("Page").validate({"items": [announced]})
 validator_for("SyncPage").validate({"mode": "snapshot", "items": [announced], "deleted": [], "checkpoint": "r1"})
 assert not validator_for("Match").is_valid({"confidence": "exact", "document": announced})
 assert not validator_for("SyncVideo").is_valid(dict(announced, versions=[{"id": "v1", "hashes": {}}]))
+# Release date filters are opt-in, only for videos, and contain only the two inclusive ends.
+day = {"publishedFrom": "2026-02-28", "publishedTo": "2026-02-28"}
+validator_for("Capabilities").validate(dict(examples[0], capabilities=["search"], collections=["videos"], filters={"videos": ["publishedOn"]}))
+validator_for("Search").validate({"collection": "videos", "limit": 1, "query": "Signal", "filters": {"publishedTo": "2026-02-28"}})
+for invalid in ({}, {"publishedOn": "2026-02-28"}, {"publishedFrom": "28.02.2026"}, dict(day, rating=1)):
+    assert not validator_for("Catalog").is_valid({"collection": "videos", "limit": 1, "filters": invalid}), invalid
+assert not validator_for("Catalog").is_valid({"collection": "people", "limit": 1, "filters": day})
 print("Metadata source v1 examples passed.")
 
 
@@ -147,6 +154,29 @@ def conform(url, key):
             elif collection == "people":
                 second = call(op, "Page", dict(body, cursor=first["nextCursor"]))
                 assert len(second["items"]) == 1 and second["items"][0]["id"] != first["items"][0]["id"]
+            if collection == "videos" and "publishedOn" in info.get("filters", {}).get("videos", []):
+                # Inclusive ends, open ends and paging with a filter; fixture videos have different release dates.
+                signal, relay = fixture["video"]["publishedOn"], fixture["videoWithoutVersion"]["publishedOn"]
+                def dated(filters, query=None, cursor=None):
+                    request = dict(body, limit=10, filters=filters)
+                    if op == "search":
+                        request["query"] = query or ""
+                    if cursor:
+                        request["cursor"] = cursor
+                    validator_for(op.title()).validate(request)
+                    return call(op, "Page", request)
+                term = "Signal" if op == "search" else None
+                found = dated({"publishedFrom": signal, "publishedTo": signal}, term)
+                assert [item["video"]["id"] for item in found["items"]] == ["signal"] and "nextCursor" not in found
+                if op == "catalog":
+                    assert [i["video"]["id"] for i in dated({"publishedFrom": relay})["items"]] == ["relay"]
+                    assert [i["video"]["id"] for i in dated({"publishedTo": relay})["items"]] == ["signal", "relay"]
+                    assert dated({"publishedFrom": "1900-01-01", "publishedTo": "1900-01-01"})["items"] == []
+                else:
+                    assert dated({"publishedFrom": relay}, "Signal")["items"] == []
+                for invalid in ({"publishedFrom": relay, "publishedTo": signal}, {"publishedFrom": "2026-02-30"}, {"rating": 5}):
+                    request = dict(body, filters=invalid)
+                    call(op, data=request, expected=(400,))
     if "sync" in features:
         for collection in set(info["syncCollections"]) & {"people", "studios", "videos", "hashIndex"}:
             body = {"collection": collection, "limit": 1}

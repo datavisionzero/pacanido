@@ -128,6 +128,8 @@ static class SourceReview
         }
     }
 
+    static readonly Dictionary<string, string[]> Published = new() { ["videos"] = [SourceQuery.PublishedOn] }, None = [];
+
     internal static void Map(WebApplication app, Database store)
     {
         const string root = "/admin/libraries/{library}/references";
@@ -145,13 +147,18 @@ static class SourceReview
                 var source = host.Find(id)?.Source;
                 var live = source != null && (long)row["enabled"]! != 0 && source.SupportsProfile(db, (string)row["profile"]!);
                 var info = source?.Capabilities;
+                var search = live && info!.Capabilities.Contains("search");
+                var browse = live && info!.Capabilities.Contains("catalog");
+                // Filters accepted per mode and collection. The local copy filters every synchronized video.
+                var dated = live && info!.SupportsFilter("videos", SourceQuery.PublishedOn) ? Published : None;
                 return new
                 {
                     id, name = row["name"],
                     local = db.Rows("SELECT collection FROM sourceSync WHERE library=$lib AND plugin=$id AND collection<>'hashIndex' AND completedAt IS NOT NULL",
                         ("lib", library), ("id", id)).Select(r => r["collection"]).ToArray(),
                     remote = live && info!.HasCatalog ? info.Collections!.Where(SourceCapabilities.BrowseCollection).ToArray() : [],
-                    search = live && info!.Capabilities.Contains("search"), browse = live && info!.Capabilities.Contains("catalog")
+                    search, browse,
+                    filters = new { local = Published, search = search ? dated : None, browse = browse ? dated : None }
                 };
             }).ToArray();
         });
@@ -173,6 +180,7 @@ static class SourceReview
             AdminCatalog.Authorize(ctx, db, library);
             if (!SourceCapabilities.BrowseCollection(input.Collection) || input.Query?.Length > 200 || input.Limit is < 1 or > 20)
                 throw new ApiError(400, "invalid_field", "Check the collection, query and page size.");
+            var published = input.Published();
             var kind = input.Collection;
             Dictionary<string, object?> Grant() => db.Rows("""
                 SELECT p.name,p.enabled,l.profile FROM libraryPlugins lp JOIN plugins p ON lp.plugin=p.id
@@ -203,9 +211,11 @@ static class SourceReview
                     SELECT r.id,p.payload FROM sourceSync s JOIN sourceRecords r ON r.job=s.id JOIN sourcePayloads p ON p.record=r.id
                     WHERE s.plugin=$id AND s.library=$lib AND s.collection=$kind AND r.pending=0 AND
                     ($q='' OR instr(lower(r.name),lower($q))>0 OR r.remoteId=$q OR r.externalId1=$q OR r.externalId2=$q OR
-                     r.id IN (SELECT record FROM sourceHashes WHERE value=lower($q)))
+                     r.id IN (SELECT record FROM sourceHashes WHERE value=lower($q))) AND
+                    ($from IS NULL OR r.publishedOn>=$from) AND ($to IS NULL OR r.publishedOn<=$to)
                     ORDER BY r.name,r.remoteId LIMIT $limit OFFSET $offset
                     """, ("lib", library), ("id", id), ("kind", kind), ("q", input.Query?.Trim() ?? ""),
+                    ("from", published?.From), ("to", published?.To),
                     ("limit", input.Limit + 1), ("offset", offset));
                 foreach (var row in rows.Take(input.Limit)) items.Add(((long)row["id"]!, JsonNode.Parse((string)row["payload"]!)!.AsObject()));
                 if (rows.Count > input.Limit) next = (offset + input.Limit).ToString();

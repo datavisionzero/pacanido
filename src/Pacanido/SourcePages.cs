@@ -5,6 +5,8 @@ sealed partial record MetadataSource
     internal sealed record CatalogRecord(string Id, string? Name, string? Payload, string? External1 = null,
         string? External2 = null, string? Token = null)
     {
+        /// <summary>A video's release date when it is a valid yyyy-MM-dd day; otherwise null and never found by a date filter.</summary>
+        public string? PublishedOn { get; init; }
         public List<(string Version, string Algorithm, string Value)> Hashes { get; } = [];
         public byte[]? Image;
         public string? Mime;
@@ -34,7 +36,9 @@ sealed partial record MetadataSource
             var cover = previews.OfType<JsonObject>().FirstOrDefault(p => primary == null || Text(p["id"]) == primary);
             token = Text(cover?["path"]);
         }
-        var record = new CatalogRecord(id!, name, obj.ToJsonString(), External("externalId1"), External("externalId2"), token);
+        var published = video ? Text(fields["publishedOn"]) : null;
+        var record = new CatalogRecord(id!, name, obj.ToJsonString(), External("externalId1"), External("externalId2"), token)
+            { PublishedOn = SourceQuery.InRange(published, (null, null)) ? published : null };
         if (!video && !index) return record;
         if (index && obj.Any(p => p.Key is not ("id" or "versions")))
             throw Invalid("A hash index record contains only an ID and versions.");
