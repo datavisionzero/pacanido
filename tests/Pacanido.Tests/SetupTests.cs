@@ -115,3 +115,32 @@ public class BaseUrlTests
         finally { Environment.SetEnvironmentVariable("PACANIDO_BASE_URL", before); }
     }
 }
+
+public class PermissionTests
+{
+    [Fact]
+    public void UnwritableDataFolderIsExplained()
+    {
+        if (OperatingSystem.IsWindows() || Permissions.Uid == 0) return;
+        using var test = new TestStore();
+        Directory.CreateDirectory(test.Directory);
+        Assert.Null(Permissions.DataProblem(test.Directory));
+        File.SetUnixFileMode(test.Directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var problem = Permissions.DataProblem(test.Directory);
+            Assert.NotNull(problem);
+            Assert.Contains($"UID {Permissions.Uid}, GID {Permissions.Gid}", problem);
+            Assert.Contains("PUID and PGID", problem);
+            Assert.True(Permissions.Readable(test.Directory));
+        }
+        finally { File.SetUnixFileMode(test.Directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
+
+    [Fact]
+    public void MissingMediaFolderIsNotReadable()
+    {
+        Assert.False(Permissions.Readable(Path.Combine(Path.GetTempPath(), "pacanido-missing-" + Guid.NewGuid().ToString("N"))));
+        Assert.NotNull(Permissions.MediaProblem("/nonexistent-pacanido-media"));
+    }
+}

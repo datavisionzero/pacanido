@@ -22,6 +22,7 @@ run() {
 
 integration() {
     run sh tests/lan-discovery.sh "$image"
+    run sh tests/permissions.sh "$image"
     run sh tests/docker-playback.sh "$image"
     run sh tests/provider-status.sh "$image"
     run sh tests/ownership.sh "$image"

@@ -16,6 +16,8 @@ docker compose up -d
 
 On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack (Synology Container Manager, QNAP Container Station, UGREEN Docker, Portainer) and change the media folder line to the folder with your videos, for example `/volume1/video`. If port 8080 is taken on the NAS, as by QNAP's web interface, change the first 8080 in the ports line.
 
+The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. See [Files and permissions on a NAS](#files-and-permissions-on-a-nas).
+
 To build the image locally from the repository root:
 
 ```sh
@@ -29,6 +31,14 @@ Sign in and add a library named **Signals** with the mounted folder **/media**. 
 
 The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose publishes port 8080 on all host interfaces, so other devices on the LAN can reach the server. Set `PACANIDO_HTTP_PORT` for another host port, or `PACANIDO_HTTP_BIND_IP=127.0.0.1` to keep the server on this machine. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
 
+### Files and permissions on a NAS
+
+The server writes only to its data folder (`/data`) and reads the media folder (`/media`). It runs as the user and group given by `PUID` and `PGID` (default 1000:1000) and never as root. Set them to a NAS user that can read your videos, usually the owner of the share. Run `id <name>` on the NAS to find the numbers. Common values are 1026:100 for the first user on Synology, 99:100 on Unraid and 568:568 for TrueNAS apps. If the videos are readable only by a second group, add it with `group_add`.
+
+By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
+
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0-rc.25 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
+
 ### Connect Android TV over HTTP on your LAN
 
 Give the Docker host a stable private IPv4 address, for example 192.168.1.50. The standard `compose.yaml` needs no further settings. From a second device on the same LAN, open `http://192.168.1.50:8080/api/discovery` and check for the server ID. Use `http://192.168.1.50:8080` for manual entry.
@@ -39,14 +49,9 @@ This mode needs no domain, certificate or Tailscale. Login and session credentia
 
 ### Advertise the server to Android TV
 
-On a Linux host with a reachable LAN listener, add these entries to the Compose environment:
+`compose.yaml` also starts a small `discovery` service that announces the server on the LAN, so Android TV lists it without an address. It runs in the host network, because multicast does not leave Docker's bridge network, and needs no settings: it announces the host's IPv4 address of the default route, the port from `PACANIDO_HTTP_PORT` and the host name as the server label. It checks the server every ten seconds, withdraws the announcement when the server does not answer and logs why. Set `PACANIDO_DISCOVERY_NAME` for another label, `PACANIDO_DISCOVERY_IP` to choose the interface on a host with several networks, or `PACANIDO_DISCOVERY=off` to disable it. On Docker Desktop and other hosts without a host network, the service only logs that it found no LAN address; clients can still connect by address.
 
-```dotenv
-PACANIDO_DISCOVERY_IP=192.168.1.50
-PACANIDO_DISCOVERY_NAME=Living room NAS
-```
-
-Run `docker compose -f compose.yaml -f compose.discovery.yaml up -d`. The discovery container uses the host network for multicast on the selected IPv4 interface. It checks the client-facing listener every ten seconds and withdraws its announcement when the check fails. For HTTPS, combine the discovery file with `compose.https.yaml` and set `PACANIDO_DISCOVERY_TLS_HOST` to the certificate's DNS name in the same env file. That name must resolve to the proxy from both the host and the TV. The advertised port defaults to 8080 for HTTP and 443 for HTTPS. Set `PACANIDO_DISCOVERY_PORT` when the listener uses a different port.
+`compose.https.yaml` starts the same service. It announces HTTPS on `PACANIDO_LAN_IP` with `PACANIDO_HOST` as the certificate's DNS name, which must resolve to the proxy from both the host and the TV.
 
 Clients on the same multicast-capable LAN can browse `_pacanido._tcp`. Allow mDNS (UDP 5353) on the LAN interface. To check from a second Linux device, run `avahi-browse -rt _pacanido._tcp`. The [client contract](contracts/README.md#lan-server-discovery) describes endpoint selection and pairing.
 

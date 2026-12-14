@@ -20,9 +20,12 @@ export function Processing({state,api,run}){
       <dl className="facts">
         <div><dt>FFprobe</dt><dd>{available(state.setup.ffprobe,'Available','Missing')}</dd></div>
         <div><dt>FFmpeg</dt><dd>{available(state.setup.ffmpeg,'Available','Missing')}</dd></div>
-        <div><dt>Data volume</dt><dd>{available(state.setup.dataWritable,'Writable','Unavailable')}</dd></div>
+        <div><dt>Data folder</dt><dd>{available(state.setup.dataWritable,'Writable','Not writable')}</dd></div>
+        <div><dt>Media folder</dt><dd>{available(state.setup.mediaReadable,'Readable','Not readable')}</dd></div>
+        {state.setup.uid!=null&&<div><dt>Runs as</dt><dd>UID {state.setup.uid}, GID {state.setup.gid}</dd></div>}
         <div><dt>Awaiting analysis</dt><dd>{state.pendingJobs} file {state.pendingJobs===1?'version':'versions'}</dd></div>
       </dl>
+      {(!state.setup.dataWritable||!state.setup.mediaReadable)&&<p className="callout">Set <code>PUID</code> and <code>PGID</code> in the container configuration to a user and group that can {state.setup.dataWritable?'read the media folder':'write the data folder'}, then restart the container.</p>}
     </Section>
     <Section title="Settings" hint="Analysis and image generation run in the background.">
       <form onSubmit={onSubmit(data=>run(()=>api('processing','PUT',{paused:data.has('paused'),concurrency:Number(data.get('concurrency'))}),'Processing settings saved.'))}>

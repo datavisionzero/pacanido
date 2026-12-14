@@ -16,12 +16,14 @@ COPY contracts/editor-v1.json /contracts/editor-v1.json
 COPY --from=web /web/dist/ Pacanido/wwwroot/
 RUN dotnet publish Pacanido -c Release --no-restore -o /out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg=7:6.1.1-3ubuntu5 python3-zeroconf=0.131.0-1 && rm -rf /var/lib/apt/lists/* && mkdir /data && chown app:app /data
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg=7:6.1.1-3ubuntu5 python3-zeroconf=0.131.0-1 && rm -rf /var/lib/apt/lists/* && mkdir -m 1777 /data
 WORKDIR /app
 COPY --from=build /out ./
 COPY deploy/discovery/advertise.py ./
 ENV PACANIDO_DATA=/data PACANIDO_MEDIA=/media
-USER app
+# Any user and group may run the server (Compose: PUID and PGID). A new Docker volume copies the
+# open mode of /data, so it is writable for whichever user starts first.
+USER 1000:1000
 EXPOSE 8080
 # The runtime image has no curl; Python is already present for LAN discovery.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

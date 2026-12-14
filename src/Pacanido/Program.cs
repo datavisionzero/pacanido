@@ -6,6 +6,11 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 
+if (Permissions.DataProblem(Server.DataDirectory) is { } dataProblem)
+{
+    Console.Error.WriteLine(dataProblem);
+    Environment.Exit(78);
+}
 var store = new Database(Server.DataDirectory);
 if (args is [("create-admin" or "reset-admin"), var username])
 {
@@ -235,6 +240,7 @@ SpriteUploads.Map(app, store);
 // Plugins load last, so their endpoints cannot shadow the server's own.
 app.Services.GetRequiredService<PluginHost>().Load(app);
 Setup.Start(store, app.Logger);
+if (Permissions.MediaProblem(Server.MediaRoot) is { } mediaProblem) app.Logger.LogWarning("{Problem}", mediaProblem);
 if (Uri.TryCreate(Server.BaseUrl, UriKind.Absolute, out var configuredBase) && configuredBase.IsLoopback)
     app.Logger.LogWarning("PACANIDO_BASE_URL is the local-only address {BaseUrl}. Other devices cannot pair or play. Leave it empty to use the address of each request.", Server.BaseUrl);
 app.Run();
