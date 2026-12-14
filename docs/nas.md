@@ -100,7 +100,7 @@ If the server does not start, its log names the user and group it runs as and th
 
 | Tag | Points at |
 | --- | --- |
-| `0.1.0-rc.28` and other exact versions | That release only. `compose.yaml` uses an exact version, so updates are deliberate. |
+| `0.1.0-rc.29` and other exact versions | That release only. `compose.yaml` uses an exact version, so updates are deliberate. |
 | `next` | The newest release, including release candidates. The Unraid templates use it until 0.1.0. |
 | `0.1`, `latest` | The newest stable release of that line, or overall. Available from 0.1.0. |
 
