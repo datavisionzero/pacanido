@@ -37,9 +37,9 @@ docker run --rm --network "container:$(docker compose ps -q pacanido)" \
 ```
 
 1. Use a test library with an unassigned copy of `signal-320.mp4`. The default Compose mount includes it under `/media`. Leave **Folder and file names** disabled for this test.
-2. Open **Metadata sources → Sources → Add an API source**. Enter `http://127.0.0.1:8787/` as the base URL. Leave the key blank for the public example.
+2. Open **Metadata sources → Add source → Connect an API source**. Enter `http://127.0.0.1:8787/` as the base URL. Leave the key blank for the public example.
 3. Select the library and choose **Remote lookup**. Keep **Import exact matches automatically** unchecked and select **Connect source**.
-4. Once the file has been scanned and hashed, open **Metadata sources → Suggestions** and review *Signal study*. The example advertises batch support, so pacanido can call `v1/lookup/batch` even for one file.
+4. Once the file has been scanned and hashed, open **Catalog → Suggestions** and review *Signal study*. The example advertises batch support, so pacanido can call `v1/lookup/batch` even for one file.
 
 To try [offline matching](../../README.md#metadata-sources), use a fresh test library, select **Offline copy** and sync **Videos and versions** under **Local reference catalog**. Stop the example with Ctrl+C and add the MP4 to that library. Matching and import use the completed local copy.
 

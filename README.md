@@ -142,7 +142,7 @@ The plugin stays installed for other libraries. Switching removes its settings f
 
 If different person IDs in one API result would map to the same person by name, the match waits under **Catalog → Suggestions**. Accepting it creates separate records for the people who lack an ID match. Check the existing records first to avoid duplicates.
 
-Choose **File matching** for each source on its **Libraries** tab. **Add an API source** starts with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
+Choose **File matching** for each source on its **Libraries** tab. **Connect an API source** starts with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
 
 | Mode | What to sync first | Requests during matching and import |
 | --- | --- | --- |
