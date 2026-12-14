@@ -36,6 +36,25 @@ services:
       - caddy_config:/config
     secrets:
       - cloudflare_api_token
+  # Announces the server to Android TV on the LAN (DNS-SD). Multicast needs the host network,
+  # so this small helper runs there instead of the server. It announces HTTPS on PACANIDO_LAN_IP with
+  # PACANIDO_HOST for certificate checks and uses the host name as the server label. Set PACANIDO_DISCOVERY=off to disable it.
+  discovery:
+    image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
+    entrypoint: ["python3", "-u", "/app/advertise.py"]
+    network_mode: host
+    restart: unless-stopped
+    # The image health check probes the API server, which this advertiser does not run.
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PACANIDO_DISCOVERY: ${PACANIDO_DISCOVERY:-on}
+      PACANIDO_DISCOVERY_TLS_HOST: ${PACANIDO_HOST:?Set PACANIDO_HOST in .env.https}
+      PACANIDO_DISCOVERY_IP: ${PACANIDO_DISCOVERY_IP:-${PACANIDO_LAN_IP:?Set the host LAN address in .env.https}}
+      PACANIDO_DISCOVERY_NAME: ${PACANIDO_DISCOVERY_NAME:-}
 secrets:
   cloudflare_api_token:
     file: ./.secrets/cloudflare_api_token

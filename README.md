@@ -49,14 +49,9 @@ This mode needs no domain, certificate or Tailscale. Login and session credentia
 
 ### Advertise the server to Android TV
 
-On a Linux host with a reachable LAN listener, add these entries to the Compose environment:
+`compose.yaml` also starts a small `discovery` service that announces the server on the LAN, so Android TV lists it without an address. It runs in the host network, because multicast does not leave Docker's bridge network, and needs no settings: it announces the host's IPv4 address of the default route, the port from `PACANIDO_HTTP_PORT` and the host name as the server label. It checks the server every ten seconds, withdraws the announcement when the server does not answer and logs why. Set `PACANIDO_DISCOVERY_NAME` for another label, `PACANIDO_DISCOVERY_IP` to choose the interface on a host with several networks, or `PACANIDO_DISCOVERY=off` to disable it. On Docker Desktop and other hosts without a host network, the service only logs that it found no LAN address; clients can still connect by address.
 
-```dotenv
-PACANIDO_DISCOVERY_IP=192.168.1.50
-PACANIDO_DISCOVERY_NAME=Living room NAS
-```
-
-Run `docker compose -f compose.yaml -f compose.discovery.yaml up -d`. The discovery container uses the host network for multicast on the selected IPv4 interface. It checks the client-facing listener every ten seconds and withdraws its announcement when the check fails. For HTTPS, combine the discovery file with `compose.https.yaml` and set `PACANIDO_DISCOVERY_TLS_HOST` to the certificate's DNS name in the same env file. That name must resolve to the proxy from both the host and the TV. The advertised port defaults to 8080 for HTTP and 443 for HTTPS. Set `PACANIDO_DISCOVERY_PORT` when the listener uses a different port.
+`compose.https.yaml` starts the same service. It announces HTTPS on `PACANIDO_LAN_IP` with `PACANIDO_HOST` as the certificate's DNS name, which must resolve to the proxy from both the host and the TV.
 
 Clients on the same multicast-capable LAN can browse `_pacanido._tcp`. Allow mDNS (UDP 5353) on the LAN interface. To check from a second Linux device, run `avahi-browse -rt _pacanido._tcp`. The [client contract](contracts/README.md#lan-server-discovery) describes endpoint selection and pairing.
 

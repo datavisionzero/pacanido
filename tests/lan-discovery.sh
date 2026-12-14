@@ -1,5 +1,6 @@
 #!/bin/sh
-# Browse from a second container on an isolated multicast network.
+# Browse from a second container on an isolated multicast network. The advertiser detects the
+# server's address from the default route, as it does in the host network of a NAS.
 set -eu
 image=${1:-pacanido:0.1.0-rc.25}
 network=$(docker network create "pacanido-discovery-$$")
@@ -14,7 +15,7 @@ trap cleanup EXIT
 server=$(docker run -d --network "$network" "$image")
 address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$server")
 publisher=$(docker run -d --network "container:$server" --cap-drop ALL --read-only \
-    -e PACANIDO_DISCOVERY_IP="$address" -e 'PACANIDO_DISCOVERY_NAME=Living room' \
+    -e 'PACANIDO_DISCOVERY_NAME=Living room' \
     --entrypoint python3 "$image" -u /app/advertise.py)
 docker run --rm -i --network "$network" --entrypoint python3 "$image" - "$address" <<'PY'
 import json

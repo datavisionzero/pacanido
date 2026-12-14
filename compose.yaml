@@ -1,5 +1,9 @@
 # Runs as is with docker compose and in NAS container managers (Synology Container Manager,
 # QNAP Container Station, UGREEN Docker, Portainer). Change the media folder below to your videos.
+
+# The host port of the web interface. Change 8080 here if that port is taken on the host
+# (QNAP's web interface uses it). The server and the LAN announcement both use this value.
+x-http-port: &http-port "${PACANIDO_HTTP_PORT:-8080}"
 services:
   pacanido:
     image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
@@ -9,9 +13,10 @@ services:
     # on Synology, 99:100 on Unraid or 568:568 on TrueNAS. Find them with `id <name>` on the NAS.
     user: "${PUID:-1000}:${PGID:-1000}"
     ports:
-      # Reachable from the LAN. Change the first 8080 if that port is taken on the host
-      # (QNAP's web interface uses it), or set PACANIDO_HTTP_BIND_IP=127.0.0.1 for this machine only.
-      - "${PACANIDO_HTTP_BIND_IP:-0.0.0.0}:${PACANIDO_HTTP_PORT:-8080}:8080"
+      # Reachable from the LAN. Set PACANIDO_HTTP_BIND_IP=127.0.0.1 for this machine only.
+      - target: 8080
+        published: *http-port
+        host_ip: ${PACANIDO_HTTP_BIND_IP:-0.0.0.0}
     environment:
       # Optional. Leave empty to use the address of each request for links and pairing.
       PACANIDO_BASE_URL: ${PACANIDO_BASE_URL:-}
@@ -24,5 +29,25 @@ services:
       - ${PACANIDO_DATA_SOURCE:-data}:/data
       # Change to the folder with your videos, for example /volume1/video on a Synology NAS.
       - ${PACANIDO_MEDIA_SOURCE:-./samples/library}:/media:ro
+  # Announces the server to Android TV on the LAN (DNS-SD). Multicast needs the host network,
+  # so this small helper runs there instead of the server. It detects the LAN address and uses
+  # the host name as the server label. Set PACANIDO_DISCOVERY=off to disable it.
+  discovery:
+    image: ghcr.io/datavisionzero/pacanido:0.1.0-rc.25
+    entrypoint: ["python3", "-u", "/app/advertise.py"]
+    network_mode: host
+    restart: unless-stopped
+    # The image health check probes the API server, which this advertiser does not run.
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PACANIDO_DISCOVERY: ${PACANIDO_DISCOVERY:-on}
+      PACANIDO_DISCOVERY_PORT: *http-port
+      # Optional overrides: the LAN address to announce on and the label shown on the TV.
+      PACANIDO_DISCOVERY_IP: ${PACANIDO_DISCOVERY_IP:-}
+      PACANIDO_DISCOVERY_NAME: ${PACANIDO_DISCOVERY_NAME:-}
 volumes:
   data:
