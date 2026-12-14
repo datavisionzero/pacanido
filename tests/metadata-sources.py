@@ -488,6 +488,99 @@ def check_matching(directory):
             assert db.execute("SELECT count(*) FROM previews WHERE origin='uploaded'").fetchone()[0] == 2
 
 
+def check_profile_revisions(directory):
+    """A downloaded profile at publisher revision 3 serves a source and its documents at local revision 1."""
+    document_revision = 3
+
+    class Archive(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, body, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def do_GET(self):
+            minimum = {"/v1/capabilities": 3, "/strict/v1/capabilities": 8}.get(self.path)
+            if minimum is None:
+                return self.reply({}, 404)
+            self.reply({"name": "Archive", "apiVersion": "1", "authentication": "none", "profiles": ["org.example.archive"],
+                        "profileRevisions": {"org.example.archive": minimum}, "capabilities": ["hashLookup"], "hashAlgorithms": ["oshash"]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/v1/lookup":
+                return self.reply({}, 404)
+            self.reply({"confidence": "exact", "document": {
+                "schemaVersion": "1", "profileId": "org.example.archive", "profileRevision": document_revision,
+                "video": {"id": "v", "title": "Archived"}, "versions": [{"hashes": body["hashes"]}],
+                "people": [{"id": "p", "name": "Archivist", "externalId1": "A-1"}],
+                "credits": [{"videoId": "v", "personId": "p", "role": "Actor"}]}})
+
+    media = directory / "media"
+    for folder in ("a", "b"):
+        (media / folder).mkdir(parents=True)
+        shutil.copy("samples/library/signal-320.mp4", media / folder)
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    profile = {"id": "org.example.archive", "name": "Archive", "publisherRevision": 3,
+               "definition": {"labels": {"videos.title": "Title"}, "externalIds": {"people.externalId1": "Archive ID"}}}
+
+    def settle(count):
+        with sqlite3.connect(database) as db:
+            wait(lambda: db.execute("SELECT count(*) FROM files WHERE oshash IS NOT NULL").fetchone()[0] >= count)
+            db.execute("UPDATE files SET observed=observed-60")
+
+    def archived(library):
+        with sqlite3.connect(database) as db:
+            return db.execute("SELECT count(*) FROM videos WHERE library=? AND title='Archived'", (library,)).fetchone()[0]
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as source:
+        threading.Thread(target=source.serve_forever, daemon=True).start()
+        endpoint = f"http://127.0.0.1:{source.server_port}"
+        with running(env) as call:
+            def suggestion(library):
+                return wait(lambda: next((s for s in call("/admin/plugins/suggestions") if s["library"] == library), None))
+
+            added = call("/admin/profiles", "POST", profile)
+            assert (added["revision"], added["publisherRevision"], added["revised"]) == (1, 3, False), added
+            again = call("/admin/profiles", "POST", profile)
+            assert (again["revision"], again["publisherRevision"], again["revised"], again["changed"]) == (1, 3, True, False), again
+            first = call("/admin/libraries", "POST", {"name": "a", "folders": [str(media / "a")], "profileId": "org.example.archive"})["id"]
+            error = call("/admin/metadata-sources", "POST", {"endpoint": endpoint + "/strict", "libraries": [first]}, 409)
+            assert "revision 8" in error["message"] and "revision 3 is installed" in error["message"], error
+            plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [first]})["id"]
+            settle(1)
+            # Discovery and the document both require publisher revision 3; the local revision is 1.
+            offer = suggestion(first)
+            call(f"/admin/plugins/suggestions/{plugin}/{offer['file']}", "POST", {"accept": True})
+            assert archived(first) == 1
+
+            # The document now requires 4 while discovery still requires 3: the connection works, the import does not.
+            document_revision = 4
+            second = call("/admin/libraries", "POST", {"name": "b", "folders": [str(media / "b")], "profileId": "org.example.archive"})["id"]
+            call(f"/admin/plugins/{plugin}/libraries/{second}", "PUT", {"enabled": True})
+            settle(2)
+            offer = suggestion(second)
+            error = call(f"/admin/plugins/suggestions/{plugin}/{offer['file']}", "POST", {"accept": True}, 409)
+            assert error["code"] == "match_failed" and "revision 4" in error["message"] and "revision 3 is installed" in error["message"], error
+            assert archived(second) == 0
+            # A direct update from 3 to 7 with the same definition is still a new local revision.
+            updated = call("/admin/profiles", "POST", dict(profile, publisherRevision=7))
+            assert (updated["revision"], updated["publisherRevision"], updated["changed"]) == (2, 7, True), updated
+            call("/admin/profiles", "POST", dict(profile, publisherRevision=5), 409)
+
+        with running(env) as call:
+            listed = next(p for p in call("/admin/profiles") if p["id"] == "org.example.archive")
+            assert (listed["revision"], listed["publisherRevision"]) == (2, 7), listed
+            call(f"/admin/plugins/suggestions/{plugin}/{offer['file']}", "POST", {"accept": True})
+            assert archived(second) == 1
+
+
 def check_editor(directory):
     """Review live and local metadata, then commit it with the edited video."""
     media = directory / "media"
@@ -782,6 +875,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
             check_artwork(Path(gallery_dir).resolve())
         with tempfile.TemporaryDirectory() as matching_dir:
             check_matching(Path(matching_dir).resolve())
+        with tempfile.TemporaryDirectory() as revisions_dir:
+            check_profile_revisions(Path(revisions_dir).resolve())
         with tempfile.TemporaryDirectory() as editor_dir:
             check_editor(Path(editor_dir).resolve())
         with tempfile.TemporaryDirectory() as sync_dir:

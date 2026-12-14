@@ -22,8 +22,8 @@ sealed record LibrarySourceSwitch(string Library, LoadedPlugin Previous, bool Au
             throw new ApiError(409, "plugin_unavailable", "Choose an installed plugin enabled for this library.");
         if (target.Source?.Capabilities.HasLookup != true || !verified.Capabilities.HasLookup)
             throw new ApiError(409, "lookup_unsupported", "Choose an API source that supports remote hash lookup.");
-        if (!verified.SupportsProfile(db, (string)current["profile"]!))
-            throw new ApiError(409, "profile_unsupported", "The API source does not support this library's profile or revision.");
+        if (verified.ProfileProblem(db, (string)current["profile"]!) is { } problem)
+            throw new ApiError(409, "profile_unsupported", problem);
         var algorithms = target.Source.Capabilities.HashAlgorithms!.Intersect(verified.Capabilities.HashAlgorithms!).ToArray();
         if (!algorithms.Contains("oshash") && (!algorithms.Contains("sha256") || (long)current["sha256"]! == 0))
             throw new ApiError(409, "hash_unsupported", "Check the source's supported hashes and the library's SHA-256 setting before switching.");

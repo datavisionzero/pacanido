@@ -231,6 +231,27 @@ public class MetadataSourceTests
     }
 
     [Fact]
+    public async Task MinimumRevisionsReferToThePublisherRevision()
+    {
+        using var store = new TestStore();
+        using var db = store.Open();
+        Profiles.Register(db, Profiles.Parse(JsonNode.Parse("""{"id":"org.example.archive","name":"Archive","publisherRevision":3,"definition":{}}""")), "admin", null);
+        db.Run("INSERT INTO libraries(id,name,profile) VALUES('l','Library','org.example.archive')");
+        string Requiring(long minimum) => Discovery.Replace("\"*\"", "\"org.example.archive\"")
+            .Replace("\"profiles\"", "\"profileRevisions\":{\"org.example.archive\":" + minimum + "},\"profiles\"");
+        var current = await Discover(Requiring(3));
+        Assert.Null(current.ProfileProblem(db, "org.example.archive"));
+        Assert.Contains("does not support the profile org.pacanido.standard", current.ProfileProblem(db, Profiles.Standard));
+        var newer = await Discover(Requiring(4));
+        Assert.Contains("revision 3 is installed", newer.ProfileProblem(db, "org.example.archive"));
+
+        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(newer, "Newer", null, ["l"], false)).Code);
+        var plugin = host.AddSource(current, "Archive", null, ["l"], false);
+        host.RemoveSource(plugin.Id);
+    }
+
+    [Fact]
     public async Task BatchIsolatesMissingDuplicateAndInvalidItems()
     {
         using var store = new TestStore();

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Metadata source API",
-    "version": "1.0.0-draft.5",
+    "version": "1.0.0-draft.6",
     "description": "External catalog service called by a metadata client. Retain the configured base path. Use either anonymous access or a service-issued Bearer key for all operations."
   },
   "security": [
@@ -455,6 +455,7 @@
           },
           "profileRevisions": {
             "type": "object",
+            "description": "Minimum revisions of advertised profiles. A profile file with publisherRevision is compared by that number, older profiles by the client's local revision.",
             "additionalProperties": {
               "type": "integer",
               "minimum": 1
@@ -726,7 +727,8 @@
           },
           "profileRevision": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Minimum revision of profileId that the document needs, counted like profileRevisions in discovery."
           },
           "previewImages": {
             "$ref": "sidecar-v1.schema.json#/properties/previewImages"
@@ -1061,7 +1063,8 @@
           },
           "profileRevision": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Minimum revision of profileId that the document needs, counted like profileRevisions in discovery."
           },
           "previewImages": {
             "$ref": "sidecar-v1.schema.json#/properties/previewImages"

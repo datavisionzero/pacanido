@@ -24,8 +24,8 @@ static class AdminCatalog
 
     internal static object Profile(SqliteConnection db, string library)
     {
-        var row = db.Rows("SELECT p.id,coalesce(p.name,p.id) AS name,p.revision,p.definition FROM profiles p JOIN libraries l ON l.profile=p.id WHERE l.id=$lib", ("lib", library))[0];
-        return new { id = row["id"], name = row["name"], revision = row["revision"], definition = JsonNode.Parse((string)row["definition"]!) };
+        var row = db.Rows("SELECT p.id,coalesce(p.name,p.id) AS name,p.revision,p.publisherRevision,p.definition FROM profiles p JOIN libraries l ON l.profile=p.id WHERE l.id=$lib", ("lib", library))[0];
+        return new { id = row["id"], name = row["name"], revision = row["revision"], publisherRevision = row["publisherRevision"], definition = JsonNode.Parse((string)row["definition"]!) };
     }
 
     static JsonElement? Json(object? text) => text is string s ? JsonSerializer.Deserialize<JsonElement>(s) : null;

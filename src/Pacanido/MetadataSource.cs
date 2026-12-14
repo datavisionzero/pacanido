@@ -11,11 +11,17 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
     public const string Client = "metadata-source";
     public const string Prefix = "org.pacanido.remote.";
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    public bool SupportsProfile(SqliteConnection db, string profile)
+    public bool SupportsProfile(SqliteConnection db, string profile) => ProfileProblem(db, profile) == null;
+
+    /// <summary>
+    /// Explains why the source cannot serve a library with the given profile, or returns null when it can. The profile
+    /// must be advertised (or <c>*</c>), and an advertised minimum revision is checked by <see cref="Profiles.MissingRevision"/>.
+    /// </summary>
+    public string? ProfileProblem(SqliteConnection db, string profile)
     {
-        if (!Capabilities.Profiles.Contains("*") && !Capabilities.Profiles.Contains(profile)) return false;
-        return Capabilities.ProfileRevisions?.TryGetValue(profile, out var minimum) != true
-            || db.Rows("SELECT 1 FROM profiles WHERE id=$id AND revision>=$min", ("id", profile), ("min", minimum)).Count > 0;
+        if (!Capabilities.Profiles.Contains("*") && !Capabilities.Profiles.Contains(profile))
+            return Capabilities.Name + " does not support the profile " + profile + ".";
+        return Capabilities.ProfileRevisions?.TryGetValue(profile, out var minimum) == true ? Profiles.MissingRevision(db, profile, minimum) : null;
     }
 
     public static string? Key(PluginHost host, string id) => new PluginSettings(host.Settings(id)).GetString("apiKey");

@@ -506,8 +506,8 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var libraries = db.Rows("SELECT profile,lp.matchMode FROM libraries l JOIN libraryPlugins lp ON lp.library=l.id WHERE lp.plugin=$id", ("id", id));
-            if (libraries.Any(l => !source.SupportsProfile(db, (string)l["profile"]!)))
-                throw new ApiError(409, "profile_unsupported", "The updated service requires a different or newer profile for an enabled library.");
+            if (libraries.Select(l => source.ProfileProblem(db, (string)l["profile"]!)).FirstOrDefault(p => p != null) is { } problem)
+                throw new ApiError(409, "profile_unsupported", "The updated service does not fit an enabled library. " + problem);
             if (libraries.Any(l => !source.Capabilities.Modes.Contains((string)l["matchMode"]!)))
                 throw new ApiError(409, "source_changed", "A matching mode is no longer available. Switch affected libraries to reference only first.");
             if (old.Source.RestrictHash != null) source = source.Restrict(old.Source.RestrictHash);

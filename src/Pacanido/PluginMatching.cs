@@ -164,9 +164,11 @@ static class PluginMatching
             var lib = db.Rows("SELECT l.profile,p.revision FROM libraries l JOIN profiles p ON p.id=l.profile WHERE l.id=$id", ("id", library)).FirstOrDefault()
                 ?? throw new MatchApplyException("The library no longer exists.");
             var profile = (string)lib["profile"]!;
-            if (plugin.Source != null && (!plugin.Source.SupportsProfile(db, profile)
-                || doc["profileRevision"] is JsonValue rev && rev.GetValue<long>() > (long)lib["revision"]!))
-                throw new MatchApplyException("This source requires a newer or different library profile.");
+            // Both the source and the document may require a minimum publisher revision. Check them before the
+            // document is rewritten to the local revision that the sidecar import compares.
+            if (plugin.Source != null && (plugin.Source.ProfileProblem(db, profile)
+                ?? (Integer(doc["profileRevision"], "profileRevision") is long minimum ? Profiles.MissingRevision(db, profile, minimum) : null)) is { } problem)
+                throw new MatchApplyException(problem);
             // Results follow the library's profile. One of another profile fits when it uses only standard fields.
             var wanted = Text(doc["profileId"], "profileId") ?? Text(doc["providerProfileId"], "providerProfileId");
             if (wanted != null && wanted != profile && Profiles.UsesProfileData(doc))

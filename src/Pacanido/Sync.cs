@@ -84,7 +84,7 @@ static class Sync
         db.Run("""
             DROP TRIGGER IF EXISTS sync_profile_selection;
             CREATE TRIGGER sync_profile_selection AFTER UPDATE OF profile ON libraries WHEN NEW.profile IS NOT NULL AND NEW.profile IS NOT OLD.profile BEGIN
-            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
+            INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',p.id,json_object('id',p.id,'name',p.name,'revision',p.revision,'publisherRevision',p.publisherRevision,'definition',json(p.definition)),CAST(strftime('%s','now') AS INTEGER) FROM profiles p WHERE p.id=NEW.profile;
             INSERT INTO changes(library,kind,id,data,at) SELECT NEW.id,'profile',OLD.profile,NULL,CAST(strftime('%s','now') AS INTEGER) WHERE OLD.profile IS NOT NULL;
             END;
             DROP TRIGGER IF EXISTS sync_folder_state;

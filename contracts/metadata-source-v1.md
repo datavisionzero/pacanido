@@ -97,7 +97,19 @@ Required fields are `apiVersion` (the string `"1"`), `name` (1–100 characters)
 | `videoFetch` | Requires `sync` with `hashIndex` | `POST v1/video` |
 | `artwork` | Opaque image IDs in records | `GET v1/artwork/{id}` |
 
-List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Imports use the current compatible local revision.
+List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for standard fields that work with every profile. For profile-dependent fields list the actual profile ID. The optional `profileRevisions` object maps advertised IDs to minimum positive integer revisions, for example `{"org.example.film":2}`. The client checks the local profile when enabling a library, switching profiles and refreshing a service. A document can also require a minimum `profileRevision` with its `profileId`. Both requirements must be met. Imports use the current compatible local revision. A service never changes an installed profile through these values.
+
+### Profile revisions
+
+A revision requirement refers to the profile file that the administrator installed. Publish the file with a `publisherRevision`, a positive whole number up to 2^53−1 that you raise with each published change of the profile ID, for example `{"id":"org.example.archive","name":"Archive","publisherRevision":3,"definition":{"labels":{"videos.title":"Title"}}}`.
+
+For this file, discovery can require `"profileRevisions": {"org.example.archive": 3}` and a document can carry `"profileId": "org.example.archive", "profileRevision": 3`. A new pacanido installation that imports the file can connect and import at once, although its own revision counter for the profile starts at 1.
+
+- The client compares requirements with the installed `publisherRevision`. For a profile installed without one, it compares its local revision, which counts the changes made on that server and so cannot be relied on across servers.
+- Keep one publisher and one history per profile ID. Anyone who redistributes the file keeps its number unchanged. An independent, incompatible variant needs a new ID.
+- The same publisher revision always names the same definition. The client refuses a file whose revision is lower than the installed one, a different definition under the installed revision, and a file without a revision that would change a profile installed with one. Skipped numbers are fine. Name and description are not part of the revision.
+- A failed check names the profile, the required and the installed revision. The administrator updates the profile under **System → Profiles** and then verifies and refreshes the service. The active configuration stays as it was until then.
+- pacanido supports `publisherRevision` from 0.1.0-rc.27. Older servers ignore the field and compare their local counter, so raise requirements above 1 only once your users run 0.1.0-rc.27 or later.
 
 Discovery is cached so the server can start offline. **Verify and refresh** checks access and refreshes the cache. A replacement key is verified before it is saved. Incompatible changes leave the last configuration intact. If the service drops a matching capability, switch affected libraries to reference only before refreshing.
 
@@ -258,8 +270,9 @@ The protocol is versioned independently of the server. Draft revisions carry a p
 
 ### Protocol release notes
 
-Both drafts use `"apiVersion": "1"` in discovery.
+All drafts use `"apiVersion": "1"` in discovery.
 
+- **1.0.0-draft.6 · pacanido 0.1.0-rc.27** relates `profileRevisions` and a document's `profileRevision` to the [publisher revision](#profile-revisions) of the installed profile file. Profiles without one are compared by their local revision as before. Services that require no minimum revisions need no changes.
 - **1.0.0-draft.5 · pacanido 0.1.0-rc.22** adds [local matching](#local-matching-and-selective-fetch). To support selective fetch, add the `hashIndex` sync collection and `videoFetch`. Services already syncing complete `videos` can support offline matching without a new endpoint. Existing lookup services need no changes.
 - **1.0.0-draft.4 · pacanido 0.1.0-rc.21** introduces discovery, single and batch lookup, catalog browsing, search, artwork and synchronization. Existing HTTP lookup plugin users can [switch compatible configurations](../PLUGINS.md#switching-from-http-lookup).
 

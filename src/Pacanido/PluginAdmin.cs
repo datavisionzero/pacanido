@@ -90,7 +90,7 @@ static class PluginAdmin
             builtin = plugin?.Builtin ?? false,
             profiles = manifest.Profiles,
             profileErrors = plugin?.ProfileErrors.ToArray() ?? [],
-            bundledProfiles = db.Rows("SELECT id,name,revision FROM profiles WHERE source='plugin' AND origin=$id ORDER BY id", ("id", id)),
+            bundledProfiles = db.Rows("SELECT id,name,revision,publisherRevision FROM profiles WHERE source='plugin' AND origin=$id ORDER BY id", ("id", id)),
             ownedVideos = row == null ? 0 : (long)db.Rows("SELECT count(*) AS n FROM videos WHERE owner=$p", ("p", row["provider"]))[0]["n"]!,
             stats = new { applied = stats.GetValueOrDefault("applied"), suggested = stats.GetValueOrDefault("suggested"), none = stats.GetValueOrDefault("none"), failed = stats.GetValueOrDefault("failed") },
             tasks = db.Rows("SELECT name,lastRun,lastError FROM pluginTasks WHERE plugin=$id ORDER BY name", ("id", id)),
@@ -159,6 +159,8 @@ static class PluginAdmin
             db.Run("DELETE FROM libraryPlugins WHERE plugin=$id AND library=$lib; DELETE FROM providerAccess WHERE provider=$p AND library=$lib", ("id", plugin.Id), ("p", provider), ("lib", library));
             return;
         }
+        if (plugin.Source?.ProfileProblem(db, (string)profile) is { } problem)
+            throw new ApiError(409, "profile_unsupported", problem);
         if (!plugin.SupportsProfile(db, (string)profile))
             throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the current revision of the library's profile " + profile + ".");
         var previous = (string?)db.Rows("SELECT matchMode FROM libraryPlugins WHERE plugin=$id AND library=$lib",
