@@ -65,6 +65,7 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 
 /* Metadata sources */
 .suggestion-count { margin-left: .4rem; padding: 0 .45rem; border-radius: 1rem; font-size: .8rem; color: var(--accent); background: var(--accent-soft) }
+/* Metadata source and plugin pages: new rules go directly below this line. */
 .source-list .card-main { flex: 1 1 14rem }
 .plugin-updates { flex-basis: 100%; display: grid; gap: .65rem }
 .plugin-updates .actions { justify-content: space-between }
@@ -98,6 +99,8 @@ main > fieldset > .notice, main fieldset > .notice { margin: 0 0 1.25rem }
 .stats dt { color: var(--muted); font-size: .875rem }
 .stats dd { margin: .2rem 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.2 }
 .stats dd small { font-size: .95rem; font-weight: 500; letter-spacing: 0 }
+
+/* Library pages: new rules go directly below this line. */
 .qr { margin: 0; display: grid; justify-items: start; gap: .5rem }
 .qr svg { border-radius: 6px }
 .qr figcaption { color: var(--muted); font-size: .875rem }
@@ -163,6 +166,8 @@ fieldset:disabled :is(input, select, textarea) { opacity: .7 }
 .segmented input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: -3px }
 .editor .access-row { grid-template-columns: 1fr }
 .editor .segmented { grid-column: 1; grid-row: auto; justify-self: start }
+
+/* Users, API keys and system pages: new rules go directly below this line. */
 
 /* Tables */
 .files-stack { max-width: 76rem }

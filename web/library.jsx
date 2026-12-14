@@ -2,6 +2,8 @@ import {Badge,Button,formatDate} from './actions.jsx';
 import {FolderBrowser} from './folder-browser.jsx';
 import React,{useEffect,useState} from 'react';
 
+export const librarySections={overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'};
+
 export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
   const [step,setStep]=useState(1), [name,setName]=useState(''), [folder,setFolder]=useState(mediaRoot), [profile,setProfile]=useState('org.pacanido.standard');
   return <>

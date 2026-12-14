@@ -54,13 +54,3 @@ export function ProfileCatalog({api,run,report}){
       </form></section>
   </>;
 }
-
-/** The profile selection of a library. */
-export function LibraryProfile({lib,state,api,run}){
-  return <section className="group"><h2>Profile</h2>
-    <form key={lib.profileId} onSubmit={onSubmit(form=>run(()=>api('libraries/'+lib.id+'/profile','PUT',{profileId:form.get('profile')}),'Profile selected.'))}>
-      <label>Metadata standard<select name="profile" defaultValue={lib.profileId}>{state.profiles.map(p=><option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}</select>
-        <small>The profile can change while no record uses custom fields, coded fields or external IDs. Titles, dates, studios, tags and the other standard fields keep their meaning. <a href="#plugins/profiles">Manage profiles</a></small></label>
-      <Button primary icon="save" label="Save profile"/>
-    </form></section>;
-}

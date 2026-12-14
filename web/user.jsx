@@ -1,6 +1,8 @@
 import React,{useState} from 'react';
 import {Badge,Button,ask} from './actions.jsx';
 
+export const userSections={details:'Account',permissions:'Edit role',recovery:'Recover account'};
+
 export function UserAccount({user,section,api,run}){
   const [recovery,setRecovery]=useState(null);
   const path='users/'+user.id;

@@ -1,26 +1,20 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {UserAccount} from './user.jsx';
+import {UserAccount,userSections} from './user.jsx';
 import {Directory} from './directory.jsx';
 import {Button,ConfirmHost,Drawer,Glyph,Notice,Tabs,failure} from './actions.jsx';
 import {revokeShown} from './phone-pairing.jsx';
-import {Provider,NewProvider} from './provider.jsx';
-import {Folders,ScanSettings,GeneralSettings} from './library-settings.jsx';
-import {Processing,ErrorLog,Server,Demo} from './system.jsx';
-import {Setup,AccessList,Overview} from './library.jsx';
+import {Provider,NewProvider,providerSections} from './provider.jsx';
+import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-settings.jsx';
+import {Processing,ErrorLog,Server,Demo,systemSections} from './system.jsx';
+import {Setup,AccessList,Overview,librarySections} from './library.jsx';
 import {Catalog,CatalogNav} from './catalog.jsx';
 import {Plugins,pluginSections} from './plugins.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
-import {LibraryProfile} from './profiles.jsx';
 
 const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
-const sections={
-  libraries:{overview:'Overview',plugins:'Metadata sources',folders:'Media folders',scan:'Scan & previews',access:'Access',general:'Settings'},
-  users:{details:'Account',permissions:'Edit role',recovery:'Recover account'},
-  providers:{overview:'Overview',keys:'Key'},
-  plugins:pluginSections,
-  system:{server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'}
-};
+// Each area defines its own sections next to the components that render them.
+const sections={libraries:librarySections,users:userSections,providers:providerSections,plugins:pluginSections,system:systemSections};
 const detailPages=new Set(['libraries','providers']);
 async function api(path,method='GET',body,keepalive=false) {
   const r=await fetch('/admin/'+path,{method,headers:{'Content-Type':'application/json','X-Pacanido-Request':'admin'},body:JSON.stringify(body),keepalive});

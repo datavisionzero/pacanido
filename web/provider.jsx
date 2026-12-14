@@ -1,6 +1,8 @@
 import {Badge,Button,formatDate,ask} from './actions.jsx';
 import React,{useState} from 'react';
 
+export const providerSections={overview:'Overview',keys:'Key'};
+
 function IssuedKey({token}){
   const [copied,setCopied]=useState(false);
   return <div className="key"><p><strong>Copy the new API key now.</strong> It is shown only once.</p><code>{token}</code>
