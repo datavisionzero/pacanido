@@ -21,7 +21,7 @@ curl -fsS http://127.0.0.1:8787/v1/lookup \
   -d '{"hashes":{"oshash":"e1cd9aff5da0dca5"}}'
 ```
 
-Expect an `exact` match for *Signal study*. The [WebM sample](../../samples/library/signal-480.webm) has a different hash and returns HTTP 404. Use `--port 8788` if the default port is busy and adjust the URLs accordingly.
+Expect an `exact` match for *Signal study*. The example also [filters videos by release date](../../contracts/metadata-source-v1.md#filter-videos-by-release-date): `-d '{"collection":"videos","limit":20,"filters":{"publishedFrom":"2026-03-14","publishedTo":"2026-03-14"}}'` sent to `v1/catalog` returns only *Relay notes*. The [WebM sample](../../samples/library/signal-480.webm) has a different hash and returns HTTP 404. Use `--port 8788` if the default port is busy and adjust the URLs accordingly.
 
 For protected access, restart the service with `METADATA_SOURCE_KEY` set in its environment. Include `-H "Authorization: Bearer $METADATA_SOURCE_KEY"` in both curl commands with the same variable set in the second terminal.
 

@@ -3,8 +3,8 @@
     "oshash": "e1cd9aff5da0dca5",
     "sha256": "1afa36c6abe7e4bf1924b6602cb9ce2090e9b7b02837c4710818f56ce4e3dbde"
   },
-  "video": {"id": "signal", "title": "Signal study", "primaryPreviewImageId": "cover"},
-  "videoWithoutVersion": {"id": "relay", "title": "Relay notes", "description": "Announced. No file version is known yet."},
+  "video": {"id": "signal", "title": "Signal study", "publishedOn": "2026-02-28", "primaryPreviewImageId": "cover"},
+  "videoWithoutVersion": {"id": "relay", "title": "Relay notes", "publishedOn": "2026-03-14", "description": "Announced. No file version is known yet."},
   "people": [
     {"id": "p1", "name": "Signal operator", "portrait": "operator"},
     {"id": "p2", "name": "Archive curator"}

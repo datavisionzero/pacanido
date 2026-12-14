@@ -798,6 +798,15 @@ def check_editor(directory):
             # A live result without a file version is reviewed like any other video.
             announced, = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "query": "Relay"})["items"]
             assert announced["id"] == "relay" and announced["versions"] == [] and announced["parts"][1]["role"] == "Actor"
+            # The example filters live search and browsing by release date; an empty query lists the whole day.
+            dated = {"videos": ["publishedOn"]}
+            assert call(refs)[0]["filters"] == {"local": dated, "search": dated, "browse": dated}
+            day = {"publishedFrom": "2026-03-14", "publishedTo": "2026-03-14"}
+            found = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "filters": day})
+            assert [item["id"] for item in found["items"]] == ["relay"] and found["nextCursor"] is None
+            assert not call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "query": "Signal", "filters": day})["items"]
+            invalid = call(refs + "/" + source + "?live=true", "POST", {"collection": "videos", "filters": {"publishedFrom": "2026-03-15", "publishedTo": "2026-03-14"}}, 400)
+            assert invalid["code"] == "invalid_field"
         finally:
             process.terminate()
             process.wait(timeout=10)
@@ -808,6 +817,14 @@ def check_editor(directory):
 
         person = search()
         assert call(refs + "/images/" + person["token"]) == Path("samples/library/artwork/operator.png").read_bytes()
+        # The local copy filters by the release dates stored during synchronization, with or without a query.
+        def local_dates(body):
+            return [item["id"] for item in call(refs + "/" + source, "POST", {"collection": "videos", **body})["items"]]
+        assert local_dates({"filters": {"publishedFrom": "2026-02-28", "publishedTo": "2026-02-28"}}) == ["signal"]
+        assert local_dates({"filters": {"publishedFrom": "2026-03-01"}}) == ["relay"]
+        assert local_dates({"query": "Signal", "filters": {"publishedTo": "2026-03-14"}}) == ["signal"]
+        assert local_dates({"filters": {"publishedTo": "2026-01-01"}}) == []
+        call(refs + "/" + source, "POST", {"collection": "people", "filters": {"publishedTo": "2026-01-01"}}, 400)
         video = search("videos", "e1cd9aff5da0dca5")
         assert video["fields"]["title"] == "Signal study" and len(video["parts"]) == 2
         with sqlite3.connect(database) as db:

@@ -21,7 +21,7 @@ sealed class EndpointServer : IAsyncDisposable
     public HttpClient Client = null!;
     public const string ProviderToken = "provider-secret", AdminToken = "admin-secret";
 
-    public static async Task<EndpointServer> Start(Action<WebApplication, Database> map)
+    public static async Task<EndpointServer> Start(Action<WebApplication, Database> map, Action<IServiceCollection, Database>? services = null)
     {
         var server = new EndpointServer();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
@@ -29,6 +29,7 @@ sealed class EndpointServer : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddHttpClient();
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict);
+        services?.Invoke(builder.Services, server.Test.Store);
         var app = builder.Build();
         app.Use(async (ctx, next) =>
         {

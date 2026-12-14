@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 21;
+    public const int SchemaVersion = 22;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -87,6 +87,8 @@ sealed class Database
                 AddColumn("plugins", "name", "TEXT");
                 AddColumn("plugins", "recheckDays", "INTEGER NOT NULL DEFAULT 0");
             }
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sourceRecords'").Count > 0)
+                AddColumn("sourceRecords", "publishedOn", "TEXT");
         }
         db.Run("PRAGMA user_version=" + SchemaVersion);
         db.Run("""
@@ -177,13 +179,16 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS sourceRecords(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER NOT NULL REFERENCES sourceSync ON DELETE CASCADE,
                 pending INTEGER NOT NULL,remoteId TEXT NOT NULL,name TEXT COLLATE NOCASE,externalId1 TEXT,externalId2 TEXT,
-                bytes INTEGER NOT NULL,mime TEXT,UNIQUE(job,pending,remoteId));
+                bytes INTEGER NOT NULL,mime TEXT,
+                -- A video's valid release date as yyyy-MM-dd, for searches by date without reading the payload.
+                publishedOn TEXT,UNIQUE(job,pending,remoteId));
             CREATE TABLE IF NOT EXISTS sourcePayloads(
                 record INTEGER PRIMARY KEY REFERENCES sourceRecords ON DELETE CASCADE,payload TEXT NOT NULL,image BLOB);
             CREATE INDEX IF NOT EXISTS sourceNames ON sourceRecords(job,pending,name,remoteId);
             CREATE INDEX IF NOT EXISTS sourceExternal1 ON sourceRecords(job,pending,externalId1) WHERE externalId1 IS NOT NULL;
             CREATE INDEX IF NOT EXISTS sourceExternal2 ON sourceRecords(job,pending,externalId2) WHERE externalId2 IS NOT NULL;
             CREATE INDEX IF NOT EXISTS sourceSizes ON sourceRecords(job,pending,bytes);
+            CREATE INDEX IF NOT EXISTS sourcePublished ON sourceRecords(job,pending,publishedOn) WHERE publishedOn IS NOT NULL;
             CREATE TABLE IF NOT EXISTS sourceHashes(
                 record INTEGER NOT NULL REFERENCES sourceRecords ON DELETE CASCADE,version TEXT NOT NULL,algorithm TEXT NOT NULL,
                 value TEXT NOT NULL,PRIMARY KEY(record,version,algorithm));
@@ -253,6 +258,14 @@ sealed class Database
                 UPDATE libraryPlugins AS lp SET matchMode='off' WHERE plugin IN (SELECT plugin FROM metadataSources)
                 AND NOT EXISTS(SELECT 1 FROM plugins p JOIN providerAccess a ON a.provider=p.provider
                     WHERE p.id=lp.plugin AND a.library=lp.library AND a.writable)
+                """);
+        // Release dates of videos synchronized before they were indexed. date(x)=x accepts only real yyyy-MM-dd days.
+        if (legacy && version < 22)
+            db.Run("""
+                UPDATE sourceRecords SET publishedOn=(SELECT CASE WHEN typeof(d)='text' AND date(d)=d THEN d END
+                    FROM (SELECT json_extract(p.payload,'$.video.publishedOn') AS d FROM sourcePayloads p
+                        WHERE p.record=sourceRecords.id AND json_valid(p.payload)))
+                WHERE job IN (SELECT id FROM sourceSync WHERE collection='videos')
                 """);
         Profiles.Seed(db);
         tx.Commit();
