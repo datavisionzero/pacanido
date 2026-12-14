@@ -107,5 +107,5 @@ html:has(.editor[open]) { overflow: hidden }
   .editor { inset: 0; width: auto; max-width: none; border: 0 }
 }
 
-.brand { display: block; width: 8.5rem; max-width: 100%; height: auto }
+.brand { display: block; width: 10rem; max-width: 100%; height: auto }
 .brand img { display: block; width: 100%; height: auto }

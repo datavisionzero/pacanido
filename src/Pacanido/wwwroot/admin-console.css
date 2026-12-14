@@ -371,7 +371,7 @@ button.file-preview-start:hover { background: var(--raised); border-color: var(-
 .signin-card { width: min(100%, 28rem); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas) }
 .signin-card.with-demo { width: min(100%, 56rem); display: grid; grid-template-columns: 1.05fr 1fr }
 .signin-form { min-width: 0; padding: clamp(2rem, 4.5vw, 3.5rem) }
-.signin-form .brand { width: 9.5rem; margin-bottom: 2.75rem }
+.signin-form .brand { width: 12rem; margin-bottom: 2.75rem }
 .signin-form h1 { max-width: 13ch; margin-bottom: 1.75rem; font-size: clamp(1.85rem, 3vw, 2.35rem); line-height: 1.1 }
 .signin-form label { font-size: .92rem }
 .signin-form input:not([type=checkbox]) { width: 100%; min-height: 46px; font-size: 1rem }

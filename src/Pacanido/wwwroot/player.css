@@ -170,7 +170,7 @@ small.media-counts { display: flex; flex-wrap: wrap; gap: .25rem 1rem }
   .mast { gap: .65rem }
 }
 @media (max-width: 1020px) {
-  .mast .brand { width: 7rem }
+  .mast .brand { width: 9rem }
   .toolbar { gap: .65rem }
 }
 @media (max-width: 860px) {
