@@ -2,7 +2,7 @@
 # The server runs as any user and group (Compose: PUID and PGID) and explains an unwritable data folder.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.1.0-rc.26}
+image=${1:-pacanido:0.1.0-rc.27}
 work=$(mktemp -d)
 volume=pacanido-permissions-$$
 server=
