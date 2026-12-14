@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as temp:
         db.execute("ALTER TABLE sprites DROP COLUMN format")
         db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchMode")
         db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchGeneration")
+        # The current trigger reads publisherRevision; older schemas had none that did.
+        db.execute("DROP TRIGGER sync_profile_selection")
         db.execute("ALTER TABLE profiles DROP COLUMN publisherRevision")
         db.execute("""INSERT INTO profiles(id,definition,revision,name,source) VALUES('org.example.legacy','{"labels":{}}',4,'Legacy','admin')""")
         db.execute(f"PRAGMA user_version={current-1}")
@@ -51,6 +53,7 @@ with tempfile.TemporaryDirectory() as temp:
         # Profiles from before publisher revisions keep their local revision and have none from a publisher.
         assert db.execute("SELECT revision,publisherRevision FROM profiles WHERE id='org.example.legacy'").fetchone()==(4,None)
         assert db.execute("SELECT publisherRevision FROM profiles WHERE id='org.pacanido.standard'").fetchone()==(None,)
+        assert "publisherRevision" in db.execute("SELECT sql FROM sqlite_master WHERE name='sync_profile_selection'").fetchone()[0]
         db.execute(f"PRAGMA user_version={current+1}")
         original=db.execute("SELECT password FROM users").fetchone()[0]
     assert cli("reset-admin").returncode!=0
