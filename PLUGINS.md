@@ -4,22 +4,22 @@ Plugins are .NET assemblies that run inside the pacanido server. They can identi
 
 A plugin has the same access as the server: the data volume, the database, the media folders and the network. Install only plugins you trust, ideally open source ones whose code you can read.
 
-For compatible services use **Metadata sources → Sources → Add an API source**. The [built-in API client](contracts/metadata-source-v1.md) gives each connection a separate identity in the matching and ownership system. Existing API clients see these owners as kind `plugin`. Each connection defaults to manual review. Choose [how each library matches files](README.md#metadata-sources) separately. A source enabled only for reference stays available in the editor and cannot take over videos. The HTTP hash lookup plugin remains available for services with custom templates.
+For compatible services use **Metadata sources → Add source → Connect an API source**. The [built-in API client](contracts/metadata-source-v1.md) gives each connection a separate identity in the matching and ownership system. Existing API clients see these owners as kind `plugin`. Each connection defaults to manual review. Choose [how each library matches files](README.md#metadata-sources) separately. A source enabled only for reference stays available in the editor and cannot take over videos. The HTTP hash lookup plugin remains available for services with custom templates.
 
 ## Using plugins
 
-1. **Metadata sources → Plugins → Plugin catalog** lists the plugins of the configured indexes. The default index is [`plugins/index.json`](plugins/index.json) in this repository. Select **Repositories** to add another index.
-2. **Install** downloads the package and checks it against the SHA-256 in the index. **Install from file** on the Plugins tab accepts a package directly.
+1. **Metadata sources → Add source → Install from the plugin catalog** lists the plugins of the configured indexes. The default index is [`plugins/index.json`](plugins/index.json) in this repository. Select **Repositories** to add another index.
+2. **Install** downloads the package and checks it against the SHA-256 in the index. **Add source → Install from a file** accepts a package directly.
 3. Installations, updates and removals take effect when the server starts again. Use **Restart server**. The supplied Compose files set `restart: unless-stopped`, so Docker brings the server back on its own.
 4. Open the plugin, enter its settings and select the libraries it should work in.
 5. In each library, the **Metadata sources** tab orders the enabled plugins by priority and holds their settings for that library.
 
 ## Updating a plugin
 
-Open **Metadata sources → Plugins**. Leave the plugin installed so it keeps its settings, library assignments and ownership of imported videos.
+Open **Metadata sources**. Leave the plugin installed so it keeps its settings, library assignments and ownership of imported videos.
 
-- **Check for updates** queries the configured repositories. Each available update shows its repository and an **Update to …** button next to the installed plugin. Choose the version from a repository you trust. You can also check an individual plugin under **Manage → Updates**.
-- If you have a ZIP, choose **Manage → Update from file**. The package must have the same plugin ID and a newer compatible version.
+- **Check for updates** queries the configured repositories. Each available update shows its repository and an **Update to …** button next to the installed plugin. Choose the version from a repository you trust. You can also check an individual plugin under **Manage → Overview → Updates**.
+- If you have a ZIP, choose **Manage → Settings → Update from file**. The package must have the same plugin ID and a newer compatible version.
 
 The current version stays active until you select **Restart server** and confirm. You can prepare several updates before restarting once. After the restart, check the installed version and status. **Folder and file names** is built in and updates with the server.
 
@@ -27,7 +27,7 @@ The current version stays active until you select **Restart server** and confirm
 
 A video can have one owner, either a metadata source or an API key. The owner alone changes the video; a takeover moves the whole video, with all its versions, to another owner and replaces its metadata with the new owner's result.
 
-- A plugin takes over unlocked videos without an owner and videos of plugins below it in the library's order. Videos of plugins above it, of API keys and locked videos are left alone: the plugin's result waits under **Metadata sources → Suggestions**, and accepting it takes the video over.
+- A plugin takes over unlocked videos without an owner and videos of plugins below it in the library's order. Videos of plugins above it, of API keys and locked videos are left alone: the plugin's result waits under **Catalog → Suggestions**, and accepting it takes the video over.
 - **Locked** videos keep manual corrections. The lock is set and removed in the file details of the console, or by an API key or plugin that states it explicitly.
 - A video loses its owner when its plugin is removed or its API key is disabled. **Hand over** on the library's Metadata sources tab asks a plugin to take all videos without an owner; it replaces their metadata when it recognizes them and leaves the others as they are.
 - **Release this version** in the file details detaches a file from its video, so the plugins match it again.
@@ -45,13 +45,13 @@ The file name plugin writes standard fields only, so it suits every profile. It 
 
 ## Profiles
 
-A profile names the metadata standard of a library: labels, the meaning of custom fields and external IDs, and the codes of coded fields. Profiles live in the catalog under **Metadata sources → Profiles**: the built-in `org.pacanido.standard`, profiles that plugins bring along, and profiles the administrator uploads or downloads from a URL. Each library uses one profile, selected in its settings. It can change while no record uses custom fields, coded fields or external IDs.
+A profile names the metadata standard of a library: labels, the meaning of custom fields and external IDs, and the codes of coded fields. Profiles live in the catalog under **System → Profiles**: the built-in `org.pacanido.standard`, profiles that plugins bring along, and profiles the administrator uploads or downloads from a URL. Each library uses one profile, selected in its settings. It can change while no record uses custom fields, coded fields or external IDs.
 
 A plugin bundles profiles as `profiles/*.json` in its package, each `{"id":"org.acme.profile","name":"Acme","description":"…","definition":{"labels":{},"externalIds":{},"codes":{}}}`. They are registered when the server starts, even while the plugin is disabled, and a new package version revises them. A new revision may add codes and labels but must keep the meaning of existing codes and external ID sources. The manifest field `profiles` lists the profiles the plugin writes; `["*"]` or no field means any. A plugin can be enabled only in libraries whose profile it supports.
 
 ## Matching
 
-A plugin that matches metadata checks each new file once, after the server has analyzed and hashed it. Exact matches are imported right away; turn off **Import exact matches automatically** to confirm each one under **Metadata sources → Suggestions**. Probable matches always wait there. **Check unmatched files again** queues the files without a match or with an error once more, for example after changing the settings.
+A plugin that matches metadata checks each new file once, after the server has analyzed and hashed it. Exact matches are imported right away; turn off **Import exact matches automatically** to confirm each one under **Catalog → Suggestions**. Probable matches always wait there. **Check unmatched files again** queues the files without a match or with an error once more, for example after changing the settings.
 
 When a plugin throws errors on five files in a row, the server stops calling it and shows the last error. **Enable** starts it again. A disabled plugin's code is not loaded at the next start. If a plugin keeps the server from starting, set `PACANIDO_SAFE_MODE=1` to start without any plugin, then remove it.
 
@@ -74,7 +74,7 @@ Image paths in the document are absolute URLs or relative to the lookup URL, unl
 
 ### Switching from HTTP lookup
 
-For a template ending in `/lookup/{oshash}` or `/lookup/{sha256}` with the default Authorization header, open **Metadata sources → Plugins → HTTP hash lookup**. Resolve suggestions and select **Verify and switch**. The service must implement v1 under the displayed base URL. For example, `https://metadata.example/api/lookup/{oshash}` requires `https://metadata.example/api/v1/capabilities`. Enter a service key if necessary. The previous key stays with the plugin.
+For a template ending in `/lookup/{oshash}` or `/lookup/{sha256}` with the default Authorization header, open **Metadata sources → HTTP hash lookup → Settings**. Resolve suggestions and select **Verify and switch**. The service must implement v1 under the displayed base URL. For example, `https://metadata.example/api/lookup/{oshash}` requires `https://metadata.example/api/v1/capabilities`. Enter a service key if necessary. The previous key stays with the plugin.
 
 The switch transfers ownership, priorities, grants, handovers and applied or dismissed matches in one transaction. Locks and metadata stay intact. The new connection uses only the original hash algorithm, starts with manual review and inherits the plugin's enabled state. The original package and settings remain installed but disabled. Custom templates and custom authentication headers continue to use the plugin. A failed verification leaves the previous setup unchanged.
 
@@ -141,7 +141,7 @@ You need the .NET 10 SDK and a pacanido server, 0.1.0-rc.12 or later, for exampl
 
    Start the server with `docker compose up -d`. To run it from source instead, use `dotnet run --project src/Pacanido` with `PACANIDO_PLUGIN_PATHS` set and `ffmpeg` and `ffprobe` on the `PATH`; then a debugger attached to the server process stops at breakpoints in the plugin.
 
-4. **Turn it on.** The plugin appears under **Metadata sources → Plugins**. Open it, enter its settings and select the libraries it works in. The library's **Metadata sources** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
+4. **Turn it on.** The plugin appears under **Metadata sources**. Choose **Manage**, enter its settings on the **Settings** tab and select the libraries it works in on the **Libraries** tab. The library's **Metadata sources** tab sets its priority. The plugin now receives the library's files: see [How matchers are called](#how-matchers-are-called).
 
 5. **Change and try again.** The server loads plugin code once, when it starts. After `dotnet build`, restart the server (`docker compose restart`). **Check unmatched files again** on the plugin's page queues the files without a match or with an error once more. Files the plugin already imported are not matched again; **Release this version** in the file details, or a new library, gives you fresh files.
 
@@ -200,7 +200,7 @@ A plugin runs in its own assembly load context, so it can bring dependencies in 
 The server calls matchers in the background, a few files at a time, after it has analyzed a file and computed its OSHash, its SHA-256 when the library uses it, and the hashes of the plugin's own hash algorithms. `MatchRequest.File` carries the file name, its directory below the media folder, size, duration, resolution, hashes and its absolute `Path` for plugins that read the file themselves.
 
 - Return **null** when the service does not know the file. The file counts as *without match* and is not asked again until **Check unmatched files again**.
-- Return `MatchConfidence.Exact` for a certain identification, for example by hash. It is imported right away unless the administrator turned that off. `Probable`, for example a match by name, always waits under **Metadata sources → Suggestions**; put the reason in `Note`.
+- Return `MatchConfidence.Exact` for a certain identification, for example by hash. It is imported right away unless the administrator turned that off. `Probable`, for example a match by name, always waits under **Catalog → Suggestions**; put the reason in `Note`.
 - **Throw** for errors such as an unreachable service. The file is marked as failed with the exception's message, and five failures in a row stop the plugin (see [Debugging](#debugging)). Pass the `CancellationToken` on: a call is cancelled after two minutes.
 - A file that already belongs to a video has `VideoId` set. The result replaces that video's metadata if the plugin may take it over, as described under [Ownership and priority](#ownership-and-priority).
 
@@ -422,7 +422,7 @@ See [Profiles](#profiles) above for how the server registers and revises them.
 
 **The server log.** `context.Logger` writes as `Plugin.{id}`, loggers from the service container under their class names. `docker compose logs -f pacanido` follows the log. Raise the level for one plugin with the environment variable `Logging__LogLevel__Plugin.org.acme.lookup=Debug`, for your own classes with `Logging__LogLevel__Acme.Lookup=Debug`.
 
-**The plugin's page** under **Metadata sources → Plugins** shows:
+The **Overview** of **the plugin's page** under **Metadata sources** shows:
 
 - the status: *Running*, *Disabled*, *Stopped after errors*, *Failed to load* with the reason, or *Installs at restart*,
 - how many files were imported, wait for confirmation, had no match or failed, and the last ten failures with file name and message,
@@ -455,7 +455,7 @@ A package is a ZIP file with `plugin.json` at its root and the published assembl
 sh scripts/package-plugin.sh path/to/Acme.Lookup dist
 ```
 
-It runs `dotnet publish -c Release`, leaves out the plugin API assembly and debug symbols, and writes `dist/ID-VERSION.zip`. It prints the file name and the SHA-256 for the catalog. Packages are at most 256 MiB unpacked. Administrators install them under **Metadata sources → Plugins → Install from file**.
+It runs `dotnet publish -c Release`, leaves out the plugin API assembly and debug symbols, and writes `dist/ID-VERSION.zip`. It prints the file name and the SHA-256 for the catalog. Packages are at most 256 MiB unpacked. Administrators install them under **Metadata sources → Add source → Install from a file**.
 
 ### Publishing in the catalog
 
@@ -475,4 +475,4 @@ Attach the package to a release of your repository and open a pull request that 
 }
 ```
 
-The catalog offers the newest version whose `pluginApi` and `minServerVersion` fit the server. Entries need public source code. pacanido does not host plugin packages. You can also publish your own index and ask administrators to add its URL under **Metadata sources → Plugins → Plugin catalog → Repositories**.
+The catalog offers the newest version whose `pluginApi` and `minServerVersion` fit the server. Entries need public source code. pacanido does not host plugin packages. You can also publish your own index and ask administrators to add its URL under **Metadata sources → Add source → Install from the plugin catalog → Repositories**.

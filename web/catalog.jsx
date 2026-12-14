@@ -27,26 +27,82 @@ export function Catalog({lib,api,path,query,report,onChanged}){
   return <section className="catalog" aria-label="Catalog">
     {view==='files'?<LibraryFiles key={lib.id} lib={lib} api={api} onChanged={onChanged} report={report}/>:
       view==='unassigned'?<FileInbox key={lib.id+query} lib={lib.id} query={query}/>:
+      view==='suggestions'?<SuggestionList key={lib.id} lib={lib.id}/>:
       kinds[view]?<RecordList key={lib.id+view+query} lib={lib.id} kind={view} query={query}/>:
       <VideoList key={lib.id+query} lib={lib.id} query={query}/>}
   </section>;
 }
 
 const navGroups=[
-  ['Media',[['','Videos','video'],['unassigned','Without video','file'],['files','All files','folder']]],
+  ['Media',[['','Videos','video'],['unassigned','Without video','file'],['suggestions','Suggestions','hand'],['files','All files','folder']]],
   ['Metadata',Object.entries(kinds).map(([kind,k])=>[kind,k.plural,k.icon])]
 ];
+/** Sent after a suggestion was accepted or dismissed, so that open counts update. */
+export const suggestionsChanged='pacanido:suggestions';
 export function CatalogNav({lib,path,onMain}){
   const [view='',id]=path;
   const current=view==='video'?'':view==='file'?'unassigned':view;
+  const [open,setOpen]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    const load=()=>request('plugins/suggestions').then(items=>{if(live)setOpen(items.filter(s=>s.library===lib).length);}).catch(()=>{});
+    load();
+    window.addEventListener(suggestionsChanged,load);
+    return ()=>{live=false;window.removeEventListener(suggestionsChanged,load);};
+  },[lib]);
   return <nav className="catalog-nav" aria-label="Catalog lists">
     <button type="button" className="quiet" onClick={onMain}><Glyph icon="back"/>Main menu</button>
     {navGroups.map(([group,items])=><div key={group}>
       <h2>{group}</h2>
-      <ul>{items.map(([view,name,icon])=><li key={view}><a href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?(id?'location':'page'):undefined}>
-        <Glyph icon={icon}/>{name}</a></li>)}</ul>
+      <ul>{items.map(([view,name,icon])=><li key={view}><a href={catalogHash(lib,...(view?[view]:[]))} aria-current={current===view?(id?'location':'page'):undefined}
+        aria-describedby={view==='suggestions'&&open>0?'catalog-open-suggestions':undefined}>
+        <Glyph icon={icon}/>{name}{view==='suggestions'&&open>0&&<><span className="suggestion-count" aria-hidden="true">{open}</span>
+          <span id="catalog-open-suggestions" hidden>{plural(open,'open suggestion','open suggestions')}</span></>}</a></li>)}</ul>
     </div>)}
   </nav>;
+}
+
+/** Matches from metadata sources in this library that wait for a decision. */
+function SuggestionList({lib}){
+  const [all,setAll]=useState(null),[error,setError]=useState(''),[message,setMessage]=useState(null),[working,setWorking]=useState(false);
+  const items=all?.filter(s=>s.library===lib);
+  // Libraries with open suggestions, offered when this one has none.
+  const elsewhere=[...new Map((all||[]).filter(s=>s.library!==lib).map(s=>[s.library,s.libraryName])).entries()];
+  async function load(){
+    try{setAll(await request('plugins/suggestions'));setError('');}
+    catch(e){setError(e.message);}
+  }
+  useEffect(()=>{load();},[lib]);
+  async function decide(s,accept){
+    setWorking(true);setMessage(null);
+    try{
+      await request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept,matchGeneration:s.matchGeneration}});
+      setMessage({text:accept?'Match imported.':'Suggestion dismissed.'});
+      await load();
+      window.dispatchEvent(new Event(suggestionsChanged));
+    }catch(e){setMessage({text:e.message,tone:'error'});}
+    finally{setWorking(false);}
+  }
+  return <>
+    <div className="heading record-heading"><div><h2>Suggestions</h2><p className="hint">Matches from metadata sources that wait for your decision. Accepting one imports its metadata.</p></div>
+      <Action type="button" icon="scan" label="Refresh" disabled={working} onClick={()=>{setMessage(null);load();}}/></div>
+    <Message message={message}/>
+    {error?<ListError error={error} reload={load}/>:!items?<p role="status">Loading suggestions …</p>:
+      !items.length?<div className="file-empty"><Glyph icon="hand"/><h3>No suggestions</h3>
+        <p>Matches that need a decision appear here, for example when a metadata source does not import exact matches automatically or finds only a probable match.</p>
+        {elsewhere.length>0&&<p>Open suggestions in {elsewhere.map(([id,name],i)=><React.Fragment key={id}>{i>0&&', '}<a href={catalogHash(id,'suggestions')}>{name}</a></React.Fragment>)}.</p>}</div>:
+      <ul className="cards catalog-suggestions" aria-busy={working}>{items.map(s=><li key={s.plugin+s.file}>
+        <div className="card-main"><strong>{s.title||'Untitled'}</strong>{s.confidence==='exact'?<Badge tone="ok">Exact</Badge>:<Badge tone="accent">Probable</Badge>}
+          <small className="path">{s.fileName}</small>
+          {s.description&&<small>{s.description}</small>}
+          {(s.people.length>0||s.studios.length>0)&&<small>{[...s.studios,...s.people].join(' · ')}</small>}
+          <small>{s.pluginName}{s.note&&' · '+s.note}</small>
+          {s.video&&<small>Replaces the video “{s.videoTitle}” and takes it over with all its versions</small>}
+          {s.error&&<small className="notice error">{s.error}</small>}</div>
+        <div className="actions"><Button type="button" primary icon="save" label="Accept" disabled={working} onClick={()=>decide(s,true)}/>
+          <Button type="button" icon="close" label="Dismiss" disabled={working} onClick={()=>decide(s,false)}/></div>
+      </li>)}</ul>}
+  </>;
 }
 
 /** Search, filters and page of a list, kept in the address so that returning to the list restores them. */

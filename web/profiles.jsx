@@ -1,11 +1,12 @@
 import React,{useEffect,useState} from 'react';
-import {Badge,Button,formatDate,onSubmit,ask} from './actions.jsx';
+import {Badge,Button,Drawer,Section,formatDate,onSubmit,ask} from './actions.jsx';
 
 const sources={builtin:['accent','Built in'],plugin:['neutral','Plugin'],admin:['ok','Added here']};
 
 /** The profile catalog: built-in profiles, profiles of plugins and profiles the administrator adds. */
-export function ProfileCatalog({api,run,report}){
-  const [profiles,setProfiles]=useState(null);
+export function ProfileCatalog({api,run,report,busy,notice}){
+  const [profiles,setProfiles]=useState(null),[adding,setAdding]=useState(false);
+  function add(value){report('');setAdding(value);}
   async function load(){try{setProfiles(await api('profiles'));}catch(e){report(e.message,'error');}}
   useEffect(()=>{load();},[]);
   if(!profiles)return <p>Loading profiles …</p>;
@@ -14,8 +15,13 @@ export function ProfileCatalog({api,run,report}){
     try{body=JSON.parse(await file.text());}catch{throw new Error('The file is not valid JSON.');}
     return api('profiles','POST',body);
   }
-  return <>
-    <p className="hint">A profile names the metadata standard of a library: the labels of its fields, the meaning of custom fields and external IDs, and the codes of coded fields. Each library uses one profile, selected in its settings.</p>
+  // Closes the drawer before reporting, so that the message shows on the page.
+  async function added(result,element){
+    element.reset();await load();setAdding(false);
+    report((result.revised?'Profile updated to revision ':'Profile added, revision ')+result.revision+'.');
+  }
+  return <Section title="Profiles" hint="A profile names the metadata standard of a library: the labels of its fields, the meaning of custom fields and external IDs, and the codes of coded fields. Each library uses one profile, selected in its settings."
+    actions={<Button primary icon="add" label="Add profile" onClick={()=>add(true)}/>}>
     <ul className="cards">{profiles.map(p=>{
       const [tone,label]=sources[p.source]||['neutral',p.source];
       return <li key={p.id}><div className="card-main"><strong>{p.name}</strong><Badge tone={tone}>{label}</Badge>
@@ -34,23 +40,19 @@ export function ProfileCatalog({api,run,report}){
           }}/>}
         </div></li>;
     })}</ul>
-    <section className="group"><h2>Add from a URL</h2>
-      <form onSubmit={onSubmit((form,element)=>run(async()=>{
-        const result=await api('profiles','POST',{url:form.get('url')});element.reset();await load();
-        report((result.revised?'Profile updated to revision ':'Profile added, revision ')+result.revision+'.');
-      },''))}>
-        <label>Profile address<input name="url" type="url" required placeholder="https://example.org/profiles/archive.json"/>
-          <small>pacanido downloads the profile file now and again whenever you check this profile for an update.</small></label>
-        <Button primary icon="add" label="Download profile"/>
-      </form></section>
-    <section className="group"><h2>Upload a file</h2>
-      <form onSubmit={onSubmit((form,element)=>run(async()=>{
-        const result=await upload(form.get('file'));element.reset();await load();
-        report((result.revised?'Profile updated to revision ':'Profile added, revision ')+result.revision+'.');
-      },''))}>
-        <label>Profile file<input type="file" name="file" accept=".json,application/json" required/>
-          <small>A JSON file with <code>id</code>, <code>name</code>, an optional <code>description</code> and the <code>definition</code>. Uploading a file with the ID of a profile added here revises it; existing codes and external ID sources keep their meaning.</small></label>
-        <Button primary icon="add" label="Upload profile"/>
-      </form></section>
-  </>;
+    {adding&&<Drawer title="Add profile" busy={busy} notice={notice} close={()=>add(false)}>
+      <Section title="From a URL" level={3}>
+        <form onSubmit={onSubmit((form,element)=>run(async()=>added(await api('profiles','POST',{url:form.get('url')}),element),''))}>
+          <label>Profile address<input name="url" type="url" required placeholder="https://example.org/profiles/archive.json"/>
+            <small>pacanido downloads the profile file now and again whenever you check this profile for an update.</small></label>
+          <Button primary icon="add" label="Download profile"/>
+        </form></Section>
+      <Section title="From a file" level={3}>
+        <form onSubmit={onSubmit((form,element)=>run(async()=>added(await upload(form.get('file')),element),''))}>
+          <label>Profile file<input type="file" name="file" accept=".json,application/json" required/>
+            <small>A JSON file with <code>id</code>, <code>name</code>, an optional <code>description</code> and the <code>definition</code>. Uploading a file with the ID of a profile added here revises it; existing codes and external ID sources keep their meaning.</small></label>
+          <Button primary icon="add" label="Upload profile"/>
+        </form></Section>
+    </Drawer>}
+  </Section>;
 }

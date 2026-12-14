@@ -1,11 +1,14 @@
 import {MatchingMode} from './matching-mode.jsx';
-import {SourceCache} from './source-cache.jsx';
-import {SourceTools,MigrateLookup} from './source-tools.jsx';
-import React,{useEffect,useState} from 'react';
-import {ProfileCatalog} from './profiles.jsx';
-import {Badge,Button,Drawer,Glyph,Notice,Tabs,failure,formatDate,onSubmit,ask} from './actions.jsx';
+import {LibraryCatalog,LocalRecords} from './source-cache.jsx';
+import {SourceConnection,CatalogPreview,MigrateLookup} from './source-tools.jsx';
+import React,{useEffect,useRef,useState} from 'react';
+import {Badge,Button,Drawer,Glyph,Notice,Section,Tabs,failure,formatDate,onSubmit,ask} from './actions.jsx';
 
-export const pluginSections={installed:'Sources',packages:'Plugins',suggestions:'Suggestions',profiles:'Profiles',catalog:'Plugin catalog'};
+export const pluginSections={sources:'Metadata sources',catalog:'Plugin catalog'};
+/** The tabs of a source's page. The overview has the address of the source itself. */
+export const sourceTabs={overview:'Overview',libraries:'Libraries',browse:'Browse',settings:'Settings'};
+/** The suggestions of a library live in its catalog. */
+export const suggestionsHash=library=>library?'#catalog/'+library+'/suggestions':'#catalog';
 const statusLabels={running:['ok','Running'],disabled:['neutral','Disabled'],stopped:['warn','Stopped after errors'],
   failed:['warn','Failed to load'],pending:['accent','Installs at restart'],restart:['accent','Starts at restart']};
 function Status({plugin}){
@@ -28,8 +31,7 @@ function usePlugins(api,report){
 function RestartNotice({data,api,run,reload}){
   if(data.safeMode)return <p className="callout">Safe mode · Only the file name fallback is available.</p>;
   if(!data.restartRequired)return null;
-  return <section className="group"><div className="heading"><h2>Restart required</h2>
-    <Button primary icon="power" label="Restart server" onClick={async()=>{
+  return <Section title="Restart required" actions={<Button primary icon="power" label="Restart server" onClick={async()=>{
       if(!await ask({title:'Restart the server now?',body:'Playback and scans pause for a few seconds.',confirm:'Restart server'}))return;
       run(async()=>{
         await api('server/restart','POST');
@@ -42,9 +44,9 @@ function RestartNotice({data,api,run,reload}){
         }
         throw new Error('The server has not responded yet. Check that it restarted, then reload this page.');
       },'Server restarted.');
-    }}/></div>
+    }}/>}>
     <p>Plugin installations, updates and removals take effect when the server starts again. Docker restarts the server automatically with <code>restart: unless-stopped</code>, as in the supplied Compose files.</p>
-  </section>;
+  </Section>;
 }
 
 export function SourceFields(){
@@ -76,7 +78,7 @@ function ConnectSource({state,api,run,done}){
           <MatchingMode label="Matching for selected libraries"/>
         </>}
         <label><input type="checkbox" name="autoApply"/><span>Import exact matches automatically
-          <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions.</small></span></label>
+          <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions in the catalog.</small></span></label>
       </div>
       <Button primary icon="add" label="Connect source"/>
     </form>
@@ -146,34 +148,58 @@ function UpdateResult({plugin,check,api,run,reload}){
   </div>;
 }
 
-function Installed({state,data,packages,api,run,reload,report,busy,notice}){
+/** The one control that adds a source: connect a service, install from the catalog or from a file. */
+function AddSource({safeMode,open}){
+  const [shown,setShown]=useState(false),root=useRef(null);
+  useEffect(()=>{
+    if(!shown)return;
+    function outside(event){if(!root.current?.contains(event.target))setShown(false);}
+    document.addEventListener('pointerdown',outside);
+    return ()=>document.removeEventListener('pointerdown',outside);
+  },[shown]);
+  const toggle=()=>root.current?.querySelector('button');
+  const choose=name=>{toggle()?.focus();setShown(false);open(name);};
+  return <div className="row-menu add-source" ref={root} onKeyDown={event=>{
+    if(event.key==='Escape'&&shown){event.stopPropagation();setShown(false);toggle()?.focus();}
+  }}>
+    <Button primary icon="add" label="Add source" aria-expanded={shown} onClick={()=>setShown(!shown)}/>
+    {shown&&<ul>
+      {!safeMode&&<li><button type="button" aria-describedby="add-connect" onClick={()=>choose('connect')}><Glyph icon="link"/>
+        <span>Connect an API source<small id="add-connect" aria-hidden="true">A service that supports the Metadata Source API</small></span></button></li>}
+      <li><a href="#plugins/catalog" aria-describedby="add-catalog"><Glyph icon="search"/><span>Install from the plugin catalog<small id="add-catalog" aria-hidden="true">Plugins listed in your repositories</small></span></a></li>
+      <li><button type="button" aria-describedby="add-file" onClick={()=>choose('upload')}><Glyph icon="file"/>
+        <span>Install from a file<small id="add-file" aria-hidden="true">A plugin package as a ZIP file</small></span></button></li>
+    </ul>}
+  </div>;
+}
+
+function sourceType(p){return p.builtin?'Built in':p.connection?'API source':'Plugin';}
+
+/** API sources and installed plugins in one list. */
+function Sources({state,data,api,run,reload,report,busy,notice}){
   const [drawer,setDrawer]=useState(null);
   const check=usePluginCatalog(api);
   function open(name){report('');setDrawer(name);}
   async function done(){setDrawer(null);await reload();}
-  const items=data.plugins.filter(p=>packages ? !p.connection : p.connection);
-  return <section className="group">
-    <div className="heading">
-      <h2>{packages?'Installed plugins':'API sources'}</h2>
-      {packages?<div className="actions package-actions">
-        {items.some(canUpdate)&&<CheckUpdates check={check}/>}
-        <Button icon="file" label="Install from file" onClick={()=>open('upload')}/>
-        <Button primary icon="search" label="Plugin catalog" href="#plugins/catalog"/>
-      </div>:!data.safeMode&&<Button primary icon="add" label="Add an API source" onClick={()=>open('connect')}/>}
-    </div>
+  const names=new Map(state.libraries.map(l=>[l.id,l.name]));
+  return <Section title="Sources" hint="API sources and plugins add metadata to the files of a library. Enable them per library and set their order under Metadata sources in each library."
+    actions={<>{data.plugins.some(canUpdate)&&<CheckUpdates check={check}/>}<AddSource safeMode={data.safeMode} open={open}/></>}>
     <CatalogErrors {...check}/>
-    {items.length?<ul className="cards source-list">{items.map(p=><li key={p.id}>
-      <div className="card-main"><strong>{p.name}</strong><Status plugin={p}/>
-        <small>{p.connection?p.connection.endpoint:[p.builtin&&'Built in, updates with the server',p.version&&'Version '+p.version,p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
-        {p.status!=='pending'&&<small>{plural(p.libraries.length,'library','libraries')}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
-      </div>
-      <Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/>
-      {canUpdate(p)&&<UpdateResult plugin={p} check={check} api={api} run={run} reload={reload}/>}
-    </li>)}</ul>:<p className="empty">{packages?'No plugins installed.':'No API sources connected.'}</p>}
+    <ul className="cards source-list">{data.plugins.map(p=>{
+      const used=p.libraries.map(id=>names.get(id)).filter(Boolean);
+      return <li key={p.id}>
+        <div className="card-main"><strong>{p.name}</strong><Badge>{sourceType(p)}</Badge><Status plugin={p}/>
+          <small className={p.connection?'path':undefined}>{p.connection?p.connection.endpoint:[p.version&&'Version '+p.version,p.builtin&&'Updates with the server',p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
+          {p.status!=='pending'&&<small>{used.length?'Used by '+used.join(', '):'Not used by a library'}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
+        </div>
+        <Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/>
+        {canUpdate(p)&&<UpdateResult plugin={p} check={check} api={api} run={run} reload={reload}/>}
+      </li>;
+    })}</ul>
     {drawer&&<Drawer wide={drawer==='connect'} title={drawer==='connect'?'Add an API source':'Install a plugin from a file'} busy={busy} notice={notice} close={()=>open(null)}>
       {drawer==='connect'?<ConnectSource state={state} api={api} run={run} done={done}/>:<UploadPlugin run={run} done={done}/>}
     </Drawer>}
-  </section>;
+  </Section>;
 }
 
 function Catalog({api,run,report,data,reload,busy,notice}){
@@ -182,9 +208,8 @@ function Catalog({api,run,report,data,reload,busy,notice}){
   const {catalog,loading,load}=usePluginCatalog(api);
   useEffect(()=>{load();},[data]);
   return <>
-    <section className="group" aria-busy={loading}><div className="heading"><h2>Available plugins</h2>
-      <div className="actions"><Button icon="settings" label="Repositories" onClick={()=>edit(true)}/>
-        <Button icon="scan" label="Refresh" disabled={loading} onClick={load}/></div></div>
+    <Section title="Available plugins" aria-busy={loading} actions={<><Button icon="settings" label="Repositories" onClick={()=>edit(true)}/>
+        <Button icon="scan" label="Refresh" disabled={loading} onClick={load}/></>}>
       <CatalogErrors catalog={catalog} loading={loading}/>
       {!catalog?<p>Loading catalog …</p>:catalog.plugins.length?<ul className="cards">{catalog.plugins.map(p=><li key={p.repository+p.id}>
         <div className="card-main"><strong>{p.name}</strong>
@@ -194,7 +219,7 @@ function Catalog({api,run,report,data,reload,busy,notice}){
         <div className="actions">{!loading&&p.compatible&&!p.pendingVersion&&(!p.installedVersion||p.updateAvailable&&canUpdate(data.plugins.find(item=>item.id===p.id)))&&
           <CatalogAction entry={p} api={api} run={run} reload={reload}/>}</div>
       </li>)}</ul>:<p className="empty">No plugins listed.</p>}
-    </section>
+    </Section>
     {editing&&<Drawer title="Repositories" busy={busy} notice={notice} close={()=>edit(false)}>
       <form key={data.repositories.join()} onSubmit={onSubmit(form=>run(async()=>{
         await api('plugins/repositories','PUT',{urls:form.get('urls').split('\n')});setEditing(false);await reload();
@@ -203,25 +228,6 @@ function Catalog({api,run,report,data,reload,busy,notice}){
         <Button primary icon="save" label="Save repositories"/>
       </form></Drawer>}
   </>;
-}
-
-function Suggestions({api,run,report,reload}){
-  const [items,setItems]=useState(null);
-  async function load(){try{setItems(await api('plugins/suggestions'));}catch(e){report(e.message,'error');}}
-  useEffect(()=>{load();},[]);
-  if(!items)return <p>Loading suggestions …</p>;
-  if(!items.length)return <p className="empty">No matches wait for confirmation.</p>;
-  const decide=(s,accept)=>run(async()=>{await api('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,'POST',{accept,matchGeneration:s.matchGeneration});await Promise.all([load(),reload()]);},accept?'Match imported.':'Suggestion dismissed.');
-  return <ul className="cards">{items.map(s=><li key={s.plugin+s.file}>
-    <div className="card-main"><strong>{s.title||'Untitled'}</strong>{s.confidence==='exact'?<Badge tone="ok">Exact</Badge>:<Badge tone="accent">Probable</Badge>}
-      <small className="path">{s.fileName} · {s.libraryName}</small>
-      {s.description&&<small>{s.description}</small>}
-      {(s.people.length>0||s.studios.length>0)&&<small>{[...s.studios,...s.people].join(' · ')}</small>}
-      <small>{s.pluginName}{s.note&&' · '+s.note}</small>
-      {s.video&&<small>Replaces the video “{s.videoTitle}” and takes it over with all its versions</small>}
-      {s.error&&<small className="notice error">{s.error}</small>}</div>
-    <div className="actions"><Button primary icon="save" label="Accept" onClick={()=>decide(s,true)}/><Button icon="close" label="Dismiss" onClick={()=>decide(s,false)}/></div>
-  </li>)}</ul>;
 }
 
 export function SettingField({setting}){
@@ -235,143 +241,196 @@ export function SettingField({setting}){
     {setting.description&&<small>{setting.description}</small>}</label>;
 }
 
-function PluginUpdates({plugin,api,run,reload,report,busy,notice}){
+function UpdateCheck({plugin,api,run,reload}){
   const check=usePluginCatalog(api);
-  const [upload,setUpload]=useState(false);
-  function edit(value){report('');setUpload(value);}
-  return <section className="group">
-    <div className="heading"><h2>Updates</h2><div className="actions">
-      <CheckUpdates check={check}/>
-      <Button icon="file" label="Update from file" onClick={()=>edit(true)}/>
-    </div></div>
+  return <Section title="Updates" hint={check.catalog?null:'Checks the plugin repositories for a newer compatible version.'} actions={<CheckUpdates check={check}/>}>
     <CatalogErrors {...check}/>
     <UpdateResult plugin={plugin} check={check} api={api} run={run} reload={reload}/>
+  </Section>;
+}
+
+function UpdateFromFile({plugin,run,reload,report,busy,notice}){
+  const [upload,setUpload]=useState(false);
+  function edit(value){report('');setUpload(value);}
+  return <Section title="Update from file" hint="Install a newer version of this plugin from a ZIP package."
+    actions={<Button icon="file" label="Update from file" onClick={()=>edit(true)}/>}>
     {upload&&<Drawer title={'Update '+plugin.name} busy={busy} notice={notice} close={()=>edit(false)}>
       <UploadPlugin plugin={plugin} run={run} done={async()=>{setUpload(false);await reload();}}/>
     </Drawer>}
-  </section>;
+  </Section>;
 }
 
-function Detail({id,state,api,run,data,reload,report,busy,notice}){
-  const plugin=data.plugins.find(p=>p.id===id);
-  if(!plugin)return <div className="empty-page"><h1>Source not found</h1><p><a href="#plugins">Back to metadata sources</a></p></div>;
-  const path='plugins/'+encodeURIComponent(id);
-  const change=(body,message)=>run(async()=>{await api(path,'PATCH',body);await reload();},message);
-  const lookup=!plugin.connection||plugin.capabilities.matchers>0;
-  const installed=plugin.status!=='pending';
+/** Which tabs of a source's page have something to show. */
+function availableTabs(plugin){
+  const connection=plugin.connection,offers=name=>!!connection?.capabilities.capabilities.includes(name);
+  const installed=plugin.status!=='pending',lookup=!connection||plugin.capabilities.matchers>0;
+  return {
+    overview:true,
+    libraries:installed,
+    browse:!!connection&&(offers('catalog')||offers('search')||offers('sync')||plugin.hasCache),
+    settings:installed&&(lookup||plugin.settings.length>0)||canUpdate(plugin)||!!plugin.migration&&plugin.libraries.length>0||
+      plugin.bundledProfiles.length>0||plugin.profileErrors.length>0||!!connection||!plugin.builtin
+  };
+}
+
+function Overview({plugin,data,state,api,run,reload,change}){
+  const path='plugins/'+encodeURIComponent(plugin.id);
+  const lookup=!plugin.connection||plugin.capabilities.matchers>0,installed=plugin.status!=='pending';
+  const names=new Map(state.libraries.map(l=>[l.id,l.name]));
+  const used=plugin.libraries.map(id=>names.get(id)).filter(Boolean);
+  const capabilities=[plugin.capabilities.matchers?'Metadata matching':null,...(plugin.connection?.capabilities.capabilities.filter(c=>['catalog','search','artwork','sync'].includes(c))||[]),
+    plugin.capabilities.tasks.length&&'Scheduled tasks: '+plugin.capabilities.tasks.join(', '),plugin.capabilities.hashes.length&&'Hashes: '+plugin.capabilities.hashes.join(', '),
+    plugin.capabilities.endpoints&&'Administration endpoints'].filter(Boolean);
   return <>
-    <header className="page-heading"><a className="back" href={plugin.connection?'#plugins':'#plugins/packages'}><Glyph icon="back"/>{plugin.connection?'Sources':'Plugins'}</a><div className="heading"><h1>{plugin.name}</h1><Status plugin={plugin}/></div></header>
     {(!plugin.connection||data.safeMode)&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
     {plugin.error&&<p className="notice error">{plugin.error}</p>}
     {plugin.disabledReason&&<p className="notice error">{plugin.disabledReason}</p>}
-    {plugin.description&&<p>{plugin.description}</p>}
-    <dl className="facts">
-      <div><dt>Version</dt><dd>{plugin.version||'–'}{plugin.builtin&&' · Updates with the server'}{plugin.pendingVersion&&plugin.pendingVersion!==plugin.version&&' · '+plugin.pendingVersion+' after restart'}</dd></div>
-      {plugin.connection&&<>
-        <div><dt>API endpoint</dt><dd className="path">{plugin.connection.endpoint}</dd></div>
-        <div><dt>Authentication</dt><dd>{plugin.connection.capabilities.authentication==='bearer'?'Bearer key':'Public'}</dd></div>
-        {plugin.connection.capabilities.hashAlgorithms?.length>0&&<div><dt>Lookup hashes</dt><dd>{plugin.connection.capabilities.hashAlgorithms.filter(h=>['oshash','sha256'].includes(h)).join(', ')}</dd></div>}
-      </>}
-      <div><dt>Source ID</dt><dd><code>{plugin.id}</code></dd></div>
-      {plugin.author&&<div><dt>Author</dt><dd>{plugin.author}</dd></div>}
-      {plugin.sourceUrl&&<div><dt>Source code</dt><dd><a href={plugin.sourceUrl} target="_blank" rel="noreferrer">{plugin.sourceUrl}</a></dd></div>}
-      <div><dt>Provides</dt><dd>{[plugin.capabilities.matchers?'Metadata matching':null,...(plugin.connection?.capabilities.capabilities.filter(c=>['catalog','search','artwork','sync'].includes(c))||[]),plugin.capabilities.tasks.length&&'Scheduled tasks: '+plugin.capabilities.tasks.join(', '),
-        plugin.capabilities.hashes.length&&'Hashes: '+plugin.capabilities.hashes.join(', '),plugin.capabilities.endpoints&&'Administration endpoints'].filter(Boolean).join(' · ')||'–'}</dd></div>
-    </dl>
-    {canUpdate(plugin)&&<PluginUpdates plugin={plugin} api={api} run={run} reload={reload} report={report} busy={busy} notice={notice}/>}
-    {plugin.connection&&<SourceTools plugin={plugin} api={api} run={run} reload={reload}/>}
-    {plugin.connection&&(plugin.connection.capabilities.capabilities.includes('sync')||plugin.hasCache)&&
-      <SourceCache key={id} plugin={plugin} libraries={state.libraries} api={api} run={run}/>}
-    {plugin.migration&&plugin.libraries.length>0&&<MigrateLookup plugin={plugin} api={api} run={run}/>}
-    {installed&&<>
-      <section className="group"><div className="heading"><h2>Operation</h2>
-        {plugin.builtin?<Badge>Built in</Badge>:plugin.enabled?<Button icon="power" label="Disable" onClick={()=>change({enabled:false},'Source disabled.')}/>:
-          <Button primary icon="power" label="Enable" onClick={()=>change({enabled:true},'Source enabled.')}/>}</div>
-        {lookup&&<><p>{plural(plugin.stats.applied,'file','files')} imported · {plugin.stats.suggested} to confirm · {plugin.stats.none} without match · {plugin.stats.failed} failed</p>
+    {plugin.description&&<p className="source-description">{plugin.description}</p>}
+    {installed&&<Section title="Operation" hint={used.length?'Used by '+used.join(', ')+'.':'Not used by a library yet. Enable it under Libraries.'}
+      actions={plugin.builtin?<Badge>Built in</Badge>:plugin.enabled?<Button icon="power" label="Disable" onClick={()=>change({enabled:false},'Source disabled.')}/>:
+        <Button primary icon="power" label="Enable" onClick={()=>change({enabled:true},'Source enabled.')}/>}>
+      {lookup?<>
+        <dl className="stats source-stats">
+          <div><dt>Imported</dt><dd>{plugin.stats.applied.toLocaleString()}</dd></div>
+          <div><dt>To confirm</dt><dd>{plugin.stats.suggested.toLocaleString()}</dd></div>
+          <div><dt>Without match</dt><dd>{plugin.stats.none.toLocaleString()}</dd></div>
+          <div><dt>Failed</dt><dd>{plugin.stats.failed.toLocaleString()}</dd></div>
+        </dl>
         <div className="actions"><Button icon="scan" label="Check unmatched files again" onClick={()=>run(async()=>{await api(path+'/recheck','POST');await reload();},'Unmatched files are checked again.')}/>
-          {plugin.stats.suggested>0&&<Button label="Review suggestions" href="#plugins/suggestions"/>}</div></>}
-        {plugin.recentErrors.length>0&&<ul className="cards">{plugin.recentErrors.map(e=><li key={e.file}><div className="card-main"><strong className="path">{e.fileName}</strong><small>{e.error}</small><small>{formatDate(e.at)}</small></div></li>)}</ul>}
-        {plugin.tasks.length>0&&<ul className="cards">{plugin.tasks.map(t=><li key={t.name}><div className="card-main"><strong>{t.name}</strong>
-          {t.lastError?<Badge tone="warn">Failed</Badge>:<Badge tone="ok">OK</Badge>}<small>{t.lastRun?'Last run '+formatDate(t.lastRun):'Not run yet'}{t.lastError&&' · '+t.lastError}</small></div></li>)}</ul>}
-      </section>
-      <section className="group"><h2>Libraries</h2>
-        <p>This source runs in the selected libraries. Change its priority under Metadata sources in each library.</p>
-        {!lookup&&<p className="hint">This source provides reference records only. No file hashes are sent.</p>}
-        <p>{plural(plugin.ownedVideos,'video belongs','videos belong')} to this source.{plugin.profiles&&!plugin.profiles.includes('*')&&<> Supported profiles: {plugin.profiles.join(', ')}.</>}</p>
-        <fieldset className="options"><legend>Enabled for</legend>
-          {state.libraries.map(l=>plugin.connection?<div key={l.id}>
-            <MatchingMode label={l.name} available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={async mode=>{
-              if(!mode&&!await ask({title:'Disable this source for '+l.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
-              run(async()=>{await api(path+'/libraries/'+l.id,'PUT',{enabled:!!mode,matchMode:mode||null});await reload();},'Library saved.');
-            }}/>
-            <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></div>:
-            <label key={l.id}><input type="checkbox" checked={plugin.libraries.includes(l.id)} onChange={e=>run(async()=>{
-              await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/><span>{l.name} <a href={'#libraries/'+l.id+'/plugins'}>Library sources</a></span></label>)}
-          {!state.libraries.length&&<p className="empty">No libraries yet.</p>}
-        </fieldset>
-      </section>
-      {(lookup||plugin.settings.length>0)&&<section className="group"><h2>Settings</h2>
-        <form key={JSON.stringify(plugin.settings)+plugin.autoApply} onSubmit={onSubmit((form,element)=>{
-          const settings={};
-          for(const s of plugin.settings){
-            if(s.type==='boolean')settings[s.key]=form.has(s.key);
-            else if(s.type==='number')settings[s.key]=form.get(s.key)===''?null:Number(form.get(s.key));
-            else settings[s.key]=form.get(s.key);
-          }
-          if(plugin.connection&&settings.apiKey){
-            run(async()=>{
-              await api('metadata-sources/'+encodeURIComponent(id)+'/refresh','POST',{apiKey:settings.apiKey,autoApply:form.has('autoApply')});
-              element.reset();await reload();
-            },'New API key verified and saved.');
-          }else change({settings,autoApply:form.has('autoApply')},'Settings saved.');
-        })}>
-          {plugin.settings.map(s=><SettingField key={s.key} setting={s}/>)}
-          {lookup&&<fieldset className="options"><legend>Matches</legend>
-            <label><input type="checkbox" name="autoApply" defaultChecked={plugin.autoApply}/><span>Import exact matches automatically<small>Otherwise every match waits under Suggestions until you accept it.</small></span></label>
-          </fieldset>}
-          <Button primary icon="save" label="Save settings"/>
-        </form>
-      </section>}
-    </>}
-    {(plugin.bundledProfiles.length>0||plugin.profileErrors.length>0)&&<section className="group"><h2>Profiles in the package</h2>
-      <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · revision {p.revision}</li>)}</ul>
-      {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</section>}
-    {plugin.connection&&<section className="group danger-zone"><h2>Remove source</h2>
-      <p>Removing this connection erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.</p>
-      <Button danger icon="trash" label="Remove source…" onClick={async()=>{
-        if(await ask({title:'Remove '+plugin.name+'?',body:'Erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.',confirm:'Remove source',danger:true}))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
-      }}/></section>}
-    {!plugin.builtin&&!plugin.connection&&<section className="group danger-zone"><h2>Remove plugin</h2><p>Removes the plugin at the next restart. Metadata it imported stays in the libraries; its videos no longer have an owner and other plugins can take them over. Its profiles stay in the catalog.</p>
-      <Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={async()=>{
-        if(await ask({title:'Remove '+plugin.name+'?',body:'The plugin is removed at the next restart. Its videos no longer have an owner.',confirm:'Remove plugin',danger:true}))run(async()=>{await api(path,'DELETE');await reload();},'The plugin is removed at the next restart.');
-      }}/></section>}
+          {plugin.stats.suggested>0&&<Button label="Review suggestions" href={suggestionsHash(plugin.libraries[0])}/>}</div>
+      </>:<p>This source provides reference records only. No file hashes are sent.</p>}
+    </Section>}
+    {plugin.connection&&<SourceConnection plugin={plugin} api={api} run={run} reload={reload}/>}
+    {canUpdate(plugin)&&<UpdateCheck plugin={plugin} api={api} run={run} reload={reload}/>}
+    {plugin.recentErrors.length>0&&<Section title="Recent errors">
+      <ul className="cards">{plugin.recentErrors.map(e=><li key={e.file}><div className="card-main"><strong className="path">{e.fileName}</strong><small>{e.error}</small><small>{formatDate(e.at)}</small></div></li>)}</ul>
+    </Section>}
+    {plugin.tasks.length>0&&<Section title="Scheduled tasks">
+      <ul className="cards">{plugin.tasks.map(t=><li key={t.name}><div className="card-main"><strong>{t.name}</strong>
+        {t.lastError?<Badge tone="warn">Failed</Badge>:<Badge tone="ok">OK</Badge>}<small>{t.lastRun?'Last run '+formatDate(t.lastRun):'Not run yet'}{t.lastError&&' · '+t.lastError}</small></div></li>)}</ul>
+    </Section>}
+    <Section title="About">
+      <dl className="facts">
+        <div><dt>Version</dt><dd>{plugin.version||'–'}{plugin.builtin&&' · Updates with the server'}{plugin.pendingVersion&&plugin.pendingVersion!==plugin.version&&' · '+plugin.pendingVersion+' after restart'}</dd></div>
+        <div><dt>Source ID</dt><dd><code>{plugin.id}</code></dd></div>
+        {plugin.author&&<div><dt>Author</dt><dd>{plugin.author}</dd></div>}
+        {plugin.sourceUrl&&<div><dt>Source code</dt><dd><a href={plugin.sourceUrl} target="_blank" rel="noreferrer">{plugin.sourceUrl}</a></dd></div>}
+        <div><dt>Provides</dt><dd>{capabilities.join(' · ')||'–'}</dd></div>
+        {installed&&<div><dt>Videos</dt><dd>{plural(plugin.ownedVideos,'video belongs','videos belong')} to this source</dd></div>}
+        {plugin.profiles&&!plugin.profiles.includes('*')&&<div><dt>Profiles</dt><dd>{plugin.profiles.join(', ')}</dd></div>}
+      </dl>
+    </Section>
   </>;
 }
 
-export function Plugins({tab,id,state,api,run,report,busy,notice}){
+function Libraries({plugin,state,api,run,reload}){
+  const path='plugins/'+encodeURIComponent(plugin.id);
+  const offers=name=>!!plugin.connection?.capabilities.capabilities.includes(name);
+  const cache=!!plugin.connection&&(offers('sync')||plugin.hasCache);
+  if(!state.libraries.length)return <p className="empty">No libraries yet. <a href="#libraries/new">Add a library</a> first.</p>;
+  return <>
+    <p className="hint">This source runs in the libraries where it is enabled. Change its priority under Metadata sources in each library.</p>
+    {state.libraries.map(l=>{
+      const enabled=plugin.libraries.includes(l.id);
+      return <Section key={l.id} title={l.name} className="source-library"
+        actions={<Button icon="settings" label="Library sources" href={'#libraries/'+l.id+'/plugins'}/>}>
+        {plugin.connection?<MatchingMode label="Matching" available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={async mode=>{
+          if(!mode&&!await ask({title:'Disable this source for '+l.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
+          run(async()=>{await api(path+'/libraries/'+l.id,'PUT',{enabled:!!mode,matchMode:mode||null});await reload();},'Library saved.');
+        }}/>:<label><input type="checkbox" checked={enabled} onChange={e=>run(async()=>{
+          await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/>
+          <span>Enabled in {l.name}<small>{enabled?'Runs when files of this library are scanned.':'Turn on to run this source for this library.'}</small></span></label>}
+        {cache&&enabled&&<LibraryCatalog plugin={plugin} library={l} api={api} run={run}/>}
+      </Section>;
+    })}
+  </>;
+}
+
+function Browse({plugin,state,api,run}){
+  const offers=name=>plugin.connection.capabilities.capabilities.includes(name);
+  return <>
+    {(offers('catalog')||offers('search'))&&<CatalogPreview plugin={plugin} api={api} run={run}/>}
+    {(offers('sync')||plugin.hasCache)&&<LocalRecords plugin={plugin} libraries={state.libraries} api={api}/>}
+  </>;
+}
+
+function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
+  const id=plugin.id,path='plugins/'+encodeURIComponent(id);
+  const lookup=!plugin.connection||plugin.capabilities.matchers>0,installed=plugin.status!=='pending';
+  return <>
+    {!plugin.connection&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
+    {installed&&(lookup||plugin.settings.length>0)&&<Section title="Settings">
+      <form key={JSON.stringify(plugin.settings)+plugin.autoApply} onSubmit={onSubmit((form,element)=>{
+        const settings={};
+        for(const s of plugin.settings){
+          if(s.type==='boolean')settings[s.key]=form.has(s.key);
+          else if(s.type==='number')settings[s.key]=form.get(s.key)===''?null:Number(form.get(s.key));
+          else settings[s.key]=form.get(s.key);
+        }
+        if(plugin.connection&&settings.apiKey){
+          run(async()=>{
+            await api('metadata-sources/'+encodeURIComponent(id)+'/refresh','POST',{apiKey:settings.apiKey,autoApply:form.has('autoApply')});
+            element.reset();await reload();
+          },'New API key verified and saved.');
+        }else change({settings,autoApply:form.has('autoApply')},'Settings saved.');
+      })}>
+        {plugin.settings.map(s=><SettingField key={s.key} setting={s}/>)}
+        {lookup&&<fieldset className="options"><legend>Matches</legend>
+          <label><input type="checkbox" name="autoApply" defaultChecked={plugin.autoApply}/><span>Import exact matches automatically<small>Otherwise every match waits under Suggestions in the catalog until you accept it.</small></span></label>
+        </fieldset>}
+        <Button primary icon="save" label="Save settings"/>
+      </form>
+    </Section>}
+    {canUpdate(plugin)&&<UpdateFromFile plugin={plugin} run={run} reload={reload} report={report} busy={busy} notice={notice}/>}
+    {plugin.migration&&plugin.libraries.length>0&&<MigrateLookup plugin={plugin} api={api} run={run} suggestions={suggestionsHash(plugin.libraries[0])}/>}
+    {(plugin.bundledProfiles.length>0||plugin.profileErrors.length>0)&&<Section title="Profiles in the package" hint={<>All profiles are listed under <a href="#system/profiles">System → Profiles</a>.</>}>
+      <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · revision {p.revision}</li>)}</ul>
+      {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</Section>}
+    {plugin.connection&&<Section danger title="Remove source" hint="Removing this connection erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.">
+      <div><Button danger icon="trash" label="Remove source…" onClick={async()=>{
+        if(await ask({title:'Remove '+plugin.name+'?',body:'Erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.',confirm:'Remove source',danger:true}))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
+      }}/></div></Section>}
+    {!plugin.builtin&&!plugin.connection&&<Section danger title="Remove plugin" hint="Removes the plugin at the next restart. Metadata it imported stays in the libraries; its videos no longer have an owner and other plugins can take them over. Its profiles stay in the catalog.">
+      <div><Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={async()=>{
+        if(await ask({title:'Remove '+plugin.name+'?',body:'The plugin is removed at the next restart. Its videos no longer have an owner.',confirm:'Remove plugin',danger:true}))run(async()=>{await api(path,'DELETE');await reload();},'The plugin is removed at the next restart.');
+      }}/></div></Section>}
+  </>;
+}
+
+function Detail({id,tab,state,api,run,data,reload,report,busy,notice}){
+  const plugin=data.plugins.find(p=>p.id===id);
+  const base='#plugins/'+encodeURIComponent(id);
+  const tabs=plugin?availableTabs(plugin):{overview:true};
+  // A tab without content, such as Browse of a plugin, falls back to the overview.
+  useEffect(()=>{if(plugin&&!tabs[tab])location.replace(base);},[plugin&&tabs[tab]]);
+  if(!plugin)return <div className="empty-page"><h1>Source not found</h1><p><a href="#plugins">Back to metadata sources</a></p></div>;
+  const current=tabs[tab]?tab:'overview';
+  const path='plugins/'+encodeURIComponent(id);
+  const change=(body,message)=>run(async()=>{await api(path,'PATCH',body);await reload();},message);
+  const props={plugin,data,state,api,run,reload,report,busy,notice,change};
+  const items=Object.entries(sourceTabs).filter(([key])=>tabs[key]).map(([key,label])=>[key==='overview'?base:base+'/'+key,label,key]);
+  return <>
+    <header className="page-heading"><a className="back" href="#plugins"><Glyph icon="back"/>Metadata sources</a>
+      <div className="heading"><h1>{plugin.name}</h1><Status plugin={plugin}/></div></header>
+    {items.length>1&&<Tabs label={plugin.name+' sections'} current={current} items={items}/>}
+    <Notice notice={notice}/>
+    <div className="stack">{current==='libraries'?<Libraries {...props}/>:current==='browse'?<Browse {...props}/>:
+      current==='settings'?<Settings {...props}/>:<Overview {...props}/>}</div>
+  </>;
+}
+
+export function Plugins({tab,id,sourceTab,state,api,run,report,busy,notice}){
   const [data,reload]=usePlugins(api,report);
   const props={state,api,run,report,data,reload,busy,notice};
-  const pageNotice=<Notice notice={notice}/>;
-  if(id)return <>{pageNotice}<div className="stack">{data?<Detail id={id} {...props}/>:<p>Loading source …</p>}</div></>;
-  const catalog=tab==='catalog',packages=tab==='packages';
-  const tabs=Object.entries(pluginSections).filter(([key])=>key!=='catalog').map(([key,label])=>[
-    '#plugins/'+key,key==='suggestions'&&data?.suggestions>0?<>{label}<span className="suggestion-count">{data.suggestions}</span></>:label,key
-  ]);
-  function content(){
-    if(tab==='profiles')return <ProfileCatalog {...props}/>;
-    if(tab==='suggestions')return <Suggestions {...props}/>;
-    if(!data)return <p>Loading metadata sources …</p>;
-    return <>
-      {(packages||catalog||data.safeMode)&&<RestartNotice {...props}/>}
-      {catalog?<Catalog {...props}/>:<Installed {...props} packages={packages}/>}
-    </>;
-  }
+  if(id)return data?<Detail id={id} tab={sourceTab} {...props}/>:<p>Loading source …</p>;
+  if(tab==='catalog')return <>
+    <header className="page-heading"><a className="back" href="#plugins"><Glyph icon="back"/>Metadata sources</a><h1>Plugin catalog</h1></header>
+    <Notice notice={notice}/>
+    <div className="stack">{data?<><RestartNotice {...props}/><Catalog {...props}/></>:<p>Loading metadata sources …</p>}</div>
+  </>;
   return <>
-    {catalog?<header className="page-heading"><a className="back" href="#plugins/packages"><Glyph icon="back"/>Plugins</a><h1>Plugin catalog</h1></header>:<>
-      <header className="page-heading"><h1>Metadata sources</h1></header>
-      <Tabs className="source-tabs" label="Metadata sources sections" items={tabs} current={tab}/>
-    </>}
-    {pageNotice}
-    <div className="stack">{content()}</div>
+    <header className="page-heading"><h1>Metadata sources</h1></header>
+    <Notice notice={notice}/>
+    <div className="stack">{data?<><RestartNotice {...props}/><Sources {...props}/></>:<p>Loading metadata sources …</p>}</div>
   </>;
 }

@@ -3,7 +3,7 @@ import {QRCodeSVG} from 'qrcode.react';
 import {PhonePairing,loopback} from './phone-pairing.jsx';
 import React,{useState} from 'react';
 
-export const systemSections={server:'Server',processing:'Processing',errors:'Error log',demo:'Demo mode'};
+export const systemSections={server:'Server',processing:'Processing',profiles:'Profiles',errors:'Error log',demo:'Demo mode'};
 
 const available=(ok,yes,no)=>ok?<Badge tone="ok">{yes}</Badge>:<Badge tone="warn">{no}</Badge>;
 

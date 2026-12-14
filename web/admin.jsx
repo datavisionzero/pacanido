@@ -8,8 +8,9 @@ import {Provider,NewProvider,providerSections} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-settings.jsx';
 import {Processing,ErrorLog,Server,Demo,systemSections} from './system.jsx';
 import {Setup,AccessList,Overview,librarySections} from './library.jsx';
-import {Catalog,CatalogNav} from './catalog.jsx';
-import {Plugins,pluginSections} from './plugins.jsx';
+import {Catalog,CatalogNav,suggestionsChanged} from './catalog.jsx';
+import {Plugins,pluginSections,sourceTabs,suggestionsHash} from './plugins.jsx';
+import {ProfileCatalog} from './profiles.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 
 const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
@@ -67,11 +68,15 @@ function resolve(route,state){
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
   if(page==='plugins'){
     if(state.readOnly)return none;
-    const tab=id||'installed';
-    if(child)return none;
-    if(Object.hasOwn(sections.plugins,tab))return {page,tab,valid:true,view:'page'};
+    if(!id)return {page,tab:'sources',valid:true,view:'page'};
+    // Former sections: installed sources and plugins share one list, suggestions live in the catalog, profiles under System.
+    const moved={installed:'#plugins',packages:'#plugins',profiles:'#system/profiles',
+      suggestions:suggestionsHash((state.libraries.find(l=>l.id===catalogLibrary)||state.libraries[0])?.id)}[id];
+    if(moved)return child?none:{page,valid:true,redirect:moved};
+    if(id==='catalog')return child?none:{page,tab:'catalog',valid:true,view:'page'};
+    if(child&&!Object.hasOwn(sourceTabs,child))return none;
     // A malformed escape such as #plugins/% would otherwise throw during render.
-    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),valid:true,view:'page'};}catch{return none;}
+    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),sourceTab:child||'overview',valid:true,view:'page'};}catch{return none;}
   }
   if(state.readOnly&&(id==='new'||child==='setup'))return none;
   const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
@@ -152,6 +157,16 @@ function Console(){
   const view=state?resolve(route,state):{page:'libraries'};
   const {page,id,entity,tab}=view;
   useEffect(()=>{if(view.redirect)location.replace(view.redirect);},[view.redirect]);
+  // Open suggestions across all libraries, shown on the Catalog item. Updated on navigation and after each decision.
+  const [openSuggestions,setOpenSuggestions]=useState(0),signedIn=!!state&&!state.readOnly;
+  useEffect(()=>{
+    if(!signedIn){setOpenSuggestions(0);return;}
+    let live=true;
+    const load=()=>api('plugins').then(data=>{if(live)setOpenSuggestions(data.suggestions||0);}).catch(()=>{});
+    load();
+    window.addEventListener(suggestionsChanged,load);
+    return ()=>{live=false;window.removeEventListener(suggestionsChanged,load);};
+  },[route,signedIn]);
   // The Catalog menu item opens the library last shown, in the catalog or under Libraries.
   if((page==='catalog'||page==='libraries')&&entity)catalogLibrary=id;
   useEffect(()=>{
@@ -160,7 +175,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?'Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?sourceTabs[view.sourceTab]+' · Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -242,8 +257,8 @@ function Console(){
         <div className="stack catalog-stack"><Catalog key={id} lib={entity} api={api} path={view.catalogPath} query={view.query} onChanged={refresh} report={report}/></div>}</>;
     if(page==='system')return <>
       <header className="page-heading"><h1>System</h1></header>{tabsFor('#system',tab)}<Notice notice={notice}/>
-      <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,demo:<Demo {...props}/>}[tab]}</div></>;
-    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} notice={notice} {...props}/>;
+      <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,errors:<ErrorLog {...props}/>,profiles:state.readOnly?<p className="empty">Profiles are not shown in the read-only demo.</p>:<ProfileCatalog {...props} notice={notice}/>,demo:<Demo {...props}/>}[tab]}</div></>;
+    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} sourceTab={view.sourceTab} notice={notice} {...props}/>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
@@ -282,7 +297,10 @@ function Console(){
       {inCatalog&&!showMain?<CatalogNav lib={id} path={view.catalogPath} onMain={()=>switchNavigation(true)}/>:
       <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
         key==='catalog'&&inCatalog?<button key={key} className="quiet" type="button" aria-current="location" onClick={()=>switchNavigation(false)}><Icon name={key}/>{label}</button>:
-        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>}
+        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}
+          aria-describedby={key==='catalog'&&openSuggestions>0?'open-suggestions':undefined}><Icon name={key}/>{label}
+          {key==='catalog'&&openSuggestions>0&&<><span className="suggestion-count" aria-hidden="true">{openSuggestions}</span>
+            <span id="open-suggestions" hidden>{openSuggestions===1?'1 open suggestion':openSuggestions+' open suggestions'}</span></>}</a>)}</nav>}
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
     <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:
