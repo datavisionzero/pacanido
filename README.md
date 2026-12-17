@@ -1,6 +1,6 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido Server" width="320"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.29 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. The 0.1.0-rc.30 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
 
 **Using a metadata service?** [Connect a source](#metadata-sources) to search its catalog, match files by hash or work offline.
 
@@ -8,7 +8,7 @@ A self-hosted video catalog and Direct Play server. The 0.1.0-rc.29 pilot candid
 
 ## Install the pilot candidate
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.29) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.30) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
 
 ```sh
 docker compose up -d
@@ -21,7 +21,7 @@ The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. Se
 To build the image locally from the repository root:
 
 ```sh
-docker build -t ghcr.io/datavisionzero/pacanido:0.1.0-rc.29 .
+docker build -t ghcr.io/datavisionzero/pacanido:0.1.0-rc.30 .
 docker compose up -d
 ```
 
@@ -37,7 +37,7 @@ The server writes only to its data folder (`/data`) and reads the media folder (
 
 By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
 
-If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0-rc.29 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0-rc.30 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
 
 ### Connect Android TV over HTTP on your LAN
 
@@ -70,7 +70,7 @@ The original sample clips, artwork, subtitles and sidecar are freely redistribut
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.29 .
+docker build -t pacanido:0.1.0-rc.30 .
 sh tests/docker-playback.sh
 ```
 
@@ -212,7 +212,7 @@ On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschem
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 
-Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.1.0-rc.29 ghcr.io/datavisionzero/pacanido:0.1.0-rc.29` so that Compose starts it with `docker compose up -d` instead of downloading it.
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.1.0-rc.30 ghcr.io/datavisionzero/pacanido:0.1.0-rc.30` so that Compose starts it with `docker compose up -d` instead of downloading it.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
 
