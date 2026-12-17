@@ -100,11 +100,12 @@ If the server does not start, its log names the user and group it runs as and th
 
 | Tag | Points at |
 | --- | --- |
-| `0.1.0` and other exact versions | That release only. `compose.yaml` uses an exact version, so updates are deliberate. |
-| `0.1` | The latest stable 0.1.x patch. Both Unraid templates follow this line. |
+| `0.2.0` and other exact versions | That release only. `compose.yaml` uses an exact version, so updates are deliberate. |
+| `0.2` | The latest stable 0.2.x release. Both current Unraid templates follow this line. |
+| `0.1` | Stays on the earlier 0.1.x series. |
 | `latest` | The latest stable server release. It can move to a new minor series. |
 | `next` | The most recently published prerelease. It can be older than the stable version. |
 
-If you installed an earlier Unraid template, edit both containers and replace `:next` with `:0.1` in **Repository** to follow the [stable series](../README.md#updates-and-compatibility).
+If you installed an earlier Unraid template, edit both containers and replace `:next` or `:0.1` with `:0.2` in **Repository** to follow the [stable series](../README.md#updates-and-compatibility).
 
 A server cannot open a newer database schema. Back up the stopped data folder or volume before an update. Automatic updaters such as Watchtower move between versions without that backup.

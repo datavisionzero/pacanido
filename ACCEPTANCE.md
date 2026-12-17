@@ -1,5 +1,11 @@
 # Release acceptance
 
+## Pacanido Server 0.2.0
+
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.2.0) links the Test and Package release runs. The optional [source link workflow](contracts/editor-sources.md) keeps database schema 22 and the existing public media, provider and metadata source protocols.
+
+Local verification on macOS ARM64 covered all 230 .NET tests, the metadata source integration suite and the Docker editor suite. The new cases exercise protected and public connections, all seven record kinds, atomic conflicts, grant changes during verification, replay across restart, local merges and later hash matching. The source fixtures run on loopback. A live Metashare deployment was outside this test.
+
 ## Pacanido Server 0.1.0
 
 The [release notes and final test report](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0) identify the exact GitHub Actions runs for this release. See [Builds and tests](README.md#builds-and-tests) and the [SDK compatibility table](sdk/README.md).
