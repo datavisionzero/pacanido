@@ -2,7 +2,7 @@
 # All database edits and filesystem changes target an isolated temporary fixture.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.2.0}
+image=${1:-pacanido:0.3.0}
 work=$(mktemp -d)
 server=
 cleanup() {

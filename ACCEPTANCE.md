@@ -1,5 +1,11 @@
 # Release acceptance
 
+## Pacanido Server 0.3.0
+
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.3.0) links the Test and Package release runs. [Automatic match observations](contracts/editor-sources.md#automatic-match-observations) start disabled. Schema 23 adds per-connection library grants, a delivery queue and receipts. Back up the stopped data volume before upgrading.
+
+Local verification on macOS ARM64 covered 262 .NET tests, migration, metadata source integration and both OpenAPI documents. A disposable Metashare instance counted a synthetic file for a second member without an editor. The Docker editor suite passed with a Linux volume and a separate writer. On the macOS bind mount, verification of a deletion after a folder went offline timed out.
+
 ## Pacanido Server 0.2.0
 
 The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.2.0) links the Test and Package release runs. The optional [source link workflow](contracts/editor-sources.md) keeps database schema 22 and the existing public media, provider and metadata source protocols.
