@@ -286,12 +286,19 @@ async function serverFixture(share) {
 async function main() {
   const share = await shareFixture();
   const server = await serverFixture(share);
-  if (process.env.LEGACY === "server") {
+  if (["server", "mac"].includes(process.env.LEGACY)) {
     step("old server lacks library-wide binding but supports checked catalog edits");
     assert.ok(!server.features.includes("libraryMode"));
     await server.edit("/metashare", undefined, "GET", {}, 404);
     const row = await server.edit("/videos", { fields: { title: "Local" }, locked: false });
     assert.equal((await server.play("/videos/" + row.id)).title, "Local");
+    if (process.env.LEGACY === "mac") {
+      assert.ok(!server.features.includes("catalogAliases"));
+      server.input.video = row.id;
+      server.input.legacyTitle = "Saved on the Mac";
+      await nativeAction(server, "start");
+      await wait(async () => (await server.play("/videos/" + row.id)).title === server.input.legacyTitle);
+    }
     return;
   }
   if (process.env.LEGACY === "share") {

@@ -15,8 +15,8 @@ for flag in "${NATIVE:-0}" "${ALIAS_UI:-0}" "${MEDIA:-0}" "${PREVIEWS:-0}" "${CO
 done
 case "${LEGACY:-}" in
     "") ;;
-    server|share) modes=$((modes + 1)) ;;
-    *) echo "LEGACY expects server or share" >&2; exit 2 ;;
+    server|share|mac) modes=$((modes + 1)) ;;
+    *) echo "LEGACY expects server, share or mac" >&2; exit 2 ;;
 esac
 if (( modes > 1 )); then echo "Choose one mode per run" >&2; exit 2; fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -64,6 +64,8 @@ if [[ ${BASELINE_ONLY:-0} == 1 ]]; then
         exit 1
     fi
     grep 'Test run with' editor.log
+    grep -F 'Test reviewedStudioSuggestionsExcludeRacesAndKeepUndoAcrossBatches() passed' editor.log
+    grep -E 'Test (aliasesAndStudioLogo|studioCreationResumes|studioVerificationRejects|studioNameTaken)[A-Za-z]*\(\) passed' editor.log || true
     grep " skipped" editor.log || true
     exit 0
 fi
@@ -87,7 +89,7 @@ for dir in share/web share/tests/e2e; do
 done
 (cd share/web && node_modules/.bin/vite build --logLevel error)
 cp "$here"/*.mjs share/tests/e2e/
-if [[ ${NATIVE:-0} == 1 || ${ALIAS_UI:-0} == 1 ]]; then
+if [[ ${NATIVE:-0} == 1 || ${ALIAS_UI:-0} == 1 || ${LEGACY:-} == mac ]]; then
     bundle="app.pacanido.editor.fixture.$(uuidgen | tr '[:upper:]' '[:lower:]')"
     [[ ! -e "$HOME/Library/Containers/$bundle" ]]
     fixture_bundle=$bundle

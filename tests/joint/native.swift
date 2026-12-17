@@ -95,6 +95,21 @@ if action == "start" {
   press("AXCheckBox", "Remember session in Keychain")
   press("AXButton", "Sign In")
   sleep(1)
+  if let title = credentials["legacyTitle"] {
+    press("AXButton", "video." + credentials["video"]!)
+    let windows = attr(app, "AXWindows") as? [AXUIElement] ?? []
+    let controls = windows.flatMap { tree($0) }
+    let unsupported = ["library.metashare", "inspector.metashare", "inspector.alternativeTitles.add"]
+    guard !controls.contains(where: { unsupported.contains(text($0, "AXIdentifier")) }),
+      let field = controls.first(where: { text($0, "AXIdentifier") == "inspector.title" })
+    else { exit(9) }
+    AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue)
+    guard AXUIElementSetAttributeValue(field, "AXValue" as CFString, title as CFString) == .success
+    else { exit(10) }
+    usleep(300000)
+    press("AXButton", "Save")
+    exit(0)
+  }
   press("AXMenuItem", "Metashare…")
   press("AXRadioButton", "Metashare")
   press("AXPopUpButton", "Choose a connection")

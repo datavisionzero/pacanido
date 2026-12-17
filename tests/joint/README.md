@@ -4,7 +4,7 @@ Run from the pacanido test checkout. Supply the three implementing repositories 
 
 ## Reproduce the December 17 run
 
-Set `SERVER_SRC`, `METASHARE_SRC` and `EDITOR_SRC` to the corresponding Git checkout roots. Use a logged-in Mac with Xcode, Swift 6, Python 3, Node 24, npm, .NET SDK 10.0.405, SQLite, FFmpeg, ffprobe and Docker on PATH. The local NuGet and npm caches must contain the pinned dependencies. Install the matching Playwright Chromium headless shell and have `postgres:18-alpine` and `rustfs/rustfs:1.0.4` available locally before starting. The runner disables registry downloads. For either native run the invoking terminal needs macOS Accessibility access and an unlocked desktop.
+Set `SERVER_SRC`, `METASHARE_SRC` and `EDITOR_SRC` to the corresponding Git checkout roots. Use a logged-in Mac with Xcode, Swift 6, Python 3, Node 24, npm, .NET SDK 10.0.405, SQLite, FFmpeg, ffprobe and Docker on PATH. The local NuGet and npm caches must contain the pinned dependencies. Install the matching Playwright Chromium headless shell and have `postgres:18-alpine` and `rustfs/rustfs:1.0.4` available locally before starting. The runner disables registry downloads. For native runs the invoking terminal needs macOS Accessibility access and an unlocked desktop.
 
 ```bash
 export SERVER_REV=1edd5f416f2d714912d88eba8ccdde0c8ad07c2d
@@ -21,6 +21,7 @@ PREVIEWS=1 joint_acceptance
 CONTEXTS=1 joint_acceptance
 BASELINE_ONLY=1 joint_acceptance
 SYNTHETIC_ONLY=1 joint_acceptance
+LEGACY=mac SERVER_REV=f3c2201a1ebaa7909b7e940916c17fa8da973c37 joint_acceptance
 LEGACY=server SERVER_REV=f3c2201a1ebaa7909b7e940916c17fa8da973c37 joint_acceptance
 LEGACY=share METASHARE_REV=a97fdac209e4e1d057ed180c357feade9997b221 joint_acceptance
 ```
@@ -36,6 +37,7 @@ Use one mode at a time. An ordinary invocation uses the production Swift client 
 | `CONTEXTS=1` | Use two separate TestHosts, databases and buckets with overlapping remote IDs. |
 | `BASELINE_ONLY=1` | Run the Editor's own integration suite against pacanido, including multipart studio assignment and undo. No Metashare instance is involved. |
 | `SYNTHETIC_ONLY=1` | Run the server Metashare tests with synthetic HTTP responses. |
+| `LEGACY=mac` | Connect the current native app to the specified older server, check unavailable controls and confirm a saved title via playback. |
 | `LEGACY=server` or `LEGACY=share` | Exercise only the specified service compatibility checks. Select a corresponding older revision explicitly. |
 
 ## Interpretation and isolation
