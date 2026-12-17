@@ -561,7 +561,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         return work;
     }
 
-    async Task<bool> MatchFiles(LoadedPlugin plugin, CancellationToken stop)
+    internal async Task<bool> MatchFiles(LoadedPlugin plugin, CancellationToken stop)
     {
         if (plugin.Matchers.Length == 0) return false;
         var remote = plugin.Matchers[0] as MetadataSource.Matcher;
@@ -650,6 +650,11 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
             }
             succeeded = true;
             await Complete(plugin, fileId, library, requests[i].VideoId, answer.Match, stop, scope);
+            if (scope.Mode == "remote" && answer.Match != null && requests[i].Hashes.TryGetValue("oshash", out var hash))
+            {
+                using var db = host.Store.Open();
+                MatchObservations.Enqueue(db, scope, fileId, hash, answer.Match.Document);
+            }
         }
         if (scope.Mode != "remote") return;
         // Count failed requests, not failed files within a successful batch.

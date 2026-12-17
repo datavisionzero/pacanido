@@ -186,6 +186,18 @@ Each link keeps the service identity and remote record ID through local changes 
 
 See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 
+### Automatic match observations for Metashare
+
+This is off by default. Give the pacanido connection its own Metashare key with **Read** for lookup. To share file observations, grant that key **Confirm** as well. Keep the editor’s personal key in the editor.
+
+1. In **Libraries → your library → Metadata**, choose **Configure** on the connected Metashare source. Select **Remote lookup**.
+2. Under **Metashare match observations**, check the destination and choose **Enable observations**. Confirm once for this library and connection. An older service or a key without permission leaves observations off. Ordinary lookup continues.
+3. Return here for the permission check, pending count and last batch results. **Turn off observations** stops pending reports. It cannot retract observations already received by the share. Disabling the connection, removing library access or leaving Remote lookup also clears consent.
+
+The server checks existing files and new matches even when no editor is installed. It can repeat OSHash lookups for the initial pass. For each matching file it verifies the published version and reports only the share’s video ID, version ID and OSHash. Both probable and exact matches qualify. This evidence counts toward trust and means a file was present. It makes no claim of personal review. Import, suggestions, ownership and locks keep their usual rules.
+
+Metashare counts a member once per association across keys, copies, libraries, clients and prior confirmations. The supplier cannot add a vote. For a wrong match, report it in Metashare with a reason and optionally the correct video. A reported conflict stays excluded from automatic observations. See the [editor interface and recovery rules](contracts/editor-sources.md#automatic-match-observations).
+
 ## Plugins
 
 Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Open **Metadata sources → Add source** in the admin console. Choose **Install from the plugin catalog** or **Install from a file** to install a plugin. To [update a plugin](PLUGINS.md#updating-a-plugin), choose **Check for updates** or **Manage → Settings → Update from file**. Restart the server from the console to apply the changes. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.

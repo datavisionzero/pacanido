@@ -181,6 +181,8 @@ static class PluginAdmin
             db.Run("UPDATE libraryPlugins SET matchMode=$mode WHERE library=$lib AND plugin=$id",
                 ("mode", mode), ("id", plugin.Id), ("lib", library));
             SourceMatching.Reset(db, library, plugin.Id, stopMatching: mode == "off");
+            if (mode != "remote")
+                db.Run("DELETE FROM observationGrants WHERE library=$lib AND plugin=$id", ("lib", library), ("id", plugin.Id));
             if (mode == "offline")
                 db.Run("""
                     UPDATE sourceSync SET intervalHours=0,due=NULL,revision=revision+1,
@@ -390,7 +392,7 @@ static class PluginAdmin
             }
             // Enabling clears an automatic stop; failed files get another attempt.
             if (body.Enabled == true) db.Run("UPDATE plugins SET enabled=1,failures=0,disabledReason=NULL WHERE id=$id; DELETE FROM pluginMatches WHERE plugin=$id AND state='failed'", ("id", id));
-            if (body.Enabled == false) db.Run("UPDATE plugins SET enabled=0,disabledReason=NULL WHERE id=$id", ("id", id));
+            if (body.Enabled == false) db.Run("UPDATE plugins SET enabled=0,disabledReason=NULL WHERE id=$id; DELETE FROM observationGrants WHERE plugin=$id", ("id", id));
             tx.Commit();
             host.SettingsChanged(id);
             PluginRunner.Wake();

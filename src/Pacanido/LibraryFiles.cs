@@ -18,7 +18,7 @@ static class LibraryFiles
         ctx.Response.Headers.CacheControl = "no-store";
     }
 
-    static string? Within(string root, string relative)
+    internal static string? Within(string root, string relative)
     {
         if (Path.IsPathRooted(relative)) return null;
         var path = Path.GetFullPath(Path.Combine(root, relative));

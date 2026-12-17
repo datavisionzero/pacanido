@@ -11,7 +11,7 @@ sealed partial record MetadataSource
     internal sealed record LookupFile(string Id, string? ProfileId, string? VideoId, IReadOnlyDictionary<string, string> Hashes);
     internal sealed record Answer(MatchResult? Match = null, string? Error = null, bool Retry = false);
 
-    public sealed class Matcher(MetadataSource source, PluginHost host, string id) : IMetadataMatcher
+    public sealed class Matcher(MetadataSource source, PluginHost host, string id, string? pinnedKey = null) : IMetadataMatcher
     {
         // Only the matching worker mutates these. A slow source never sleeps the shared worker.
         readonly Dictionary<string, int> attempts = [];
@@ -26,7 +26,7 @@ sealed partial record MetadataSource
 
         string? Credential()
         {
-            var key = Key(host, id);
+            var key = pinnedKey ?? Key(host, id);
             if (source.Capabilities.Authentication == "bearer") CheckKey(key);
             return key;
         }
@@ -106,12 +106,12 @@ sealed partial record MetadataSource
                     }
                 }
             }
-            catch (SourceBusy e)
+            catch (SourceBusy e) when (pinnedKey == null)
             {
                 delay = e.Delay;
                 foreach (var item in items) answers[item.id] = new(Retry: true);
             }
-            catch (ApiError e)
+            catch (ApiError e) when (pinnedKey == null)
             {
                 foreach (var item in items) answers[item.id] = new(Error: e.Message);
             }

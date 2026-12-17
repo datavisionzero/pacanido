@@ -18,7 +18,7 @@ static class Editor
             return new
             {
                 contractVersion = "1.0.0", serverId = db.Rows("SELECT id FROM installation")[0]["id"],
-                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "rename", "addVersion", "deleteFile", "sourceLinks" },
+                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "rename", "addVersion", "deleteFile", "sourceLinks", "matchObservations" },
                 limits = new
                 {
                     videos = 10000, records = 1000, fileOperations = FileOperations.Limit, reservationSeconds = FileOperations.Lifetime,

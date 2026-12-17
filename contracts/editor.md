@@ -10,6 +10,10 @@ This requires a server-wide administrator. No provider takeover, viewer grant or
 
 Read `GET /admin/editor/libraries`. Check the server ID and contract major version. Use the advertised features and limits. Each library includes its profile, scan state and active folders with ID, server display path, generation, exclusions, reachability, scan state and last successful scan (nullable Unix seconds). Store Mac mount mappings locally by server, library and folder ID. Review changed generations before using the mount again. All paths below are relative to `/admin/libraries/{library}`.
 
+## Match observation settings
+
+If `features` includes `matchObservations`, use [GET and PUT /references/{id}/match-observations](editor-sources.md#automatic-match-observations) with the selected library and connection. The server owns the key, file checks and delivery.
+
 ## Published source IDs
 
 When `features` includes `sourceLinks`, use the [published contribution workflow](editor-sources.md#link-a-published-contribution) to associate existing library targets with verified remote IDs. Discover the connection with `GET /references`, read history with `GET /references/links/{kind}/{target}`, page `GET /references/links?plugin=…&kind=…` and commit one group with `POST /references/{id}/links` and an `Idempotency-Key`. This operation preserves local metadata and media.

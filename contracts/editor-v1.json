@@ -151,7 +151,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "Check for sourceLinks before using the optional references operations."
+                      "description": "Check for sourceLinks and matchObservations separately before using the optional references operations."
                     },
                     "limits": {
                       "type": "object",
@@ -3288,6 +3288,106 @@
         },
         "description": "Requires sourceLinks. Reuse the same key and body for 24 hours after a lost response. Review 409 binding or source conflicts and 412 stale revisions. See contracts/editor-sources.md."
       }
+    },
+    "/admin/libraries/{library}/references/{id}/match-observations": {
+      "parameters": [
+        {
+          "name": "library",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Connection ID returned by GET references."
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read the local match observation setting, last permission check and results",
+        "responses": {
+          "200": {
+            "description": "Current local status. Inspect enabled and permission after an opt-in attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchObservationStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "Enable automatic Metashare observations or revoke consent and discard pending work",
+        "description": "Requires matchObservations and administrator consent for this library and connection. Use only with a known Metashare service. See contracts/editor-sources.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean",
+                        "const": false
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "endpoint": {
+                        "type": "string",
+                        "description": "Echo the complete endpoint from GET references, including the trailing slash."
+                      }
+                    },
+                    "required": [
+                      "enabled",
+                      "endpoint"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current local status. Inspect enabled and permission after an opt-in attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchObservationStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4633,6 +4733,90 @@
           "target",
           "revision",
           "created"
+        ]
+      },
+      "MatchObservationStatus": {
+        "type": "object",
+        "properties": {
+          "eligible": {
+            "type": "boolean",
+            "description": "Local connection and matching settings permit a capability check."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "unchecked",
+              "checking",
+              "allowed",
+              "unsupported",
+              "denied",
+              "identity_changed",
+              "unreachable",
+              "invalid_response"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds, or null if unavailable."
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds, or null if unavailable."
+          },
+          "results": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "counted",
+                "already_counted",
+                "own_match",
+                "disputed",
+                "unavailable",
+                "skipped"
+              ]
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retryAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds, or null if unavailable."
+          }
+        },
+        "required": [
+          "eligible",
+          "enabled",
+          "permission",
+          "checkedAt",
+          "pending",
+          "lastAt",
+          "results",
+          "error",
+          "retryAt"
         ]
       }
     },

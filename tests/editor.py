@@ -90,11 +90,12 @@ call("/admin/demo", "PUT", {"enabled": True, "libraries": [lib]}, status=204)
 demo = call("/api/login", "POST", call("/api/discovery")["demo"])["token"]
 for credential, status in [(key, 401), (reader, 403), (demo, 403)]:
     for route in [cap, root + "/snapshot", root + "/file-operations/test", root + "/references",
-                  root + "/references/links/videos/test", root + "/references/links?plugin=test&kind=videos"]:
+                  root + "/references/test/match-observations", root + "/references/links/videos/test", root + "/references/links?plugin=test&kind=videos"]:
         call(route, token=credential, status=status)
+    edit("/references/test/match-observations", "PUT", {"enabled": False}, token=credential, status=status)
     edit("/references/test/links", "POST", {"links": []}, token=credential, status=status)
 
-assert "sourceLinks" in call(cap)["features"]
+assert {"sourceLinks", "matchObservations"}.issubset(call(cap)["features"])
 assert edit("/references") == []
 assert edit("/references/links/videos/test") == []
 assert edit("/references/links?plugin=test&kind=videos") == {"items": [], "nextAfter": None}

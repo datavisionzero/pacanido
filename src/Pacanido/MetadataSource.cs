@@ -80,7 +80,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         return new(uri, info, Scanner.Now);
     }
 
-    static async Task<JsonObject?> Send(IHttpClientFactory factory, HttpRequestMessage request, string? key, long limit, CancellationToken cancel, bool lookup = false, bool single = false, bool sync = false)
+    static async Task<JsonObject?> Send(IHttpClientFactory factory, HttpRequestMessage request, string? key, long limit, CancellationToken cancel, bool lookup = false, bool single = false, bool sync = false, bool contribution = false)
     {
         using var client = factory.CreateClient(Client);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -89,14 +89,19 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (contribution && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                throw new ApiError(400, "unsupported", "Match observations are unavailable.");
             if (single && response.StatusCode == HttpStatusCode.NotFound) return null;
             if (sync && response.StatusCode == HttpStatusCode.Gone)
                 throw new ApiError(410, "expired_cursor", "The catalog cursor expired.");
-            if ((lookup || sync) && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
-                or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+            if (contribution && (int)response.StatusCode >= 500 ||
+                (lookup || sync || contribution) && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
+                    or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
             {
                 var retry = response.Headers.RetryAfter;
-                throw new SourceBusy(retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow);
+                var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
+                if (contribution && response.StatusCode == HttpStatusCode.TooManyRequests) delay ??= TimeSpan.FromMinutes(1);
+                throw new SourceBusy(delay);
             }
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(400, "source_authentication", "The service requires a valid API key.", "apiKey");
@@ -108,7 +113,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         catch (JsonException) { throw Invalid("The service returned invalid JSON."); }
         catch (Exception e) when (!cancel.IsCancellationRequested && e is HttpRequestException or IOException or OperationCanceledException)
         {
-            if (lookup || sync) throw new SourceBusy(null);
+            if (lookup || sync || contribution) throw new SourceBusy(null);
             throw new ApiError(502, "source_unavailable", "The metadata service could not be reached in time.");
         }
     }

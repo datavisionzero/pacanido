@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 22;
+    public const int SchemaVersion = 23;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -163,6 +163,20 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
                 priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',matchMode TEXT NOT NULL DEFAULT 'remote',
                 matchGeneration TEXT NOT NULL DEFAULT '',PRIMARY KEY(library,plugin));
+            CREATE TABLE IF NOT EXISTS observationGrants(
+                library TEXT NOT NULL,plugin TEXT NOT NULL,token TEXT NOT NULL UNIQUE,endpoint TEXT NOT NULL,
+                identity TEXT,permission TEXT NOT NULL,checkedAt INTEGER,lastAt INTEGER,results TEXT,error TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(library,plugin),FOREIGN KEY(library,plugin) REFERENCES libraryPlugins ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS observationQueue(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,token TEXT NOT NULL REFERENCES observationGrants(token) ON DELETE CASCADE,
+                file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,hash TEXT NOT NULL,localVideo TEXT,
+                remote TEXT,version TEXT,batch TEXT,UNIQUE(token,file));
+            CREATE INDEX IF NOT EXISTS observationPending ON observationQueue(token,seq);
+            CREATE INDEX IF NOT EXISTS observationHashes ON observationQueue(token,hash);
+            CREATE INDEX IF NOT EXISTS observationFile ON observationQueue(file);
+            -- A digest covers share, member and the complete published association, across grants and key rotation.
+            CREATE TABLE IF NOT EXISTS observationReceipts(digest TEXT PRIMARY KEY,status TEXT NOT NULL);
             -- Provenance outlives cached pages, library grants and removal of the remote service.
             CREATE TABLE IF NOT EXISTS sourceLinks(
                 library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,kind TEXT NOT NULL,remoteId TEXT NOT NULL,

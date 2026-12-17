@@ -2,6 +2,54 @@
 
 Use a pacanido administrator session. All paths below are relative to `/admin/libraries/{library}/references` unless they start with `/admin`. The [native editor contract](editor.md) includes connection discovery and source links. The web editor also supports [reviewing and importing fields](#review-source-metadata). The external service implements the [Metadata Source API](metadata-source-v1.md).
 
+## Automatic match observations
+
+Use this optional setting only for a Metashare connection identified by the administrator. The editor manages consent. Pacanido does the work without a running editor.
+
+1. Check `GET /admin/editor/libraries` for `matchObservations` in `features`. With older servers omit this control.
+2. Read `GET /admin/libraries/{library}/references`. Select the connection by its `id` and complete `endpoint`. Display both the library and destination before enabling. Never copy a personal contribution key into this interface.
+3. Read `GET /admin/libraries/{library}/references/{id}/match-observations`. This is a local read. `eligible` requires a running, compatible Bearer source with Remote lookup by OSHash and a metadata base ending in `/api/`. Eligibility does not establish that the service is Metashare. No capability probe follows discovery, reading settings, browsing, importing or linking records.
+4. Explain that existing and future local files, including probable matches, can contribute to the share’s trust threshold without personal review. After explicit consent for this library and connection, send `PUT` to the same settings URL with the exact returned endpoint. Pacanido uses the stored source key and a fixed relative route. The endpoint in the body only guards against a mistaken destination.
+
+```json
+{"enabled":true,"endpoint":"https://meta.example/shares/north/api/"}
+```
+
+To stop, send `PUT` with `{"enabled":false}`. This discards pending items and cancels active delivery. A request already received by Metashare may have taken effect. Turning off Remote lookup or disabling the source clears consent. Repeating an enabled setting leaves the current queue intact.
+
+Both methods return HTTP 200 with the local status. Always check `enabled` and `permission` after requesting activation. For example, after a batch the status might be
+
+```json
+{
+  "eligible": true, "enabled": true, "permission": "allowed",
+  "checkedAt": 1797517857, "pending": 0, "lastAt": 1797517857,
+  "results": {"counted": 1, "disputed": 1}, "error": null, "retryAt": null
+}
+```
+
+- Times are nullable Unix seconds. `pending` counts local files. `results` counts distinct associations in the last completed batch, plus `skipped` for unusable files or mappings. A locally remembered success appears as `already_counted`. These counts describe delivery history. They cannot establish the current trust level.
+- `permission` describes the last check and can be `unchecked`, `checking`, `allowed`, `unsupported`, `denied`, `identity_changed`, `unreachable` or `invalid_response`. Missing capability or rights and identity changes prevent delivery. Check the service and its dedicated Read + Confirm key before opting in again. There is no automatic fallback to manual confirmations.
+- `error` is null or a safe code, including `rate_limited` and `incomplete_lookup`. When `retryAt` is set, leave recovery to the server. An unsuccessful activation stays off. A changed share or account requires a fresh opt-in. The server never returns keys or raw upstream errors.
+- Use the normal administrator session. A bad body or extra field returns 400, an invalid session 401, missing admin access 403, a missing library or grant 404 and a stale or incompatible connection 409. Refresh discovery after a conflict. See the [OpenAPI document](editor-v1.json).
+
+### How the server reports a file
+
+A background worker processes at most 50 files per pass, also respecting the lookup limit. The initial pass checks available hashed files through the read API without importing them. Later single and batch lookup matches feed the same queue. Before writing, the worker verifies the local file, OSHash, assignment, source, permission and account. It checks `GET contributions/v1/capabilities` for stable `shareId` and `memberId` and the allowed `observe_matches` action. It resolves the version via `POST contributions/v1/records/batch` with `{"items":["exvideo000000001"]}`. Only one exact OSHash in that same published video qualifies. A merge, ambiguous match or changed pending version is skipped.
+
+With the source Bearer key and an `Idempotency-Key`, the worker posts to `contributions/v1/match-observations` under the metadata base. The following pair matches Metashare Contribution v1 example 11.
+
+```json
+{"items":[{"videoId":"exvideo000000001","versionId":"exver00001","oshash":"0123456789abcdef"}]}
+```
+
+```json
+{"items":[{"status":"counted"}]}
+```
+
+HTTP 200 has one ordered result per item. All five outcomes end delivery for that association. They are `counted`, `already_counted`, `own_match`, `disputed` and `unavailable`. Local receipts store a digest over the share, member and complete association with its status. Metashare enforces uniqueness across clients. Reassignment carries no evidence forward. Keep deliberate correction reports with a reason and optional correct video in Metashare.
+
+The queue and batch identity survive restarts. Retries reuse the operation key for an unchanged payload. A shortened or malformed response cannot acknowledge individual positions safely. The worker revalidates the batch and backs off on errors, respecting Retry-After up to one day. Repeated malformed responses stop delivery. Normal metadata lookup, import and plugin failure counts are independent.
+
 ## Link a published contribution
 
 Use this optional flow when the Mac editor has already published metadata directly to Metashare. The personal contribution key stays with the editor. Only final published IDs qualify, including those returned after moderation. Keep a pending contribution and its reviewed local targets on the Mac until approval. A submission ID, draft ID or name alone cannot establish identity.

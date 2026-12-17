@@ -142,6 +142,53 @@ function SwitchToApi({lib,plugin,plugins,busy,notice,close,submit}){
   </Drawer>;
 }
 
+const observationErrors={
+  unsupported:'This service does not support automatic observations.',
+  denied:'Check that the server’s own key has Read and Confirm and that the account may report matches.',
+  identity_changed:'The share or member changed. Check the connection before enabling again.',
+  unreachable:'The service is temporarily unavailable.',
+  rate_limited:'The service has limited requests.',
+  incomplete_lookup:'Some lookups could not be completed.',
+  invalid_response:'The service returned an unexpected response.'
+};
+
+function MatchObservations({lib,plugin,api,run,busy}){
+  const [status,setStatus]=useState(null),[error,setError]=useState('');
+  const path='libraries/'+lib.id+'/references/'+encodeURIComponent(plugin.id)+'/match-observations';
+  useEffect(()=>{
+    let current=true,timer;
+    async function refresh(){
+      try{
+        const value=await api(path);
+        if(!current)return;
+        setStatus(value);setError('');
+        if(value.enabled||value.permission==='checking')timer=setTimeout(refresh,10000);
+      }catch(e){if(current)setError(e.message);}
+    }
+    refresh();
+    return ()=>{current=false;clearTimeout(timer);};
+  },[path,status?.enabled,busy]);
+  if(!status)return error?<p className="notice error">{error}</p>:null;
+  if(!status.eligible&&!status.enabled)return null;
+  const toggle=async()=>{
+    if(!status.enabled&&!await ask({title:'Enable automatic observations for '+lib.name+'?',
+      body:'Confirm that '+plugin.endpoint+' is your Metashare service. The server will check existing and future files and report matches with its own account, even while the editor is closed. You can turn this off at any time.',
+      confirm:'Enable observations'}))return;
+    run(async()=>setStatus(await api(path,'PUT',status.enabled?{enabled:false}:{enabled:true,endpoint:plugin.endpoint})), '');
+  };
+  const time=at=>new Date(at*1000).toLocaleString();
+  return <Section level={3} title="Metashare match observations">
+    <p>Report that a file is present, including probable matches. This counts toward trust without claiming a personal review.
+      Only the OSHash and published video and version IDs are reported. Import settings stay the same.</p>
+    <p className="hint">Use a dedicated server key with Read and Confirm. Report incorrect matches in Metashare.</p>
+    <p><Badge>{status.enabled?'On':'Off'}</Badge> Permission {status.permission.replaceAll('_',' ')}
+      {status.checkedAt&&' · '+time(status.checkedAt)}{status.enabled&&' · '+status.pending+' pending'}</p>
+    {status.lastAt&&<p>Last batch · {time(status.lastAt)} · {Object.entries(status.results).map(([k,v])=>v+' '+k.replaceAll('_',' ')).join(' · ')}</p>}
+    {(error||status.error)&&<p className="notice error">{error||observationErrors[status.error]}{status.retryAt&&' Next attempt at '+time(status.retryAt)+'.'}</p>}
+    <div><Button type="button" icon="power" disabled={busy} label={status.enabled?'Turn off observations':'Enable observations…'} onClick={toggle}/></div>
+  </Section>;
+}
+
 /** The per-library settings of one enabled or addable source. */
 function Configure({lib,state,plugin,api,run,report,reload,busy,notice,close,switchToApi}){
   const filenames=plugin.id===FILENAMES;
@@ -154,6 +201,7 @@ function Configure({lib,state,plugin,api,run,report,reload,busy,notice,close,swi
       <MatchingMode label="File matching" value={plugin.matchMode} available={plugin.matchingModes} onChange={mode=>run(async()=>{
         await api('plugins/'+encodeURIComponent(plugin.id)+'/libraries/'+lib.id,'PUT',{enabled:true,matchMode:mode});await reload();
       },'File matching saved.')}/>
+      <MatchObservations key={plugin.id+plugin.matchMode} {...{lib,plugin,api,run,busy}}/>
       <p className="hint">Changes are saved right away. Connection, automatic import and collection sync apply to every library. <a href={'#plugins/'+encodeURIComponent(plugin.id)}>Manage source and sync collections</a></p>
     </>:<>
       <Section level={3} title="Settings for this library">
