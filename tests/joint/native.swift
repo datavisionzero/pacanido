@@ -28,20 +28,36 @@ func tree(_ item: AXUIElement, depth: Int = 0) -> [AXUIElement] {
 func labels(_ item: AXUIElement) -> [String] {
   ["AXTitle", "AXDescription", "AXPlaceholderValue", "AXIdentifier"].map { text(item, $0) }
 }
+func windowControls() -> [AXUIElement] {
+  let windows = attr(app, "AXWindows") as? [AXUIElement] ?? []
+  let sheets = windows.flatMap { attr($0, "AXSheets") as? [AXUIElement] ?? [] }
+  return (sheets + windows).flatMap { tree($0) }
+}
 func find(_ role: String, _ name: String) -> AXUIElement {
   let names = localized(name)
   for _ in 0..<50 {
     let elements =
       role == "AXMenuItem"
-      ? tree(app) : (attr(app, "AXWindows") as? [AXUIElement] ?? []).flatMap { tree($0) }
+      ? tree(app) : windowControls()
     for item in elements where text(item, "AXRole") == role {
       var values = labels(item)
       if role == "AXStaticText" || role == "AXPopUpButton" { values.append(text(item, "AXValue")) }
-      if values.contains(where: { value in names.contains { value.hasPrefix($0) } }) { return item }
+      if values.contains(where: { value in
+        names.contains { name == "Save" ? value == $0 : value.hasPrefix($0) }
+      }) { return item }
     }
     usleep(150000)
   }
   print("Missing", role, name)
+  let controls = windowControls()
+  print("Sheets", controls.filter { text($0, "AXRole") == "AXSheet" }.count)
+  for key in ["My contributions", "Done", "share.key", "share.verify", "binding.mode", "Cancel", "Save",
+    "Review the library connection first.", "Smart Collection", "Keep your changes?", "Discard",
+    "Save as Smart Collection…", "Filter by metadata…", "OK", "Library and sync"] {
+    if controls.contains(where: { !Set(labels($0)).isDisjoint(with: localized(key)) }) {
+      print("Visible", key)
+    }
+  }
   exit(3)
 }
 func press(_ role: String, _ name: String) {
@@ -77,7 +93,25 @@ func editAndFind(_ section: String, _ id: String, _ alias: String) {
   else { exit(8) }
   fill("Search", alias)
   _ = find("AXButton", item)
-  fill("Search", "")
+  if credentials["transition"] != nil {
+    sleep(1)
+    press("AXButton", "Clear search")
+    sleep(1)
+    guard text(find("AXTextField", "Search"), "AXValue").isEmpty else { exit(11) }
+    let sheets = windowControls().filter { text($0, "AXRole") == "AXSheet" }
+    for sheet in sheets.prefix(1) {
+      let buttons = tree(sheet).filter { text($0, "AXRole") == "AXButton" }
+      let button = { (name: String) in
+        buttons.first { !Set(labels($0)).isDisjoint(with: localized(name)) }
+      }
+      guard button("Discard") != nil, let cancel = button("Cancel") else { exit(14) }
+      print("Unsaved changes prompt after search", section)
+      guard AXUIElementPerformAction(cancel, "AXPress" as CFString) == .success else { exit(15) }
+      sleep(1)
+    }
+  } else {
+    fill("Search", "")
+  }
 }
 
 let credentials = try JSONDecoder().decode(
@@ -128,7 +162,22 @@ if action == "start" {
     editAndFind("videos", credentials["video"]!, "Anchorage")
     exit(0)
   }
+}
+if action == "start" || action == "contribute" {
   press("AXButton", "video." + credentials["video"]!)
+  if credentials["transition"] != nil {
+    let row = find("AXButton", "video." + credentials["video"]!)
+    let inspector = find("AXButton", "inspector.metashare")
+    guard let window = attr(row, "AXWindow"), let panel = attr(inspector, "AXWindow"),
+      CFEqual(window, panel), attr(inspector, "AXEnabled") as? Bool == true
+    else { print("Selection or inspector unavailable"); exit(12) }
+    let controls = (attr(app, "AXWindows") as? [AXUIElement] ?? []).flatMap { tree($0) }
+    guard controls.contains(where: {
+      text($0, "AXIdentifier") == "inspector.title" && text($0, "AXValue") == "Harbor"
+    }) else { print("Unexpected inspector title"); exit(13) }
+    print("Selected video and inspector verified in the same window")
+    print("Revert enabled", attr(find("AXButton", "inspector.revert"), "AXEnabled") as? Bool == true)
+  }
   press("AXMenuItem", "Metashare…")
   press("AXRadioButton", "My contributions")
   fill("share.key", credentials["key"]!)

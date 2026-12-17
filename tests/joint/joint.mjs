@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createServer as httpServer, request } from "node:http";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, openSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
@@ -444,19 +446,21 @@ async function cases(s, p) {
     ],
   });
   p.input.video = video.id;
-  if (process.env.ALIAS_UI === "1") {
+  const transition = native && process.env.NATIVE_SEARCH === "1";
+  if (process.env.ALIAS_UI === "1" || transition) {
+    if (transition) p.input.transition = "search";
     const videoPath = "/videos/" + video.id;
     const { associations } = await p.edit(videoPath);
     p.input.person = associations.find((r) => r.kind === "people").recordId;
     p.input.studio = associations.find((r) => r.kind === "studios").recordId;
-    await nativeAction(p, "start");
+    if (transition) await observeTransition(p);
+    else await nativeAction(p, "start");
     assert.deepEqual((await p.edit(videoPath)).fields.alternativeTitles, ["Anchorage"]);
     assert.deepEqual((await p.edit("/records/people/" + p.input.person)).record.alternativeNames, ["Pilot"]);
     assert.deepEqual((await p.edit("/records/studios/" + p.input.studio)).record.alternativeNames, ["Lighthouse"]);
     assert.equal((await p.edit(meta)).profile.publisherRevision, profile.publisherRevision);
-    return;
-  }
-  if (native) await nativeAction(p, "start");
+    if (!transition) return;
+  } else if (native) await nativeAction(p, "start");
   const status = await p.edit(meta);
   assert.equal(status.profile.id, profile.id);
   assert.equal(status.profile.publisherRevision, profile.publisherRevision);
@@ -518,6 +522,42 @@ async function cases(s, p) {
   await profileUpdate(s, p, def);
 }
 
+// A loopback forwarding port counts only binding status reads by the Mac process.
+// The admin checks bypass this port. Neither headers nor payloads are recorded.
+async function observeTransition(p) {
+  const origin = p.input.server;
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  let reads = 0;
+  const observer = httpServer((req, res) => {
+    if (req.method === "GET" && req.url === "/admin/libraries/" + p.id + meta) reads++;
+    const upstream = request(origin, { path: req.url, method: req.method, headers: req.headers }, (reply) => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(res);
+    });
+    upstream.on("error", () => res.destroy());
+    req.pipe(upstream);
+  });
+  await new Promise((done) => observer.listen(0, loopback, done));
+  p.input.server = "http://127.0.0.1:" + observer.address().port;
+  try {
+    await nativeAction(p, "start");
+    assert.ok(reads > 0);
+    assert.equal((await p.edit(meta)).ready, true);
+    step("binding ready before opening contributions");
+    reads = 0;
+    try {
+      await nativeAction(p, "contribute");
+    } finally {
+      console.log("Mac binding status GETs after opening contributions", reads);
+    }
+    assert.ok(reads > 0);
+  } finally {
+    p.input.server = origin;
+    p.observer = observer;
+    observer.unref();
+  }
+}
+
 async function nativeAction(p, action) {
   step("Mac app " + action);
   if (action === "start") {
@@ -527,12 +567,14 @@ async function nativeAction(p, action) {
     p.app = app;
     await sleep(4500);
   }
-  run(process.env.AX, [String(p.app.pid), action], {
-    input: JSON.stringify(p.input),
-    stdio: ["pipe", "inherit", log],
-    timeout: 100000,
-  });
-  if (action === "approved") await stop(p.app);
+  const ax = promisify(execFile)(process.env.AX, [String(p.app.pid), action], { timeout: 100000 });
+  ax.child.stdin.end(JSON.stringify(p.input));
+  ax.child.stdout.pipe(process.stdout, { end: false });
+  await ax;
+  if (action === "approved") {
+    await stop(p.app);
+    p.observer?.close();
+  }
 }
 
 async function catalog(p) {

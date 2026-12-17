@@ -1,12 +1,15 @@
 # Independent joint verification, 2026-12-17
 
-The [commands and isolation details](README.md) apply to this record. The selected implementations came from the three supplied worktrees, independently of the test branch. All three inputs were extracted at these commits for the final joint run.
+The [commands and isolation details](README.md) apply to this record. The selected implementations came from the three supplied worktrees, independently of the test branch. The regular command now selects the corrected Editor. The server and Metashare commits stayed fixed across the correction check.
 
 | Input | Commit |
 | --- | --- |
 | pacanido | `1edd5f416f2d714912d88eba8ccdde0c8ad07c2d` |
 | Metashare | `28223b392039de4992a5d98dab159ce7a29a1281` |
-| Editor | `c5954e488508c8426f5e58ee1daa76903f53eddd` |
+| Editor after the studio fix | `31381f976d3d928bd9111b1a3a591e63e5db973b` |
+| Earlier Editor for reproduction | `c5954e488508c8426f5e58ee1daa76903f53eddd` |
+
+The earlier Editor ran the original native contribution, native alias search, both file modes, the two-share case, the older server app check and the failing baseline. The independent reruns on `31381f9` covered the native same-window journey, the complete Editor baseline and the full `PREVIEWS=1` workflow, including response loss, moderation, archive checks and conflict resolution. Legacy service-only and synthetic cases do not exercise an Editor binary.
 
 The previous server `c0b0ffbe3a84a9b8d6963c78d450ef821e6ac86b` also passed the native and media workflows. The later commit adds Personal source identities for newly imported people and studios. These joint cases do not test late discovery of a second matching file. No production source was changed for this verification.
 
@@ -34,17 +37,21 @@ The ordinary `MEDIA=1` run disabled both local preview and sprite generation bef
 
 In a separate `PREVIEWS=1` run, the Swift client validated the proposal with no preview. The runner then enabled the real local preview worker, leaving sprites disabled. It waited for a generated image in the admin API and verified exactly one increment in the video's revision. The original submit stopped with “Changed on server. Review your edits before reloading.” The contributor feed was empty. A new prepare and submit against the completed preview produced exactly one pending proposal. Web correction, approval, playback, conflict handling and the final file checks passed with local previews enabled. This controlled case demonstrates a safe stale review and successful retry.
 
-## Studio batch regression
+## Studio batch regression and passing retest
 
 The Editor integration suite on `c5954e4` against `1edd5f4` failed twice in `reviewedStudioSuggestionsExcludeRacesAndKeepUndoAcrossBatches` (Editor `Tests/Integration.swift`, lines 748–749). The repeat registered 117 tests in 14 suites with one skipped driver entry and one failure. The server returned HTTP 409, code `duplicate_name`, field `studios`. This is a product integration failure in a local catalog operation, independent of Metashare moderation, the storage containers and the preview race.
 
 The test splits five videos into small groups and excludes concurrent edits. At this revision `StudioBatch.review` plans each new studio by name. After the first successful group, `apply` still sends that name in later groups. The server requires an existing studio to be selected by ID. The independent API probe in `studioBatches` passed. Both dry runs succeeded before creation. The first commit created the studio, the second by name returned 409 and left its video revision and associations untouched. Retrying with the first group's `recordId` attached the same studio and left one matching record. This control does not by itself establish that the Editor handles the transition.
 
-Reproduce with `BASELINE_ONLY=1` using the pinned revisions. To verify the fix, override only `EDITOR_REV` with the correction commit and rerun that mode. The server contract blob at `contracts/editor-v1.json` is `7595ee5b29105fc7aa8d2e8081dec2a76c8d013d`.
+**Retest passed.** Repeating `BASELINE_ONLY=1` on `31381f9` against the same server registered 120 tests in 14 suites. 119 passed and the separate ShareDriver entry was skipped. The original race and undo test, alias and logo integration, recovery after an incomplete receipt or failed read, a later revision with the same name and a competing studio creation each reported a pass. The corrected client reads the exact committed video revision and uses its verified studio ID for later parts of the same group. The API control still refused a second create by name, as expected. The [historical reproduction command](README.md#historical-studio-failure) changes only the Editor revision. The server contract blob at `contracts/editor-v1.json` is `7595ee5b29105fc7aa8d2e8081dec2a76c8d013d`.
 
 ## Automation limits
 
-An attempt to run both native workflows in one session saved the aliases but failed to locate the mode or contributions radio button after cycling through the three searches. This is an unresolved Accessibility observation. The separate `ALIAS_UI=1` and `NATIVE=1` cases start with independent app state. They do not prove that the transition from the search field directly to a contribution works in the same window. No credentials, response bodies, screenshots or proof values were retained.
+**Same-window transition passed on `31381f9` with explicit handling of two prompts.** Earlier attempts to combine search and contribution could not locate the next radio button or key field. In one diagnostic the binding was ready and the menu action produced one status GET. That observation alone only establishes a request compatible with the initial library view. It cannot prove the member panel loaded. The helper did not find the connection review message.
+
+The [bounded follow-up](README.md#same-window-search-diagnostic) saved each alias, checked a negative query and the matching row, then used Clear search. After the studio and video searches the helper found Discard and Cancel together in the same Accessibility sheet. It chose Cancel each time and never selected Discard. All three saved values were present in server readback. The search was empty, the selected video and enabled contribution control belonged to the same window and the inspector title matched. Revert was disabled at that point. Binding readiness was true. The helper then opened Library → Metashare → My contributions, entered the personal key, validated and submitted. Six status GETs occurred across the whole contribution action. The service returned one pending proposal. The Mac showed both the correction request and eventual approval after Chromium review and author correction.
+
+The prompts are an observation under Accessibility automation. The test did not establish the reason for them or whether manual typing produces them. There is no confirmed member-panel loading failure. No credentials, response bodies, screenshots or proof values were retained.
 
 ## Scope and remaining work
 

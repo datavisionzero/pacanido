@@ -9,7 +9,7 @@ Set `SERVER_SRC`, `METASHARE_SRC` and `EDITOR_SRC` to the corresponding Git chec
 ```bash
 export SERVER_REV=1edd5f416f2d714912d88eba8ccdde0c8ad07c2d
 export METASHARE_REV=28223b392039de4992a5d98dab159ce7a29a1281
-export EDITOR_REV=c5954e488508c8426f5e58ee1daa76903f53eddd
+export EDITOR_REV=31381f976d3d928bd9111b1a3a591e63e5db973b
 
 joint_acceptance() {
     tests/joint/run.sh "$SERVER_SRC" "$METASHARE_SRC" "$EDITOR_SRC"
@@ -39,6 +39,22 @@ Use one mode at a time. An ordinary invocation uses the production Swift client 
 | `SYNTHETIC_ONLY=1` | Run the server Metashare tests with synthetic HTTP responses. |
 | `LEGACY=mac` | Connect the current native app to the specified older server, check unavailable controls and confirm a saved title via playback. |
 | `LEGACY=server` or `LEGACY=share` | Exercise only the specified service compatibility checks. Select a corresponding older revision explicitly. |
+
+## Same-window search diagnostic
+
+```bash
+NATIVE=1 NATIVE_SEARCH=1 joint_acceptance
+```
+
+This optional diagnostic extends the native run. It edits and searches the three aliases, clears the search with the toolbar control, selects the video and checks the title and enabled contribution button in the same window. If a sheet offers both Discard and Cancel after clearing the search, the helper selects Cancel. It never discards edits. A temporary loopback HTTP forwarding port counts the Mac's binding status GETs separately from the harness. It forwards requests to the real server, without recording request or response content. The helper also checks for the connection review message if a control is missing. See the [automation observations](evidence.md#automation-limits) before interpreting this diagnostic.
+
+## Historical studio failure
+
+To reproduce the earlier failure only, keep the same services and run the following command after defining the function above. This intentionally selects the earlier Editor and expects a failing suite. The regular baseline uses the corrected version.
+
+```bash
+EDITOR_REV=c5954e488508c8426f5e58ee1daa76903f53eddd BASELINE_ONLY=1 joint_acceptance
+```
 
 ## Interpretation and isolation
 
