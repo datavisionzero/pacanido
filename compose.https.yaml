@@ -1,7 +1,7 @@
 # Use this standalone file, not as an override of compose.yaml (which publishes HTTP).
 services:
   pacanido:
-    image: ghcr.io/datavisionzero/pacanido:0.4.1
+    image: ghcr.io/datavisionzero/pacanido:0.4.2
     build: .
     restart: unless-stopped
     # The user and group the server runs as; see compose.yaml.
@@ -40,7 +40,7 @@ services:
   # so this small helper runs there instead of the server. It announces HTTPS on PACANIDO_LAN_IP with
   # PACANIDO_HOST for certificate checks and uses the host name as the server label. Set PACANIDO_DISCOVERY=off to disable it.
   discovery:
-    image: ghcr.io/datavisionzero/pacanido:0.4.1
+    image: ghcr.io/datavisionzero/pacanido:0.4.2
     entrypoint: ["python3", "-u", "/app/advertise.py"]
     network_mode: host
     restart: unless-stopped

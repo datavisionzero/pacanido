@@ -73,7 +73,22 @@ A(f"libraries/{lib}/plugins/org.pacanido.filenames/settings", "PUT", {"template"
 A(f"libraries/{lib}/plugins/org.pacanido.filenames/settings", "PUT", {"template": "studioTitle", "extraFolders": "tags"}, expect=204)
 A("plugins/org.pacanido.filenames", "DELETE", expect=409)
 
-# Both versions of the trip become one video; every file is assigned.
+
+def confirm_studio(video=None, file=None):
+    # Either the trip or the extra can be scanned first. Confirm only the expected
+    # name-only suggestion. One confirmation imports all versions of that video.
+    suggestions = wait(lambda: A("plugins/suggestions"), "studio identity review", 180)
+    for item in suggestions:
+        assert item["library"] == lib and item["plugin"] == "org.pacanido.filenames", item
+        assert item["studios"] == ["Studio A"] and not item["people"], item
+        assert item["error"].startswith("Review person and studio identities."), item
+        assert item["video"] == video and (file is None or item["file"] == file), item
+    item = suggestions[0]
+    A(f"plugins/suggestions/{item['plugin']}/{item['file']}", "POST", {"accept": True}, expect=204)
+
+
+# Both versions of the trip become one video. The second video needs studio review.
+confirm_studio()
 done = wait(lambda: (l := library())["assigned"] == 4 and l, "file name plugin", 180)
 assert done["videoCount"] == 3 and done["unowned"] == 0, done
 
@@ -84,6 +99,11 @@ trip = {"id": next(f["videoId"] for f in files if "Big.Trip" in f["fileName"])}
 detail, etag = call(root + "/videos/" + trip["id"], token=key["token"])
 assert detail["title"] == "The Big Trip (2019)" and detail["owner"]["kind"] == "plugin", detail
 assert detail["owner"]["id"] == "org.pacanido.filenames" and not detail["locked"], detail
+studio, = detail["associations"]
+extra = next(f["videoId"] for f in files if f["fileName"] == "Making of.mp4")
+assert extra != trip["id"]
+making_of, _ = call(root + "/videos/" + extra, token=key["token"])
+assert studio["recordId"] in {a["recordId"] for a in making_of["associations"]}, making_of
 versions = lambda: [f for f in call(root + "/files?limit=500", token=key["token"])[0] if f["videoId"] == trip["id"]]
 assert sorted(f["versionLabel"] for f in versions()) == ["1080p", "720p"], versions()
 
@@ -103,6 +123,7 @@ A(f"libraries/{lib}/videos/{trip['id']}/lock", "PUT", {"locked": False}, expect=
 A(f"providers/{key['id']}/enabled", "PUT", {"enabled": False}, expect=204)
 assert A(f"libraries/{lib}/plugins")["unowned"] == 1
 assert A(f"libraries/{lib}/handover", "POST", {"plugin": "org.pacanido.filenames", "unowned": True})["count"] == 1
+confirm_studio(video=trip["id"])
 wait(lambda: A(f"libraries/{lib}/plugins")["unowned"] == 0, "handover", 120)
 A(f"providers/{key['id']}/enabled", "PUT", {"enabled": True}, expect=204)
 detail, _ = call(root + "/videos/" + trip["id"], token=key["token"])
@@ -111,7 +132,11 @@ assert detail["title"] == "The Big Trip (2019)" and detail["owner"]["kind"] == "
 # Releasing a version makes the file unassigned again, and the plugin matches it once more.
 file = versions()[0]["id"]
 A(f"libraries/{lib}/files/{file}/video", "DELETE", expect=204)
+confirm_studio(file=file)
 wait(lambda: library()["assigned"] == 4, "released file matched again", 120)
+
+assert len(versions()) == 2 and not A("plugins/suggestions")
+assert call(root + "/videos/" + trip["id"], token=key["token"])[0]["associations"] == [studio]
 
 # The profile catalog: uploaded profiles, selection, and the switch lock once records use profile fields.
 A("profiles", "POST", {"id": "org.example.archive", "name": "Archive", "definition": {"externalIds": {"people.externalId1": "Archive ID"}}})
