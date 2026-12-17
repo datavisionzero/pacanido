@@ -150,7 +150,8 @@
                       "type": "array",
                       "items": {
                         "type": "string"
-                      }
+                      },
+                      "description": "Check for sourceLinks before using the optional references operations."
                     },
                     "limits": {
                       "type": "object",
@@ -172,6 +173,14 @@
                           "format": "int64"
                         },
                         "retentionSeconds": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "sourceLinks": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "sourceLinkPage": {
                           "type": "integer",
                           "format": "int64"
                         }
@@ -3020,6 +3029,265 @@
           }
         }
       }
+    },
+    "/admin/libraries/{library}/references": {
+      "get": {
+        "summary": "List granted metadata connections and live verification capabilities",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/references/links/{kind}/{target}": {
+      "get": {
+        "summary": "Read source link history for a local target",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SourceKind"
+            }
+          },
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceLink"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/references/links": {
+      "get": {
+        "summary": "Page links by remote ID for one connection and collection",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plugin",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SourceKind"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SourceLinkRow"
+                      },
+                      "maxItems": 500
+                    },
+                    "nextAfter": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextAfter"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/references/{id}/links": {
+      "post": {
+        "summary": "Verify and atomically link published IDs to existing library targets",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Connection ID returned by GET references."
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plugin": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SourceLinkResult"
+                      },
+                      "minItems": 1,
+                      "maxItems": 50
+                    }
+                  },
+                  "required": [
+                    "plugin",
+                    "links"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "links": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SourceLinkSelection"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": [
+                  "links"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "description": "Requires sourceLinks. Reuse the same key and body for 24 hours after a lost response. Review 409 binding or source conflicts and 412 stale revisions. See contracts/editor-sources.md."
+      }
     }
   },
   "components": {
@@ -4151,6 +4419,220 @@
           "operationId",
           "expiresAt",
           "items"
+        ]
+      },
+      "SourceKind": {
+        "type": "string",
+        "enum": [
+          "videos",
+          "people",
+          "studios",
+          "tags",
+          "genres",
+          "categories",
+          "sources"
+        ]
+      },
+      "SourceConnection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Configured metadata API base including path and trailing slash, or null when unavailable."
+          },
+          "videoFetch": {
+            "type": "boolean"
+          },
+          "local": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceKind"
+            }
+          },
+          "remote": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceKind"
+            }
+          },
+          "search": {
+            "type": "boolean"
+          },
+          "browse": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "endpoint",
+          "videoFetch",
+          "local",
+          "remote",
+          "search",
+          "browse",
+          "filters"
+        ]
+      },
+      "SourceLink": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string"
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "remoteId": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Current library grant, independent of service availability."
+          }
+        },
+        "required": [
+          "plugin",
+          "sourceName",
+          "remoteId",
+          "connected"
+        ]
+      },
+      "SourceLinkRow": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string"
+          },
+          "sourceName": {
+            "type": "string"
+          },
+          "remoteId": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Current library grant, independent of service availability."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SourceKind"
+          },
+          "target": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "plugin",
+          "sourceName",
+          "remoteId",
+          "connected",
+          "kind",
+          "target",
+          "revision"
+        ]
+      },
+      "SourceLinkSelection": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SourceKind"
+          },
+          "remoteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "Optional published search text. Empty selects catalog browsing."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Cursor for the same query and limit 20."
+          }
+        },
+        "required": [
+          "kind",
+          "remoteId",
+          "target",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "SourceLinkResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SourceKind"
+          },
+          "remoteId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "created": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "remoteId",
+          "target",
+          "revision",
+          "created"
         ]
       }
     },

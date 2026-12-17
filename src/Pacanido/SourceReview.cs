@@ -133,6 +133,7 @@ static class SourceReview
     internal static void Map(WebApplication app, Database store)
     {
         const string root = "/admin/libraries/{library}/references";
+        SourceLinks.Map(app, store, root);
         app.MapGet(root, (HttpContext ctx, PluginHost host, string library) =>
         {
             using var db = store.Open();
@@ -153,7 +154,8 @@ static class SourceReview
                 var dated = live && info!.SupportsFilter("videos", SourceQuery.PublishedOn) ? Published : None;
                 return new
                 {
-                    id, name = row["name"],
+                    id, name = row["name"], endpoint = source?.Endpoint.AbsoluteUri,
+                    videoFetch = live && info!.HasIndex,
                     local = db.Rows("SELECT collection FROM sourceSync WHERE library=$lib AND plugin=$id AND collection<>'hashIndex' AND completedAt IS NOT NULL",
                         ("lib", library), ("id", id)).Select(r => r["collection"]).ToArray(),
                     remote = live && info!.HasCatalog ? info.Collections!.Where(SourceCapabilities.BrowseCollection).ToArray() : [],

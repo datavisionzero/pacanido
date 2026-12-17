@@ -41,7 +41,7 @@ sealed record SourceQuery(string Collection, string? Query = null, string? Curso
 sealed partial record MetadataSource
 {
     // Live, read-only preview. Nothing from this response enters a library automatically.
-    public async Task<JsonObject> Preview(PluginHost host, string id, SourceQuery input, CancellationToken cancel)
+    public async Task<JsonObject> Preview(PluginHost host, string id, SourceQuery input, CancellationToken cancel, bool verification = false)
     {
         var query = input.Query?.Trim();
         var operation = string.IsNullOrEmpty(query) ? "catalog" : "search";
@@ -65,7 +65,7 @@ sealed partial record MetadataSource
             body["filters"] = filters;
         }
         using var request = Post(new Uri(Endpoint, "v1/" + operation), body);
-        var page = await Send(host.Http, request, Key(host, id), 2 * 1024 * 1024, cancel);
+        var page = await Send(host.Http, request, Key(host, id), 2 * 1024 * 1024, cancel, lookup: verification);
         var ids = new HashSet<string>();
         if (page?["items"] is not JsonArray items || items.Count > input.Limit
             || items.Any(item => item is not JsonObject obj

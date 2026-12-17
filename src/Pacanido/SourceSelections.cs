@@ -16,10 +16,7 @@ sealed class SourceSelections(SqliteConnection db, string library)
             if (item.Linked != target) throw SourceReview.Stale();
             return;
         }
-        db.Run("""
-            INSERT INTO sourceLinks(library,plugin,kind,remoteId,sourceName,record,video) VALUES($lib,$plugin,$kind,$id,$name,$record,$video)
-            """, ("lib", library), ("plugin", item.Plugin), ("kind", item.Kind), ("id", item.RemoteId),
-            ("name", item.SourceName), ("record", item.Kind == "videos" ? null : target), ("video", item.Kind == "videos" ? target : null));
+        SourceLinks.Insert(db, library, item.Plugin, item.SourceName, item.Kind, item.RemoteId, target);
     }
 
     void Check(SourceReview.Ticket item)

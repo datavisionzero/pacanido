@@ -182,7 +182,7 @@ A service can list a video before anyone has a file of it. Such a video shows **
 
 An imported match links its service video to the library video in the same way. A file that matches another version of that service video later becomes a version of the same library video instead of a second video. If the file name plugin gave that file a video of its own in the meantime, that video is merged into the linked one, which keeps its favorites, ratings, playlist entries and playback history. Matches imported by earlier versions carry no link. Use the service video in the editor of such a video if you expect further versions.
 
-Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. The [web editor extension](contracts/editor-sources.md) is optional for native clients.
+Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. Native editors can [link published IDs and reconcile source links](contracts/editor-sources.md#link-a-published-contribution) when the server advertises `sourceLinks`.
 
 See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 

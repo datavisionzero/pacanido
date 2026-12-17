@@ -276,19 +276,26 @@ static class PluginMatching
                 else if (label != null && versions[index] is JsonObject entry && entry["versionLabel"] == null) entry["versionLabel"] = label;
             }
             if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
-            // Records are reused by external ID, otherwise by name, so repeated matches share people, studios and tags.
+            // An explicit binding survives local renames and takes precedence over external IDs and names.
             var bound = new Dictionary<string, string>();
-            var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data, bool ByExternalId)>();
+            var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data, bool ById)>();
             foreach (var kind in Kinds)
                 foreach (var item in (doc[kind] as JsonArray ?? []).OfType<JsonObject>().OrderBy(r => r["parentId"] != null))
                 {
                     if (Text(item["id"], kind + ".id") is not { } local || Text(item["name"], kind + ".name") is not { } name) continue;
                     List<Dictionary<string, object?>> matches = [];
-                    if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external && !string.IsNullOrWhiteSpace(external))
+                    if (plugin.Source != null && SourceReview.Binding(db, library, plugin.Id, kind, local) is { } linkedRecord)
+                    {
+                        // Explicitly linked records are reused as-is, including the person's portrait.
+                        matches = db.Rows("SELECT id,revision,NULL AS data FROM records WHERE library=$lib AND kind=$kind AND id=$id",
+                            ("lib", library), ("kind", kind), ("id", linkedRecord));
+                        if (matches.Count == 0) throw new MatchApplyException("The linked source record is unavailable.");
+                    }
+                    else if (kind is "people" or "studios" or "categories" && Text(item["externalId1"], kind + ".externalId1") is { } external && !string.IsNullOrWhiteSpace(external))
                         matches = db.Rows("SELECT id,revision,data FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.externalId1')=$ext ORDER BY id LIMIT 2",
                             ("lib", library), ("kind", kind), ("ext", external));
-                    var byExternalId = matches.Count > 0;
-                    if (!byExternalId)
+                    var byId = matches.Count > 0;
+                    if (!byId)
                     {
                         string? parent = Text(item["parentId"], kind + ".parentId");
                         if (parent != null && !bound.TryGetValue(parent, out parent)) continue;
@@ -303,7 +310,7 @@ static class PluginMatching
                     bound[local] = id;
                     var binding = new JsonObject { ["id"] = id, ["revision"] = (long)match["revision"]!, ["action"] = "reuse" };
                     bindings[local] = binding;
-                    if (kind == "people") people.Add((id, item, binding, matches.Count == 1 ? (string?)match["data"] : null, byExternalId));
+                    if (kind == "people") people.Add((id, item, binding, matches.Count == 1 ? (string?)match["data"] : null, byId));
                 }
             // A person must be unambiguous in both the library and this result.
             foreach (var group in people.GroupBy(p => p.Id))
@@ -315,9 +322,9 @@ static class PluginMatching
                         .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().Skip(1).Any();
                 if (collision && !confirmed)
                     throw new MatchSuggestion("Different person IDs match the same name. Accept to create separate records for people without an ID match.");
-                foreach (var (id, person, binding, data, byExternalId) in group)
+                foreach (var (id, person, binding, data, byId) in group)
                 {
-                    if (collision && !byExternalId)
+                    if (collision && !byId)
                     {
                         bindings.Remove((string)person["id"]!);
                         continue;

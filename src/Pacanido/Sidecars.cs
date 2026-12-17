@@ -180,7 +180,13 @@ static class Sidecars
             var videoLocal = Required(video, "id");
             var videoId = Resolve(videoLocal);
             if (sourcePlugin != null)
+            {
+                // A manual binding can arrive while a match is staging artwork.
+                foreach (var (local, kind) in kinds)
+                    if (kind != "videos" && SourceReview.Binding(db, library, sourcePlugin, kind, local) is { } linked && linked != mapping[local])
+                        throw new ApiError(409, "stale_match", "A source record link changed. Review the match again.");
                 PluginMatching.PrepareSourceImport(db, library, sourcePlugin, videoLocal, videoId, plan);
+            }
             var previousImages = new List<string>();
             if (bindings[videoLocal] is JsonObject)
             {

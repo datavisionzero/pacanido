@@ -140,8 +140,10 @@ def running(env):
     process = subprocess.Popen(server + ["--urls", url], env=env)
     token = None
 
-    def call(path, method="GET", body=None, expect=None):
+    def call(path, method="GET", body=None, expect=None, retry=None):
         headers = {"Content-Type": "application/json"}
+        if retry:
+            headers["Idempotency-Key"] = retry
         if token:
             headers["Authorization"] = "Bearer " + token
         data = json.dumps(body).encode() if body is not None else None
@@ -441,6 +443,195 @@ def check_unversioned(directory):
             assert set(requests) == {"/v1/sync"}, requests
         finally:
             service.shutdown()
+
+
+def check_published_links(directory):
+    """Bind a published group without importing, then match another version using the same identities."""
+    media = directory / "media"
+    for folder in ("one", "two"):
+        (media / folder).mkdir(parents=True)
+    for name in ("signal-320.mp4", "signal-480.webm"):
+        shutil.copy("samples/library/" + name, media / "one")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    requests = []
+    state = {"status": 200}
+    document = {"schemaVersion": "1", "video": {"id": "v", "title": "Published"}, "versions": [],
+                "studios": [{"id": "s", "name": "Remote studio"}], "associatedIds": ["s"],
+                "people": [{"id": "p", "name": "Remote person"}],
+                "credits": [{"videoId": "v", "personId": "p", "role": "Actor"}]}
+
+    class Published(Service):
+        def do_GET(self):
+            if self.path == "/catalog/v1/capabilities":
+                return self.reply({"name": "Published", "apiVersion": "1", "authentication": "none", "profiles": ["*"],
+                                   "capabilities": ["search"], "collections": ["videos"]})
+            assert self.path == "/share/v1/capabilities" and self.headers["Authorization"] == "Bearer " + keys["one"]
+            self.reply({"name": "Published", "apiVersion": "1", "authentication": "bearer", "profiles": ["*"],
+                        "capabilities": ["sync", "videoFetch", "hashLookup", "search"], "syncCollections": ["hashIndex"],
+                        "collections": ["people", "tags", "genres", "categories", "sources"], "hashAlgorithms": ["oshash"]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, body))
+            if self.path == "/catalog/v1/search":
+                assert "Authorization" not in self.headers
+                return self.reply({"items": [document] if body["query"] == "Published" else []})
+            assert self.headers["Authorization"] == "Bearer " + keys["one"]
+            if self.path == "/share/v1/video":
+                if action := state.pop("during", None):
+                    action()
+                return self.reply(document, state["status"])
+            if self.path == "/share/v1/search":
+                kind = body["collection"]
+                return self.reply({"items": [{"id": kind + "-1", "name": "Remote"}]})
+            assert self.path == "/share/v1/lookup"
+            if body["hashes"]["oshash"] != "875f31b11a0ff60a":
+                return self.reply({}, 404)
+            self.reply({"confidence": "exact", "document": dict(document, versions=[{"hashes": body["hashes"]}])})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Published) as service, running(env) as call, sqlite3.connect(database) as db:
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        try:
+            a, b = [call("/admin/libraries", "POST", {"name": n, "folders": [str(media / n)]})["id"] for n in ("one", "two")]
+            lib = f"/admin/libraries/{a}"
+            other = f"/admin/libraries/{b}"
+            refs = lib + "/references"
+            endpoint = f"http://127.0.0.1:{service.server_port}/share"
+            plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"],
+                          "libraries": [a], "matchMode": "off", "autoApply": True})["id"]
+            cap = call("/admin/editor/libraries")
+            assert "sourceLinks" in cap["features"] and cap["limits"]["sourceLinks"] == 50 and cap["limits"]["sourceLinkPage"] == 500
+            connection, = call(refs)
+            assert connection["endpoint"] == endpoint + "/" and connection["id"] == plugin and connection["videoFetch"]
+            assert call(other + "/references") == []
+            path = refs + "/" + plugin + "/links"
+            page = refs + "/links?plugin=" + plugin + "&kind=people&limit="
+            assert call(page + "501", expect=400)["code"] == "invalid_field"
+            wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 2)
+            file, revision = db.execute("SELECT id,revision FROM files WHERE rel LIKE '%mp4'").fetchone()
+            video = call(lib + "/videos", "POST", {"fields": {"title": "Local", "description": "Keep me"}, "locked": False,
+                         "checked": True, "files": [{"id": file, "fileRevision": revision, "versionLabel": "Original"}],
+                         "associations": [{"kind": "studios", "name": "Edited studio"},
+                                          {"kind": "people", "name": "Edited person", "role": "Director"}]})["id"]
+            current = call(lib + "/videos/" + video)
+            local = {link["kind"]: link["recordId"] for link in current["associations"]}
+            v = dict(kind="videos", remoteId="v", target=video, revision=current["revision"])
+            p = dict(kind="people", remoteId="p", target=local["people"], revision=1)
+            s = dict(kind="studios", remoteId="s", target=local["studios"], revision=1)
+            group = [p, v, s]
+
+            def bind(links, status=200, key="published", route=path):
+                return call(route, "POST", {"links": links}, status, key)
+
+            foreign = call(other + "/records/people", "POST", {"name": "Foreign"})["id"]
+            assert bind([dict(p, target=foreign)], 409, route=other + "/references/" + plugin + "/links")["code"] == "reference_changed"
+            for bad in (dict(p, target=foreign), dict(p, target=local["studios"]), dict(p, revision=2)):
+                assert bind([v, bad], 412)["code"] == "stale_revision"
+            for bad in ([], [v, v], [dict(v, apiKey="secret")], [dict(v, endpoint=endpoint)], [dict(v, kind="files")], [v] * 51):
+                assert bind(bad, 400)["code"] == "invalid_selection"
+            assert bind(group, 400, None)["code"] == "invalid_key"
+            locked = call(lib + "/videos", "POST", {"fields": {"title": "Locked"}, "locked": True})["id"]
+            assert bind([dict(v, target=locked)], 409)["code"] == "video_locked"
+            call("/admin/providers", "POST", {"name": "Other owner", "libraries": [{"id": a, "writable": True}]})
+            with db:
+                db.execute("UPDATE videos SET owner=(SELECT id FROM providers WHERE name='Other owner') WHERE id=?", (video,))
+            assert bind(group, 403)["code"] == "not_owner"
+            with db:
+                db.execute("UPDATE videos SET owner=NULL WHERE id=?", (video,))
+            assert not requests
+            state["status"] = 503
+            assert bind(group, 503)["code"] == "source_unavailable"
+            state["status"] = 404
+            assert bind(group, 409)["code"] == "remote_unverified"
+            state["status"] = 200
+            assert bind([dict(v, remoteId="alias")], 409)["code"] == "remote_unverified"
+            assert bind([v, s, dict(p, remoteId="s")], 409)["code"] == "remote_unverified"
+            # Revoking and restoring a grant during verification invalidates the old selection.
+            grant = f"/admin/plugins/{plugin}/libraries/{a}"
+
+            def replace_grant():
+                call(grant, "PUT", {"enabled": False})
+                call(grant, "PUT", {"enabled": True, "matchMode": "off"})
+
+            state["during"] = replace_grant
+            assert bind(group, 409)["code"] == "reference_changed"
+            # The source responds only after a concurrent editor has committed a change.
+            state["during"] = lambda: call(lib + "/videos/" + video + "/lock", "PUT", {"locked": True})
+            assert bind(group, 412)["code"] == "stale_revision"
+            assert not db.execute("SELECT * FROM sourceLinks").fetchall()
+            call(lib + "/videos/" + video + "/lock", "PUT", {"locked": False})
+            current = call(lib + "/videos/" + video)
+            v["revision"] = current["revision"]
+            records = db.execute("SELECT id,kind,data FROM records ORDER BY id").fetchall()
+            cursor = call(lib + "/snapshot")["cursor"]
+            requests.clear()
+            result = bind(group)
+            assert requests == [("/share/v1/video", {"id": "v"})]
+            assert result == {"plugin": plugin, "links": [dict(l, created=True, revision=l["revision"] + 1) for l in group]}
+            assert call(lib + "/videos/" + video) == dict(current, revision=v["revision"] + 1)
+            assert records == db.execute("SELECT id,kind,data FROM records ORDER BY id").fetchall()
+            assert (media / "one/signal-320.mp4").read_bytes() == Path("samples/library/signal-320.mp4").read_bytes()
+            for l in group:
+                assert call(refs + "/links/" + l["kind"] + "/" + l["target"]) == [
+                    dict(plugin=plugin, remoteId=l["remoteId"], sourceName="Published", connected=1)]
+            state["status"] = 503
+            assert bind(group) == result and len(requests) == 1
+            assert bind([p], 409)["code"] == "idempotency_conflict"
+            same = bind([dict(l, revision=l["revision"] + 1) for l in group], key="same")
+            assert not any(l["created"] for l in same["links"]) and len(requests) == 1
+            assert sorted(i["id"] for i in call(lib + "/changes?cursor=" + str(cursor))["items"]) == sorted(l["target"] for l in group)
+            assert bind([dict(v, revision=v["revision"] + 1, remoteId="other")], 409, "other")["code"] == "link_conflict"
+            extra = []
+            for kind in ("people", "tags", "genres", "categories", "sources"):
+                record = call(lib + "/records/" + kind, "POST", {"name": "More " + kind})
+                extra.append(dict(kind=kind, remoteId=kind + "-1", target=record["id"], revision=1, query="Remote"))
+            assert bind(extra + [dict(p, target=extra[0]["target"], remoteId="p2")], 400, "duplicate")["code"] == "invalid_selection"
+            assert bind(extra[1:] + [dict(p, target=extra[0]["target"])], 409, "conflict")["code"] == "link_conflict"
+            assert db.execute("SELECT count(*) FROM sourceLinks").fetchone() == (3,)
+            state["status"] = 200
+            bind(extra, key="more")
+            first = call(page + "1")
+            assert first["nextAfter"] == "p" and first["items"][0]["target"] == local["people"]
+            last = call(page + "1&after=p")
+            assert last["nextAfter"] is None and last["items"][0]["remoteId"] == "people-1"
+            assert not call(page.replace(lib, other) + "5")["items"]
+            # The later import uses the bound local IDs despite names and credits differing.
+            call(grant, "PUT", {"enabled": True, "matchMode": "remote"})
+            with db:
+                db.execute("UPDATE files SET observed=observed-60")
+            wait(lambda: db.execute("SELECT count(*) FROM files WHERE video=?", (video,)).fetchone()[0] == 2)
+            assert {r["recordId"] for r in call(lib + "/videos/" + video)["associations"]} == set(local.values())
+            after = db.execute("SELECT id,kind,data FROM records").fetchall()
+            assert len(after) == len(records) + len(extra) and set(records) <= set(after)
+            # Same display name and host, different base path and authentication. This service searches titles only.
+            catalog = call("/admin/metadata-sources", "POST", {"endpoint": endpoint.removesuffix("/share") + "/catalog",
+                           "libraries": [a]})["id"]
+            connections = {c["id"]: c for c in call(refs)}
+            assert connections[plugin]["name"] == connections[catalog]["name"]
+            assert connections[plugin]["endpoint"] != connections[catalog]["endpoint"]
+            assert not connections[catalog]["videoFetch"]
+            alternate = refs + "/" + catalog + "/links"
+            selection = dict(v, target=call(lib + "/videos", "POST", {"fields": {"title": "Another"}, "locked": False})["id"], revision=1)
+            assert bind([selection], 409, "title", alternate)["code"] == "remote_unverified"
+            assert bind([dict(selection, query="Published")], key="title", route=alternate)["plugin"] == catalog
+            assert ("/catalog/v1/search", {"collection": "videos", "query": "Published", "limit": 20}) in requests
+            retained = extra[0]["target"]
+            call(lib + "/records/people/bulk", "POST", {"action": "merge", "ids": [p["target"], retained], "targetId": retained})
+            assert {row["target"] for row in call(page + "5")["items"]} == {retained}
+            assert bind([dict(p, revision=2)], 412, "merged")["code"] == "stale_revision"
+            call("/admin/metadata-sources/" + plugin, "DELETE")
+            assert not call(page + "5")["items"][0]["connected"]
+            assert not call(refs + "/links/videos/" + video)[0]["connected"]
+            assert bind(group, 409, "removed")["code"] == "reference_changed"
+        finally:
+            service.shutdown()
+    # A replay returns the original receipt without restoring the old links or contacting the service.
+    with running(env) as call:
+        assert call(path, "POST", {"links": group}, retry="published") == result
+        assert {row["target"] for row in call(page + "5")["items"]} == {retained}
 
 
 def check_versions(directory):
@@ -1083,6 +1274,8 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
     threading.Thread(target=service.serve_forever, daemon=True).start()
     try:
         base_url = f"http://127.0.0.1:{service.server_port}"
+        with tempfile.TemporaryDirectory() as published_dir:
+            check_published_links(Path(published_dir).resolve())
         with tempfile.TemporaryDirectory() as gallery_dir:
             check_artwork(Path(gallery_dir).resolve())
         with tempfile.TemporaryDirectory() as unversioned_dir:

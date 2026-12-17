@@ -14,7 +14,7 @@ sealed partial record MetadataSource
 
     internal sealed record SyncPage(List<CatalogRecord> Records, string? Next, string? Checkpoint);
 
-    static bool Identifier(string? id) => id is { Length: > 0 and <= 200 } && !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl);
+    internal static bool Identifier(string? id) => id is { Length: > 0 and <= 200 } && !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl);
 
     internal static CatalogRecord ReadRecord(string collection, JsonNode? item, string profile)
     {

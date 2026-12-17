@@ -1,8 +1,110 @@
-# Metadata sources in the web editor
+# Metadata sources in the editor
 
-The built-in web editor adds an optional administration workflow in rc.21. Existing clients can continue using [Editor API 1.0.0](editor.md) and [the media and provider API](openapi-v1.json) unchanged. The [source protocol](metadata-source-v1.md) is implemented by the external service. Its API key belongs on the server.
+Use a pacanido administrator session. All paths below are relative to `/admin/libraries/{library}/references` unless they start with `/admin`. The [native editor contract](editor.md) includes connection discovery and source links. The web editor also supports [reviewing and importing fields](#review-source-metadata). The external service implements the [Metadata Source API](metadata-source-v1.md).
 
-All paths below are relative to `/admin/libraries/{library}/references`. Use the administrator session. A client can check availability with the first operation and hide the feature on an older server. This extension is separate from the published native editor contract.
+## Link a published contribution
+
+Use this optional flow when the Mac editor has already published metadata directly to Metashare. The personal contribution key stays with the editor. Only final published IDs qualify, including those returned after moderation. Keep a pending contribution and its reviewed local targets on the Mac until approval. A submission ID, draft ID or name alone cannot establish identity.
+
+1. Check `GET /admin/editor/libraries` for `sourceLinks` in `features`. Read `limits.sourceLinks` (50 per group) and `limits.sourceLinkPage` (500 per page). Without the feature, keep the pending mappings for later reconciliation. A video replacement would risk overwriting local edits.
+2. Call `GET /admin/libraries/{library}/references`. Match the **metadata API base** for the contributing share, including scheme, host, effective port and complete path prefix with trailing slash. For example, `https://meta.example/shares/north/api/` and `https://meta.example/shares/south/api/` are separate. Compare against the returned `endpoint`. The service name, host alone, list order and a coincidentally matching ID are insufficient. Metadata Source v1 exposes no stable `shareId`. If the contribution API uses another base, an alias is involved or several connections match, require an administrator to confirm the exact pairing. With no verified pairing, stop.
+3. Persist the confirmed connection `id` and endpoint per pacanido `serverId`, library ID and contributing share. Check the pairing again before sending IDs. A recreated connection has a fresh ID even at the same endpoint. Require confirmation after a change. A server cannot detect a different share silently put behind an unchanged URL.
+4. Read the local video and records using [Editor API](editor.md#read-edit-and-save). Review their current revisions and existing links. Preserve a matching binding. Resolve discrepancies with the administrator. For delayed approval, compare the current state with the submitted draft before using new revisions.
+5. Persist a fresh `Idempotency-Key` and the complete JSON request before sending. Use the same key and body for recovery. A group is atomic within one library and connection. Keep dependent mappings together. Separate requests commit independently.
+
+### Write
+
+`POST /admin/libraries/{library}/references/{id}/links` takes the connection ID from step 2. Send `Authorization: Bearer PACANIDO_SESSION`, `Content-Type: application/json` and e.g. `Idempotency-Key: 2bd9ab2c-4c93-4078-a595-66610c416efa`. Supply only the following fields. No URL, credential, metadata patch, new record, lock change, takeover or file assignment is accepted.
+
+```json
+{
+  "links": [
+    {"kind":"videos", "remoteId":"v", "target":"local-video", "revision":7},
+    {"kind":"studios", "remoteId":"s", "target":"local-studio", "revision":3},
+    {"kind":"people", "remoteId":"p", "target":"local-person", "revision":4}
+  ]
+}
+```
+
+HTTP 200 returns the mappings in request order with their resulting revisions.
+
+```json
+{
+  "plugin":"org.pacanido.remote.0123456789abcdef0123456789abcdef",
+  "links":[
+    {"kind":"videos","remoteId":"v","target":"local-video","revision":8,"created":true},
+    {"kind":"studios","remoteId":"s","target":"local-studio","revision":4,"created":true},
+    {"kind":"people","remoteId":"p","target":"local-person","revision":5,"created":true}
+  ]
+}
+```
+
+- Supply 1–50 entries. Kinds are `videos`, `people`, `studios`, `tags`, `genres`, `categories` and `sources`. The last kind means a video source record. IDs are case-sensitive, nonblank, 1–200 characters without control characters. Each kind may list each remote ID and each local target once. List a person once across all credit roles. A positive local revision is required per target.
+- One remote ID maps to one target per library, connection and kind. This operation never moves or deletes a binding. It also refuses a second video identity from the same connection on a video. Shared records can have several remote identities, and merges can retain multiple links. An identical existing link with a current revision returns `created:false`. A group consisting only of existing links needs no live request.
+- The connection must be granted, running, enabled and compatible with the library profile. Reference-only mode (`off`) is supported. A new video link requires an unlocked video and the existing [matching ownership rules](README.md#video-ownership-and-locks), including plugin priority and explicit handovers. This operation leaves the owner, lock, handover, fields, artwork, associations and files intact. Each new link increments its target revision once and produces a normal journal entry. Read provenance separately.
+- A later source import consults the explicit bindings before name or external-ID matching. A new file matched by hash to this remote video joins the linked video under the usual matching rules. This separate import can update video metadata. A locked video can wait as a suggestion. The link request itself schedules no import. Reference-only connections need a matching mode enabled to recognize versions.
+
+### Verification with the current source protocol
+
+Pacanido uses the configured service credential or the connection's public access. It only contacts fixed paths under that endpoint. It checks exact IDs in the requested collections. It verifies videos first and can verify related IDs in their typed embedded arrays in the same response. The administrator remains responsible for confirming the local correspondence. The source protocol cannot attest to the author or group membership of a contribution.
+
+- If `videoFetch` is true, the server uses `POST v1/video` with `{"id":"v"}`. Otherwise it uses live catalog pages. For a group containing new links, supplied videos are checked even if already linked, so they can establish identities for new related records.
+- For other required lookups check `remote`, `search` and `browse` on the connection. The server reads one page of 20 per lookup. Search defaults to the remote ID when supported. Some services only search by name or title. Supply the published text as optional `query` (up to 200 characters), for example `{"kind":"tags","remoteId":"t","target":"local-tag","revision":1,"query":"Night"}`. Only the exact returned ID counts. Empty query chooses catalog browsing, also the default without search. Optional `cursor` (1–1024 characters) selects a page found through the [live review route](#review-source-metadata) with the same query and limit. Use public search terms only. The server never sends local IDs or revisions.
+- A lookup-only or sync-only service without a suitable live operation cannot verify a new mapping. Cached pages can be stale. Each live request has a 20-second timeout, with 30 seconds for the group. Verification occurs outside the database write transaction. The server rechecks authorization, connection, bindings, revisions and video permissions at commit.
+
+### Read and reconcile
+
+`GET /admin/libraries/{library}/references/links/{kind}/{target}` keeps its existing array response. For example, `GET …/references/links/people/local-person` returns the following.
+
+```json
+[{"plugin":"org.pacanido.remote.0123456789abcdef0123456789abcdef","sourceName":"North","remoteId":"p","connected":1}]
+```
+
+For a library pass, request each needed kind with `GET /admin/libraries/{library}/references/links?plugin=org.pacanido.remote.0123456789abcdef0123456789abcdef&kind=people&limit=1`. Both filters are required. The limit defaults to 100 and accepts 1–500.
+
+```json
+{
+  "items":[{"plugin":"org.pacanido.remote.0123456789abcdef0123456789abcdef","sourceName":"North","kind":"people","remoteId":"p","target":"local-person","revision":5,"connected":1}],
+  "nextAfter":"p"
+}
+```
+
+Repeat with the URL-encoded `after` value from `nextAfter` until null. Pages use exclusive, binary remote ID order. Reads are local and each page sees current data. To reconcile concurrent edits, save a [snapshot cursor](editor.md#inventory-and-selections) before paging, process changes since that cursor and refresh links for affected targets. Repeat the pass after grant changes or to catch links added through older workflows that may leave revisions unchanged. Both reads can return empty results. `connected` is the current library grant (1 or 0), independent of enablement and reachability. Retain the last known plugin ID to query disconnected history.
+
+For example, with the authenticated Python session and library `root` from the [editor example](editor.md#read-edit-and-save), stream a complete collection for a confirmed connection. The HTTP client encodes opaque IDs in query parameters.
+
+```python
+def source_links(session, root, plugin, kind):
+    params = {"plugin": plugin, "kind": kind, "limit": 500}
+    while True:
+        response = session.get(root + "/references/links", params=params)
+        response.raise_for_status()
+        page = response.json()
+        yield from page["items"]
+        if page["nextAfter"] is None:
+            return
+        params["after"] = page["nextAfter"]
+```
+
+### Recovery
+
+A rejected group writes no links or revisions. The [integration test](../tests/metadata-sources.py) exercises a protected source, concurrent edits, retries and later version matching.
+
+| Result | Editor action |
+| --- | --- |
+| Lost response, timeout or restart | Retry the same route, administrator, key (1–128 characters) and JSON including member order. Pacanido retains a committed response for 24 hours, including across restart. A replay returns the original receipt even after later changes or source removal. For current state use the reads above. After expiry reconcile before starting a new group. |
+| 400 `invalid_key`, `invalid_selection`, `invalid_field`, `invalid_request` | Correct the key, request shape, bounds, duplicate mappings or type. |
+| 401 / 403 | Sign in again on 401. Stop on 403. Only a server administrator can use these operations. `not_owner` requires review of ownership or handover. |
+| 404 `unknown_library`, 409 `reference_changed` | Refresh the library and granted connections. Disabled, removed or changed connections require review. Removing a grant or connection retains link history. |
+| 409 `remote_unverified`, 400 `unsupported_collection` | Check publication, exact ID, kind, page and supported operations. An archived, unpublished or merged-away remote ID that disappears or resolves to another ID cannot establish a link. Request the reviewed final ID. Existing links remain. The protocol has no archive flag for records still served under their original IDs. |
+| 409 `link_conflict`, `video_locked`, `idempotency_conflict` | Inspect the binding or lock. Never automatically rebind or unlock. A key already used for a different body requires investigation. |
+| 412 `stale_revision` | Refresh the entire group. Missing, wrong-kind, foreign-library and merged-away targets also fail this check. Local merges move links to the retained target. Local deletion removes its links. No separate local archive state exists. |
+| 400 `source_authentication`, 502 `invalid_source` | Have the administrator check the server connection or malformed service response. Keep contribution credentials on the Mac. |
+| 503 `source_unavailable` or `database_busy` | Back off and retry the same group, respecting Retry-After when present. Keep the published IDs. There is no need to submit the contribution again. |
+
+## Review source metadata
+
+The built-in web editor adds the following optional review workflow. Older clients can continue using their existing checked writes. Review tokens and draft imports remain separate from the native link operation.
 
 - `GET` lists granted connections with their ID, name, local and remote collection names, and live search and browse capabilities. Local results are available even if a service is disabled. From rc.29 each connection also has `filters` with the members `local`, `search` and `browse`. Each maps a collection to the filters that mode accepts, for example `{"local":{"videos":["publishedOn"]},"search":{"videos":["publishedOn"]},"browse":{}}`. `local` always offers `publishedOn` for videos. A server without `filters` does not support them.
 - `POST /{plugin}?live=false` searches the completed local collection by name, exact ID or video hash. The body contains `collection`, optional `query`, optional `cursor`, `limit` from 1 to 20 (default 20) and optional `filters`. Pass the returned `nextCursor` for the next page and repeat the query and filters. Use `live=true` only after a deliberate choice to contact the service. An empty query uses browsing and a nonempty one uses search.

@@ -96,6 +96,14 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
 
 sealed partial record MetadataSource
 {
+    internal async Task<JsonObject?> FetchVideo(PluginHost host, string plugin, string id, CancellationToken cancel)
+    {
+        var key = Key(host, plugin);
+        if (Capabilities.Authentication == "bearer") CheckKey(key);
+        using var request = Post(new Uri(Endpoint, "v1/video"), new { id });
+        return await Send(host.Http, request, key, 8 * 1024 * 1024, cancel, lookup: true, single: true);
+    }
+
     internal async Task<MatchResult?> Local(PluginHost host, SourceMatching scope, LookupFile file, CancellationToken cancel)
     {
         SourceMatching.Candidate? hit;
@@ -113,10 +121,7 @@ sealed partial record MetadataSource
         if (scope.Mode == "index")
         {
             if (!Capabilities.HasIndex) throw Invalid("Selective video fetch is unavailable.");
-            var key = Key(host, scope.Plugin);
-            if (Capabilities.Authentication == "bearer") CheckKey(key);
-            using var request = Post(new Uri(Endpoint, "v1/video"), new { id = hit.Id });
-            doc = await Send(host.Http, request, key, 8 * 1024 * 1024, cancel, lookup: true, single: true)
+            doc = await FetchVideo(host, scope.Plugin, hit.Id, cancel)
                 ?? throw Invalid("The indexed video disappeared. Refresh the hash index.");
             var fetched = ReadRecord("videos", doc, file.ProfileId);
             var indexed = ReadRecord("hashIndex", snapshot, file.ProfileId);
