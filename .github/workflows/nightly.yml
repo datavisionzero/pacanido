@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '17 1 * * *' # UTC
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      packaged:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -21,7 +26,22 @@ jobs:
           dotnet-version: '10.0.x'
       - if: matrix.suite == 'integration'
         run: python3 -m pip install --user --break-system-packages jsonschema
-      - run: docker build -t pacanido:ci .
+      - if: ${{ !inputs.packaged }}
+        run: docker build -t pacanido:ci .
+      - if: inputs.packaged
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: pacanido-amd64
+          path: ${{ runner.temp }}/release
+      - name: Load the verified release archive
+        if: inputs.packaged
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          sha256sum -c SHA256SUMS
+          docker load -i pacanido-image.tar.gz
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$GITHUB_WORKSPACE/src/Pacanido/Pacanido.csproj")
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pacanido:$version")" = "$GITHUB_SHA"
+          docker tag "pacanido:$version" pacanido:ci
       # Reuse Gradle dependencies even if Maven Central rate-limits the runner.
       - id: gradle-cache
         if: matrix.suite == 'sdk'

@@ -199,7 +199,7 @@ NAS templates and app catalogs refer to the square icon at `https://raw.githubus
 | --- | --- | --- |
 | Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build, OpenAPI checks and an editor integration test with read-only media. |
 | Nightly acceptance | Daily at 01:17 UTC on `main`, or manually for a selected ref | Runs integration, Chromium and SDK suites in parallel. Each job builds its own image from the same commit. |
-| Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel. Download both artifacts from the same run for the GitHub release. Packaging is independent of the nightly result. |
+| Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel, then runs the integration, browser and SDK suites against the packaged AMD64 image. Use both artifacts from the same successful run. |
 | Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
 
 For a candidate that needs a full check, run **Nightly acceptance** on its tag. The [pilot acceptance record](ACCEPTANCE.md) describes the scenarios tested for earlier candidates. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
