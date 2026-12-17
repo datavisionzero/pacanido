@@ -63,12 +63,22 @@ jobs:
           done
           # Moving tags: stable releases update the minor line and latest, prereleases update next.
           # latest only ever points at a stable release, because the database migrates forward only.
-          tags=(-t "$image:$version")
+          tags=("$image:$version")
           if [[ "$version" == *-* ]]; then
-            tags+=(-t "$image:next")
+            tags+=("$image:next")
           else
-            tags+=(-t "$image:${version%.*}" -t "$image:latest")
+            tags+=("$image:${version%.*}" "$image:latest")
           fi
           # Docker manifest lists cannot carry index annotations. Each image already has OCI labels.
-          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+          options=()
+          for tag in "${tags[@]}"; do options+=(-t "$tag"); done
+          docker buildx imagetools create "${options[@]}" "${refs[@]}"
           docker buildx imagetools inspect "$image:$version" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          published=
+          for tag in "${tags[@]}"; do
+            current=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+            [[ "$current" =~ ^sha256:[a-f0-9]{64}$ ]]
+            if [[ -z "$published" ]]; then published=$current; fi
+            test "$current" = "$published"
+            echo "$tag $current"
+          done

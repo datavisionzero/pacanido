@@ -75,6 +75,28 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 release.verify_files(path)
 
+    def test_new_release_stays_draft_until_verified(self):
+        calls = []
+        tag = "v2.0.0"
+
+        def fake_gh(cmd, action, *args):
+            calls.append(action)
+            if action == "list":
+                return json.dumps([{"tagName": "v1.0.0", "isLatest": True}])
+            if action == "create":
+                self.assertIn("--draft", args)
+                self.assertIn("--verify-tag", args)
+            elif action == "view":
+                return json.dumps({"isDraft": True, "assets": []})
+            elif action != "upload":
+                self.fail(action)
+
+        with patch.object(release, "gh", fake_gh), patch.object(release, "verify_files", return_value={"a": "aaa"}), \
+                patch.object(release, "verify_images"), patch.object(release, "check_target"):
+            with self.assertRaisesRegex(SystemExit, "Incomplete draft"):
+                release.publish(Path("."), tag, "abc", 19, 20)
+        self.assertEqual(calls, ["list", "create", "view", "upload", "view"])
+
     def test_release_retry_and_prerelease(self):
         for tag, prerelease in [("v1.0.0", False), ("v1.0.0-rc.1", True)]:
             state = {"isDraft": True, "isPrerelease": prerelease, "assets": []}
