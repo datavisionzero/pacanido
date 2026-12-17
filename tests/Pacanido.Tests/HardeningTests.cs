@@ -103,6 +103,26 @@ public class HardeningTests
     }
 
     [Fact]
+    public void ReleasingAFileEndsPlaybackButKeepsItsHistory()
+    {
+        using var test = new TestStore();
+        var (db, ctx) = Playing(test, Scanner.Now + 60);
+        using var _ = db;
+        History.Report(ctx, db, "p", new ProgressInput(15000, "r1", null, [new(0, 15000)]));
+        db.Run("""
+            INSERT INTO subtitles VALUES('t','f','f.en.srt','srt','en',0,1,'scan');
+            INSERT INTO subtitleTickets VALUES('st','p','t');
+            UPDATE files SET video=NULL WHERE id='f';
+            UPDATE files SET video='v' WHERE id='f';
+            """);
+        Assert.Empty(db.Rows("SELECT 1 FROM playback"));
+        Assert.Empty(db.Rows("SELECT 1 FROM subtitleTickets"));
+        Assert.Equal(403, Assert.Throws<ApiError>(() => History.Report(ctx, db, "p", new ProgressInput(1))).Status);
+        Assert.Equal(15000L, Field(db, "SELECT positionMs FROM progress"));
+        Assert.Equal(1L, Field(db, "SELECT count(*) FROM intervals"));
+    }
+
+    [Fact]
     public void ProgressReportKeepsTheStreamTicketValid()
     {
         using var test = new TestStore();

@@ -124,10 +124,11 @@ static class Sidecars
             using var db = store.Open();
             using var tx = db.BeginTransaction();
             var owner = Access.Library(ctx, db, library, true, true);
+            string? sourcePlugin = null;
             if (plan.ContainsKey("matchGeneration"))
             {
-                var plugin = db.Rows("SELECT id FROM plugins WHERE provider=$owner", ("owner", owner)).FirstOrDefault()?["id"] as string;
-                if (plugin == null || !SourceMatching.From(library, plugin, plan).Current(db))
+                sourcePlugin = db.Rows("SELECT p.id FROM plugins p JOIN metadataSources s ON s.plugin=p.id WHERE p.provider=$owner", ("owner", owner)).FirstOrDefault()?["id"] as string;
+                if (sourcePlugin == null || !SourceMatching.From(library, sourcePlugin, plan).Current(db))
                     throw new ApiError(409, "stale_match", "This source match is out of date.");
             }
             var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
@@ -178,6 +179,8 @@ static class Sidecars
                 throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
             var videoLocal = Required(video, "id");
             var videoId = Resolve(videoLocal);
+            if (sourcePlugin != null)
+                PluginMatching.PrepareSourceImport(db, library, sourcePlugin, videoLocal, videoId, plan);
             var previousImages = new List<string>();
             if (bindings[videoLocal] is JsonObject)
             {
@@ -351,6 +354,12 @@ static class Sidecars
             if (validateOnly == true) return result;
             if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
+            if (sourcePlugin != null)
+                db.Run("""
+                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
+                    INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
+                    SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
+                    """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
             tx.Commit();
             copies.Kept = true;
             foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);

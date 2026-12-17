@@ -2,10 +2,10 @@
 
 | Server candidate | HTTP contract | Sidecar schema | SDK | SDK version | Example runtime |
 | --- | --- | --- | --- | --- | --- |
-| 0.1.0-rc.29 | 2.0.0 | 1 | Swift | 0.1.0-rc.2 | Swift 6.2 |
-| 0.1.0-rc.29 | 2.0.0 | 1 | Kotlin | 0.1.0-rc.4 | JVM 21, Android API 30 |
-| 0.1.0-rc.29 | 2.0.0 | 1 | TypeScript | 0.1.0-rc.3 | Node 24 |
-| 0.1.0-rc.29 | 2.0.0 | 1 | .NET | 0.1.0-rc.2 | .NET 10 |
+| 0.1.0-rc.29 | 2.0.1 | 1 | Swift | 0.1.0-rc.2 | Swift 6.2 |
+| 0.1.0-rc.29 | 2.0.1 | 1 | Kotlin | 0.1.0-rc.4 | JVM 21, Android API 30 |
+| 0.1.0-rc.29 | 2.0.1 | 1 | TypeScript | 0.1.0-rc.3 | Node 24 |
+| 0.1.0-rc.29 | 2.0.1 | 1 | .NET | 0.1.0-rc.2 | .NET 10 |
 
 The acceptance runner provisions a separate library for each SDK and grants a shared test provider and viewer explicit access. Both examples run against the selected Docker image over HTTP. The provider finds an unassigned file by OSHash and creates a video with an optimistic revision check. The viewer signs in, finds the new video, requests its version, reads a byte range and reports progress.
 

@@ -224,6 +224,11 @@ sealed class Database
             CREATE INDEX IF NOT EXISTS trackChoices_file ON trackChoices(file);
             CREATE INDEX IF NOT EXISTS playback_session ON playback(session);
             CREATE INDEX IF NOT EXISTS playback_file ON playback(file);
+            -- A released file can be matched again immediately. Its old tickets must not revive.
+            CREATE TRIGGER IF NOT EXISTS release_playback AFTER UPDATE OF video ON files
+            WHEN OLD.video IS NOT NULL AND NEW.video IS NULL BEGIN
+                DELETE FROM playback WHERE file=NEW.id;
+            END;
             CREATE INDEX IF NOT EXISTS subtitleTickets_session ON subtitleTickets(session);
             CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user);
             CREATE INDEX IF NOT EXISTS feedback_subject ON feedback(subject);

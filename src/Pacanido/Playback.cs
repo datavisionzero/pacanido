@@ -6,7 +6,7 @@ static class Playback
     // A playback row grants access only while its sign-in session exists and that user may still see the file's library.
     // Aliases: p playback, s session, f file, d folder, a access.
     public const string Authorized = """
-        playback p JOIN sessions s ON s.token=p.session JOIN files f ON f.id=p.file JOIN folders d ON d.id=f.folder
+        playback p JOIN sessions s ON s.token=p.session JOIN files f ON f.id=p.file AND f.video IS NOT NULL JOIN folders d ON d.id=f.folder
         JOIN userAccess a ON a.user=s.user AND a.library=d.library
         """;
     // How long stream and subtitle URLs stay valid after play, renew or a progress report.

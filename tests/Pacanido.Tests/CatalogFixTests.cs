@@ -395,6 +395,41 @@ public class MergeTests
 public class CleanupTests
 {
     [Fact]
+    public async Task RemovalChecksLiveAbsenceOwnershipLockAndVideoRevision()
+    {
+        await using var server = await EndpointServer.Start(MissingFiles.Map);
+        using var db = server.Seed();
+        var media = Path.Combine(server.Test.Directory, "media");
+        Directory.CreateDirectory(media);
+        var path = Path.Combine(media, "clip.mp4");
+        File.WriteAllText(path, "x");
+        db.Run("""
+            INSERT INTO folders(id,library,path,reachable,lastScan,lastSuccessfulScan) VALUES('d','lib',$path,1,10,10);
+            INSERT INTO videos(id,library,title,createdAt,owner,locked) VALUES('v','lib','Title','2026','other',1);
+            INSERT INTO files(id,folder,rel,size,modified,observed,missing,missingSince,video)
+                VALUES('f','d','clip.mp4',1,$modified,1,1,8,'v');
+            INSERT INTO progress(user,file,positionMs) VALUES('admin','f',500);
+            """, ("path", media), ("modified", File.GetLastWriteTimeUtc(path).Ticks));
+        async Task<HttpStatusCode> Remove(string query = "") =>
+            (await server.Send(HttpMethod.Delete, "/api/provider/libraries/lib/files/f/removal" + query,
+                EndpointServer.ProviderToken, etag: "\"1\"")).StatusCode;
+        Assert.Equal(HttpStatusCode.Conflict, await Remove());
+        File.Delete(path);
+        Directory.Delete(media);
+        Assert.Equal(HttpStatusCode.Conflict, await Remove());
+        Directory.CreateDirectory(media);
+        Assert.Equal(HttpStatusCode.Forbidden, await Remove("?locked=true"));
+        db.Run("UPDATE videos SET owner='prov'");
+        Assert.Equal(HttpStatusCode.Conflict, await Remove());
+        Assert.Single(db.Rows("SELECT 1 FROM progress"));
+        File.WriteAllText(path, "replacement");
+        Assert.Equal(HttpStatusCode.NoContent, await Remove("?locked=true"));
+        Assert.Single(db.Rows("SELECT 1 FROM videos WHERE id='v' AND revision=2 AND locked"));
+        Assert.Empty(db.Rows("SELECT 1 FROM progress"));
+        Assert.Equal("replacement", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task CleanupRemovesConfirmedEntriesAndNoticesReturningFiles()
     {
         await using var server = await EndpointServer.Start((app, store) => LibraryFiles.Map(app, store));

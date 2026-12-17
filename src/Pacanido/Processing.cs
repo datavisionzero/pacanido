@@ -7,7 +7,6 @@ static class Processing
         SELECT a.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
         JOIN files a ON a.sha256=b.sha256 AND a.size=b.size JOIN folders ad ON ad.id=a.folder AND ad.library=bd.library
         WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT a.missing AND ad.reachable AND a.video IS NULL
-        AND ($file IS NULL OR a.id=$file)
         -- A file with its own playback history is not merged away; that would lose the history.
         AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
         AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
@@ -21,11 +20,12 @@ static class Processing
         // Runs after every discovery and processing batch. Only a missing file with a digest can be matched,
         // so the usual case is a single lookup through the files_sha256 index.
         if (db.Rows("SELECT 1 FROM files WHERE sha256 IS NOT NULL AND missing LIMIT 1").Count == 0) return;
-        foreach (var pair in db.Rows(Pairs, ("file", null)))
+        foreach (var pair in db.Rows(Pairs))
         try
         {
             using var tx = db.BeginTransaction();
-            Merge(db, pair);
+            // Discovery may have restored or removed the old row since the read above.
+            ReconcileFile(db, (string)pair["currentId"]!);
             tx.Commit();
         }
         // One pair that cannot be merged must not stop the others or the processing pass.
@@ -35,7 +35,7 @@ static class Processing
     // plugin matching could give the moved file a new video before the next Reconcile pass.
     public static void ReconcileFile(SqliteConnection db, string file)
     {
-        foreach (var pair in db.Rows(Pairs, ("file", file)))
+        foreach (var pair in db.Rows(Pairs + " AND a.id=$file", ("file", file)))
         {
             // A merge that fails halfway must not leave the current row deleted in the caller's transaction.
             db.Run("SAVEPOINT reconcile");

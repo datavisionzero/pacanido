@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "pacanido metadata and media API",
-    "version": "2.0.0"
+    "version": "2.0.1"
   },
   "servers": [
     {
@@ -119,6 +119,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Remove a confirmed missing version with its file ETag. An assigned version requires its video's owner. Supply locked=true to retain a lock or locked=false to remove it. The video survives and its revision advances.",
         "parameters": [
           {
             "name": "library",
@@ -134,6 +135,14 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "locked",
+            "in": "query",
+            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

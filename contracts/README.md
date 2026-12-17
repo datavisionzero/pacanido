@@ -79,6 +79,8 @@ Timestamps are Unix seconds. `lastScan` is the latest attempt across active fold
 
 `available`, `missing` and `folderUnavailable` partition the file inventory: missing files count as missing even when their folder is offline. `readyOsHash` and `withoutOsHash` partition all files, including missing and offline entries. `availableWithOsHash` counts currently available files with a completed OSHash. Folder counts exclude removed folder roots; file counts include retained inventory entries.
 
+To remove a missing file entry, GET `/api/provider/libraries/{library}/files/{id}/removal`. Review `hasPlaybackData` and `missingSince`, then send DELETE to that URL with the returned ETag in `If-Match`. For an assigned version the key must own the video. A locked video requires `?locked=true` to keep the lock or `?locked=false` to unlock it. A returning file or an unavailable share blocks removal. Removal deletes the version's history and advances the video's revision. The video, its ratings and the media on disk survive.
+
 Provider file lists and newly journaled sync file records expose independent Boolean `fileMissing` and `folderReachable` fields. Existing `availability` precedence stays compatible: an offline folder still yields `folderUnavailable`, even for a missing file. Use `fileMissing` to exclude obsolete file versions from new imports; retain known hashes for an offline folder whose file is not missing. The flags describe the latest known scan state, not a live filesystem probe.
 
 ### Exact external IDs

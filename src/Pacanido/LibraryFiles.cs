@@ -74,6 +74,25 @@ static class LibraryFiles
         }
     }
 
+    // A replacement may occupy the same path. Only the original size and timestamp
+    // would cause discovery to revive this particular file identity.
+    internal static bool StillMissing(string root, string relative, long size, long modified)
+    {
+        var checks = new FileChecks();
+        switch (checks.Check(root, relative))
+        {
+            case Presence.Missing: return true;
+            case Presence.Present:
+                try
+                {
+                    var info = new FileInfo(Path.Combine(root, relative));
+                    return info.Exists && (info.Length != size || info.LastWriteTimeUtc.Ticks != modified);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            default: return false;
+        }
+    }
+
     sealed record Candidate(string Id, long Revision);
     sealed record CleanupPlan(List<Candidate> Candidates, int Protected, int Blocked, string Fingerprint, FileChecks Checks);
     // With a verified plan the filesystem is not consulted again: its results are reused, and a row

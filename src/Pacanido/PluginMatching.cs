@@ -192,6 +192,7 @@ static class PluginMatching
         string? target;
         using (var db = host.Store.Open())
         {
+            using var snapshot = db.BeginTransaction(deferred: true);
             void Refuse(string id, bool linked)
             {
                 if (confirmed || Refusal(db, plugin, library, id, locked) is not { } reason) return;
@@ -204,10 +205,9 @@ static class PluginMatching
             var link = plugin.Source == null ? null : SourceReview.Binding(db, library, plugin.Id, "videos", videoLocal);
             // A file that was recognized late may already have a video of the file name plugin. That placeholder
             // gives way: the file becomes a version of the linked video, which keeps the placeholder's feedback.
-            var placeholder = link != null && current != null && current != link && db.Rows("""
-                SELECT 1 FROM videos v JOIN plugins p ON p.provider=v.owner WHERE v.id=$id AND p.id=$names AND NOT v.locked
-                AND NOT EXISTS(SELECT 1 FROM files f WHERE f.video=v.id AND f.id<>$file)
-                """, ("id", current), ("names", FileNames.Id), ("file", fileId)).Count > 0;
+            var placeholder = link != null && current != null && current != link
+                ? PlaceholderRevision(db, library, current, fileId) : null;
+            if (scope != null) plan["sourceLink"] = link;
             // Versions are found by hash, or else by their path, among the library's present files. The matched file comes first.
             var self = Describe(db, fileId);
             var versions = doc["versions"] as JsonArray ?? [];
@@ -219,12 +219,12 @@ static class PluginMatching
                 throw new MatchApplyException("The file no longer matches the source's hashes.");
             if (scope != null && (!scope.Current(db) || scope.Mode != "remote" && scope.Find(db, self.Hashes)?.Id != videoLocal))
                 throw new MatchApplyException("This source match is out of date.");
-            if (placeholder)
+            if (placeholder != null)
             {
                 Refuse(link!, true);
-                using var tx = db.BeginTransaction();
-                VideoLifecycle.Merge(db, current!, link!, null);
-                tx.Commit();
+                // The import rechecks and merges this one-file video in the same transaction
+                // as the metadata. A failed import must leave both originals intact.
+                plan["placeholder"] = new JsonObject { ["id"] = current, ["revision"] = placeholder, ["file"] = fileId };
                 current = link;
             }
             if (!versions.Any(Covers))
@@ -260,17 +260,17 @@ static class PluginMatching
             if (target != null)
             {
                 var row = db.Rows("SELECT revision,locked FROM videos WHERE id=$id", ("id", target)).Single();
-                if (!placeholder) Refuse(target, linked);
+                if (placeholder == null) Refuse(target, linked);
                 // The administrator's confirmation keeps a lock that the result does not state.
                 if ((long)row["locked"]! != 0 && locked == null) locked = true;
-                bindings[videoLocal] = new JsonObject { ["id"] = target, ["revision"] = (long)row["revision"]!, ["action"] = "update" };
+                bindings[videoLocal] = new JsonObject { ["id"] = target, ["revision"] = (long)row["revision"]! + (placeholder != null ? 1 : 0), ["action"] = "update" };
                 plan["takeover"] = true;
             }
             if (locked != null) plan["locked"] = locked;
             // Files of other videos stay where they are; the target's own files take the result's labels and sprite sheets.
-            foreach (var (index, id, revision, fileVideo, label) in found.Where(f => f.Video == null || (target != null && f.Video == target)))
+            foreach (var (index, id, revision, fileVideo, label) in found.Where(f => f.Video == null || (target != null && f.Video == target) || (placeholder != null && f.Id == fileId)))
             {
-                planVersions[index.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = id, ["revision"] = revision };
+                planVersions[index.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject { ["id"] = id, ["revision"] = revision + (placeholder != null && id == fileId ? 1 : 0) };
                 if (fileVideo == null) assigned.Add(id);
                 // A result that names no label keeps the label the file already has.
                 else if (label != null && versions[index] is JsonObject entry && entry["versionLabel"] == null) entry["versionLabel"] = label;
@@ -404,18 +404,34 @@ static class PluginMatching
         var videoId = (string?)outcome?["mapping"]?[videoLocal] ?? target ?? throw new MatchApplyException("The import returned no video.");
         using (var db = host.Store.Open())
         {
-            // Remember which source video this is, so that its other versions join the same library video. A link
-            // from before stays, and a video that now shows another source video loses its former link.
-            if (plugin.Source != null)
-                db.Run("""
-                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
-                    INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
-                    SELECT $lib,$plugin,'videos',$id,coalesce((SELECT name FROM plugins WHERE id=$plugin),$name),id FROM videos WHERE id=$video AND library=$lib
-                    """, ("lib", library), ("plugin", plugin.Id), ("id", videoLocal), ("name", plugin.Manifest.Name), ("video", videoId));
             return (videoId, db.Rows("SELECT id FROM files WHERE video=$v", ("v", videoId)).Select(r => (string)r["id"]!).Union(assigned).ToArray());
         }
     }
 
+
+    static long? PlaceholderRevision(SqliteConnection db, string library, string video, string file) =>
+        (long?)db.Rows("""
+            SELECT v.revision FROM videos v JOIN plugins p ON p.provider=v.owner
+            JOIN files f ON f.video=v.id JOIN folders d ON d.id=f.folder
+            WHERE v.library=$lib AND d.library=$lib AND v.id=$id AND p.id=$names AND NOT v.locked
+            AND f.id=$file AND NOT f.missing AND d.reachable AND NOT d.removed
+            AND NOT EXISTS(SELECT 1 FROM files other WHERE other.video=v.id AND other.id<>$file)
+            """, ("lib", library), ("id", video), ("names", FileNames.Id), ("file", file)).FirstOrDefault()?["revision"];
+
+    internal static void PrepareSourceImport(SqliteConnection db, string library, string plugin, string remoteId, string target, JsonObject plan)
+    {
+        var link = SourceReview.Binding(db, library, plugin, "videos", remoteId);
+        if (link != JsonFields.Text(plan["sourceLink"], "sourceLink") || link != null && link != target)
+            throw new ApiError(409, "stale_match", "The source video link changed. Review the match again.");
+        if (plan["placeholder"] is not JsonObject placeholder) return;
+        if (link == null || placeholder["id"] is not JsonValue id || !id.TryGetValue<string>(out var video) || video == target
+            || JsonFields.Text(placeholder["file"], "placeholder.file") is not string file
+            || JsonFields.Integer(placeholder["revision"], "placeholder.revision") is not long revision
+            || PlaceholderRevision(db, library, video, file) != revision)
+            throw new ApiError(409, "stale_match", "The file name video changed. Review the match again.");
+        // Merge advances both revisions. The plan expects those increments when it checks the bindings.
+        VideoLifecycle.Merge(db, video, target, null);
+    }
 
     static async Task<byte[]> Download(PluginHost host, Uri url, CancellationToken cancel)
     {

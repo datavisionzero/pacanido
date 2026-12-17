@@ -98,7 +98,10 @@ static class Access
         using var tx = db.BeginTransaction();
         // Parallel guesses all passed the first check; only the first to record its failure counts.
         Throttle(db, key);
-        if (row == null || result == PasswordVerificationResult.Failed)
+        // Password verification runs outside the transaction. A concurrent reset or deactivation wins.
+        if (row == null || result == PasswordVerificationResult.Failed ||
+            db.Rows("SELECT 1 FROM users WHERE id=$id AND active AND name=$name AND password=$hash",
+                ("id", row["id"]), ("name", name), ("hash", row["password"])).Count == 0)
         {
             Failed(db, key);
             tx.Commit();

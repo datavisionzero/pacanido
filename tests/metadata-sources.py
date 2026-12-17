@@ -464,6 +464,9 @@ def check_versions(directory):
                 value = item["hashes"]["oshash"]
                 asked.append(value)
                 match = sample["lookup"](sample["fixture"]["hashes"])
+                # Make the first late import fail after planning the merge.
+                if value == second and asked.count(second) == 2:
+                    match["document"]["video"] = dict(match["document"]["video"], publishedOn="invalid")
                 # Both files are versions of the one source video.
                 match["document"]["versions"] = [{"hashes": {"oshash": value}}]
                 results.append({"id": item["id"], "status": "match", "match": match} if value in known
@@ -524,8 +527,13 @@ def check_versions(directory):
             rows("UPDATE pluginMatches SET at=at-8*86400 WHERE state='none'")
             call(settings, "PATCH", {"recheckDays": 7})
             # The old answer is forgotten first, so the file has none for a moment.
+            wait(lambda: answers().get(second) == "failed")
+            assert rows("SELECT video FROM files WHERE oshash=?", second) == [(placeholder,)]
+            assert rows("SELECT subject,favorite FROM feedback") == [(placeholder, 1)]
+            assert rows("SELECT count(*) FROM videos") == [(2,)]
+            call(settings + "/recheck", "POST")
             wait(lambda: answers().get(second) == "applied")
-            assert asked.count(second) == 2 and asked.count(first) == 1, asked
+            assert asked.count(second) == 3 and asked.count(first) == 1, asked
             assert rows("SELECT id,title FROM videos") == [(video, "Signal study")]
             assert rows("SELECT DISTINCT video FROM files") == [(video,)]
             assert rows("SELECT remoteId,video FROM sourceLinks WHERE kind='videos'") == [("signal", video)]

@@ -56,7 +56,7 @@ static class PublicContract
             options.AddDocumentTransformer((doc, _, _) =>
             {
                 doc.Info.Title = "pacanido metadata and media API";
-                doc.Info.Version = "2.0.0";
+                doc.Info.Version = "2.0.1";
                 doc.Components ??= new OpenApiComponents();
                 doc.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
@@ -179,7 +179,7 @@ static class PublicContract
                     // Ownership: every video belongs to one plugin or API key. Others change it only with a takeover;
                     // a locked video changes only when the request states the lock.
                     const string ownership = " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).";
-                    if (path.StartsWith("/api/provider/libraries/{library}/videos/{id}") || path.StartsWith("/api/provider/libraries/{library}/videos/{video}"))
+                    if (path == "/api/provider/libraries/{library}/files/{id}/removal" || path.StartsWith("/api/provider/libraries/{library}/videos/{id}") || path.StartsWith("/api/provider/libraries/{library}/videos/{video}"))
                         foreach (var (method, operation) in item.Operations!)
                         {
                             if (method == HttpMethod.Get) continue;
@@ -191,6 +191,8 @@ static class PublicContract
                                 operation.Parameters.Add(new OpenApiParameter { Name = "locked", In = ParameterLocation.Query, Description = "true keeps or sets the lock, false removes it. Required to change a locked video.", Schema = new OpenApiSchema { Type = JsonSchemaType.Boolean } });
                             }
                         }
+                    if (path == "/api/provider/libraries/{library}/files/{id}/removal")
+                        item.Operations![HttpMethod.Delete].Description = "Remove a confirmed missing version with its file ETag. An assigned version requires its video's owner. Supply locked=true to retain a lock or locked=false to remove it. The video survives and its revision advances.";
                     if (path == "/api/provider/libraries/{library}/videos/{id}" && item.Operations!.TryGetValue(HttpMethod.Patch, out var patch))
                         patch.Description = "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock." + ownership;
                     if (path == "/api/provider/libraries/{library}/imports" && item.Operations!.TryGetValue(HttpMethod.Post, out var import))
