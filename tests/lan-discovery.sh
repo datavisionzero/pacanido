@@ -2,7 +2,7 @@
 # Browse from a second container on an isolated multicast network. The advertiser detects the
 # server's address from the default route, as it does in the host network of a NAS.
 set -eu
-image=${1:-pacanido:0.3.0}
+image=${1:-pacanido:0.4.0}
 network=$(docker network create "pacanido-discovery-$$")
 server=
 publisher=

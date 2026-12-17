@@ -1,5 +1,11 @@
 # Release acceptance
 
+## Pacanido Server 0.4.0
+
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.0) links the Test and Package release runs. Back up the entire stopped data volume before upgrading from schema 23 to 25. Rollback requires the previous image and the matching pre-upgrade data.
+
+The [joint verification record](tests/joint/evidence.md) covers profile confirmation, alias editing and search, linked records, publication and conflicts, studio artwork and Read-key archive checks. It distinguishes native Mac and Chromium interaction from client and API checks, including the corrected studio batch workflow and the limits of automation.
+
 ## Pacanido Server 0.3.0
 
 The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.3.0) links the Test and Package release runs. [Automatic match observations](contracts/editor-sources.md#automatic-match-observations) start disabled. Schema 23 adds per-connection library grants, a delivery queue and receipts. Back up the stopped data volume before upgrading.
