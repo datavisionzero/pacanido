@@ -27,7 +27,7 @@ For protected access, restart the service with `METADATA_SOURCE_KEY` set in its 
 
 ## Connect pacanido
 
-When pacanido runs directly on the same host, keep the example above running. For the [default Compose installation](../../README.md#install-the-pilot-candidate), loopback belongs to the pacanido container. Run the example in its network namespace instead, with the two required directories mounted read-only.
+When pacanido runs directly on the same host, keep the example above running. For the [default Compose installation](../../README.md#install-pacanido), loopback belongs to the pacanido container. Run the example in its network namespace instead, with the two required directories mounted read-only.
 
 ```sh
 docker run --rm --network "container:$(docker compose ps -q pacanido)" \

@@ -536,9 +536,7 @@ Administrators browse and correct the catalog in the web app (see "Editing in th
 
 ## Open formats and developer tools
 
-At pilot launch, the project will publish the OpenAPI specification and SDKs for Swift, TypeScript, .NET, and Kotlin.
-
-Both APIs launch at v1. Until the 1.0 release, v1 can still change incompatibly; the release candidates do not fix it. Optional fields may be added within a major version. Removing fields or changing their meanings requires a new major version. Each SDK declares the API major version it supports. The portable JSON format has an independent schema version.
+The [0.1.x compatibility policy](README.md#updates-and-compatibility) covers public media and provider operations, plugins and data upgrades within the stable series. The [SDK table](sdk/README.md) identifies the tested HTTP contract, portable JSON schema and Swift, TypeScript, .NET and Kotlin packages. The metadata source protocol remains an independently versioned draft.
 
 ### Pilot client API
 

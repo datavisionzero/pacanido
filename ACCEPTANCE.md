@@ -1,6 +1,17 @@
-# Pilot acceptance record
+# Release acceptance
 
-For current release commands and the nightly test schedule, see [Builds and tests](README.md#builds-and-tests). The entries below describe the checks run for each candidate at the time.
+## Pacanido Server 0.1.0
+
+The [release notes and final test report](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0) identify the exact GitHub Actions runs for this release. See [Builds and tests](README.md#builds-and-tests) and the [SDK compatibility table](sdk/README.md).
+
+- **Test** checks .NET, schema migration with disposable data, discovery, metadata source conformance and integration, OpenAPI and the editor. Regression tests cover returning files, missing-file removal with ownership and locks, playback revocation after release, and rollback of a failed source match before a successful retry.
+- **Package release** exports both Linux images. Each Linux x86-64 acceptance job verifies the archive checksums and commit label before running integration, Chromium or all eight SDK examples. The restore scenario uses a fresh test volume. ARM64 smoke tests check runtime discovery, FFprobe and administrator creation.
+- **Local review.** On macOS ARM64 all 230 .NET tests passed. A synthetic SQLite library with 50,000 videos, 50,000 files and 100,000 viewing intervals exercised pagination, search, ordering by play count and both watched filters. Three reads of the first 100 videos took 7–14 ms each after the query change. Managed allocations for the watched-only query fell from about 70 MiB to about 3 MiB. These are local query measurements, excluding HTTP and media I/O.
+- **Scope.** No upgrade rehearsal on an existing installation, full ARM64 acceptance run, vendor NAS certification or Android emulator run is claimed.
+
+## Earlier pilot candidates
+
+The following entries describe the checks run for each candidate at the time.
 
 Candidate **0.1.0-rc.1**, Linux x86-64, 30 November 2026. Acceptance uses a fresh SQLite database, read-only media and the public HTTP interfaces. The sample contains H.264/AAC in MP4 and VP9/Opus in WebM so a browser can choose a version it decodes.
 

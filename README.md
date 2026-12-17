@@ -1,14 +1,14 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido Server" width="320"></h1>
 
-A self-hosted video catalog and Direct Play server. The 0.1.0-rc.30 pilot candidate includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See [the product vision](VISION.md) for the full pilot scope.
+A self-hosted video catalog and Direct Play server. Pacanido 0.1.0 includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See the [0.1.x compatibility policy](#updates-and-compatibility) and [product vision](VISION.md).
 
 **Using a metadata service?** [Connect a source](#metadata-sources) to search its catalog, match files by hash or work offline.
 
 **Running a metadata service?** [Implement the Metadata Source API](contracts/metadata-source-v1.md) to make your catalog available to pacanido users. You can start with two HTTP endpoints.
 
-## Install the pilot candidate
+## Install Pacanido
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0-rc.30) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
+The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.1.0) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
 
 ```sh
 docker compose up -d
@@ -21,7 +21,7 @@ The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. Se
 To build the image locally from the repository root:
 
 ```sh
-docker build -t ghcr.io/datavisionzero/pacanido:0.1.0-rc.30 .
+docker build -t ghcr.io/datavisionzero/pacanido:0.1.0 .
 docker compose up -d
 ```
 
@@ -37,7 +37,7 @@ The server writes only to its data folder (`/data`) and reads the media folder (
 
 By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
 
-If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0-rc.30 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.1.0 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
 
 ### Connect Android TV over HTTP on your LAN
 
@@ -65,12 +65,12 @@ python3 examples/provider.py http://localhost:8080 LIBRARY_UUID
 
 The example registers its profile, waits for the scanner's 60-second stability check, looks up both OSHashes, creates the video, assigns both files and uploads a preview. Open **Open library player**, sign in as the viewer, select a version and play it. Pause and open the same version in another signed-in browser to resume.
 
-The original sample clips, artwork, subtitles and sidecar are freely redistributable under the repository's MIT license. [The sample manifest](samples/manifest.json) lists sizes and SHA-256 values, with OSHash for both clips. The candidate image includes FFmpeg and FFprobe. After installation the running server and browser use local assets.
+The original sample clips, artwork, subtitles and sidecar are freely redistributable under the repository's MIT license. [The sample manifest](samples/manifest.json) lists sizes and SHA-256 values, with OSHash for both clips. The server image includes FFmpeg and FFprobe. After installation the running server and browser use local assets.
 
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.1.0-rc.30 .
+docker build -t pacanido:0.1.0 .
 sh tests/docker-playback.sh
 ```
 
@@ -97,6 +97,17 @@ Open **/player.html** and sign in with a viewer account. Select a library in the
 Select **Catalog** in the administration console, then **All files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.
 
 **Clean up missing files** previews obsolete database entries before asking for confirmation. Cleanup only removes confirmed-missing, unassigned entries without protected references or playback data. Unavailable folders and scans in progress block their entries from cleanup. If the candidates change, refresh the preview before confirming. Source files on the media share are never deleted. This is a manual operation; updating the server does not run cleanup.
+
+## Updates and compatibility
+
+The first stable server series is **0.1.x**. Patch releases in this series fix bugs and security issues. Larger features go into the next minor series.
+
+- **Data.** You can upgrade directly from any stable 0.1.x version to a later 0.1.x version. The server migrates the database at startup. Downgrades require a backup from before the update.
+- **Media and provider APIs.** Clients written against the [public HTTP contract](contracts/openapi-v1.json) shipped with the first stable version of this series continue to work throughout 0.1.x. Existing operations, required inputs and field meanings stay compatible. Clients should ignore additional optional response fields. The [sidecar schema](contracts/sidecar-v1.schema.json) remains at version 1.
+- **Plugins.** Plugins built against the documented [plugin API](PLUGINS.md) supported by 0.1.0 remain compatible throughout 0.1.x. Plugin-specific requirements still apply.
+- **Separate interfaces.** The [Metadata Source API](contracts/metadata-source-v1.md#compatibility-and-releases) remains a draft. The [editor contract](contracts/editor.md) and [SDKs](sdk/README.md) have their own versions. Internal administration routes outside the editor contract can change. Check the release notes before changing minor series.
+
+To update Compose, [back up the stopped data volume](#backup-and-restore), change both server and discovery image tags to the same exact version, then run `docker compose pull` and `docker compose up -d`. Preserve the existing volume and media paths. To roll back, stop the new server, restore the complete backup and start the previous image.
 
 ## Backup and restore
 
@@ -191,7 +202,7 @@ For a complete LAN HTTPS configuration, use [the Caddy guide](deploy/caddy/READM
 
 Use the [pacanido Server wordmark](design/bildfenster/pacanido.svg) on dark backgrounds. The gold “Server” distinguishes it from the Android and TV apps. For square icons and compact navigation, use the [shared play mark](design/bildfenster/bildfenster.svg) on its own.
 
-NAS templates and app catalogs refer to the square icon at `https://raw.githubusercontent.com/datavisionzero/pacanido/main/design/bildfenster/bildfenster-512.png` and to the templates in [`deploy/unraid`](deploy/unraid). Keep these paths stable. Release images carry OCI labels with title, description, source, license, version and commit. Publishing a release also moves `next` to it, and from 0.1.0 a stable release moves its minor line (for example `0.1`) and `latest`.
+NAS templates and app catalogs refer to the square icon at `https://raw.githubusercontent.com/datavisionzero/pacanido/main/design/bildfenster/bildfenster-512.png` and to the templates in [`deploy/unraid`](deploy/unraid). Keep these paths stable. Release images carry OCI labels with title, description, source, license, version and commit. Stable releases update the minor tag (for example `0.1`) and `latest`. Only prereleases move `next`. See [image tags](docs/nas.md#image-tags).
 
 ## Builds and tests
 
@@ -202,18 +213,18 @@ NAS templates and app catalogs refer to the square icon at `https://raw.githubus
 | Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel, then runs the integration, browser and SDK suites against the packaged AMD64 image. Use both artifacts from the same successful run. |
 | Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
 
-For a candidate that needs a full check, run **Nightly acceptance** on its tag. The [pilot acceptance record](ACCEPTANCE.md) describes the scenarios tested for earlier candidates. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
+Publish only after **Test** passes on the release commit and **Package release** passes on its tag. The [acceptance record](ACCEPTANCE.md) describes the checks and links to the results. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
 
 When the Metadata Source API changes, include the protocol version, new capabilities and any migration steps in the GitHub release notes. Link to the [protocol release notes](contracts/metadata-source-v1.md#protocol-release-notes) at the release tag so service authors can check the matching specification.
 
-## Package a candidate locally
+## Package a release locally
 
 On an x86-64 Linux host with Docker, .NET 10, Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares both live OpenAPI documents with the contracts. It writes the image archive, developer kit, plugin packages, API documents and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 
-Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.1.0-rc.30 ghcr.io/datavisionzero/pacanido:0.1.0-rc.30` so that Compose starts it with `docker compose up -d` instead of downloading it.
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.1.0 ghcr.io/datavisionzero/pacanido:0.1.0` so that Compose starts it with `docker compose up -d` instead of downloading it.
 
-Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The pilot acceptance environment is x86-64.
+Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The full acceptance suite runs on Linux x86-64. ARM64 packaging checks the .NET runtime, FFprobe and first administrator creation.
 
 Password screening runs locally. The embedded SHA-256 denylist contains entries at least 15 characters long from the [NCSC common breached password list distributed by SecLists](https://github.com/danielmiessler/SecLists/blob/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt). Its coverage is limited to that corpus.
