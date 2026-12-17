@@ -42,38 +42,70 @@ static class History
         if (feedback?["watched"] is long w && w != 0) return true;
         var versions = db.Rows("""
             SELECT f.id,i.startMs,i.endMs,json_extract(f.analysis,'$.durationMs') AS duration
-            FROM intervals i JOIN files f ON f.id=i.file WHERE f.video=$video AND i.user=$user AND i.actionAt>$after
+            FROM files f CROSS JOIN intervals i ON f.id=i.file WHERE f.video=$video AND i.user=$user AND i.actionAt>$after
             ORDER BY f.id,i.startMs
             """, ("video", video), ("user", user), ("after", feedback?["watchedAt"] ?? 0));
         return versions.GroupBy(r => r["id"]).Any(Covered);
     }
     // Intervals of one file version, ordered by start: watched once they cover 90% of its duration.
+    struct Coverage
+    {
+        long end, total;
+        public void Add(long start, long next)
+        {
+            total += Math.Max(0, next - Math.Max(end, start));
+            end = Math.Max(end, next);
+        }
+        public readonly bool Watched(long duration) => duration > 0 && total >= duration * .9;
+    }
     static bool Covered(IEnumerable<Dictionary<string, object?>> intervals)
     {
-        long end = 0, coverage = 0;
-        object? length = null;
+        var coverage = new Coverage();
+        long duration = 0;
         foreach (var r in intervals)
         {
-            long next = (long)r["endMs"]!, start = (long)r["startMs"]!;
-            coverage += Math.Max(0, next - Math.Max(end, start));
-            end = Math.Max(end, next);
-            length = r["duration"];
+            coverage.Add((long)r["startMs"]!, (long)r["endMs"]!);
+            duration = r["duration"] as long? ?? 0;
         }
-        return length is long duration && duration > 0 && coverage >= duration * .9;
+        return coverage.Watched(duration);
     }
     // Same rule as Watched, evaluated for every video of a library at once.
     public static HashSet<string> WatchedVideos(SqliteConnection db, string user, string library)
     {
         var watched = db.Rows("SELECT b.subject FROM feedback b JOIN videos v ON v.id=b.subject WHERE b.user=$user AND v.library=$lib AND b.watched",
             ("user", user), ("lib", library)).Select(r => (string)r["subject"]!).ToHashSet();
-        var played = db.Rows("""
-            SELECT f.video,f.id,i.startMs,i.endMs,json_extract(f.analysis,'$.durationMs') AS duration
+        // A long history can contain millions of intervals. Keep only the running
+        // coverage of the current file, never a dictionary for every interval.
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT f.rowid,f.video,i.startMs,i.endMs,json_extract(f.analysis,'$.durationMs')
             FROM intervals i JOIN files f ON f.id=i.file JOIN videos v ON v.id=f.video
             LEFT JOIN feedback b ON b.user=i.user AND b.subject=v.id
-            WHERE v.library=$lib AND i.user=$user AND i.actionAt>coalesce(b.watchedAt,0) ORDER BY f.id,i.startMs
-            """, ("user", user), ("lib", library));
-        foreach (var version in played.GroupBy(r => r["id"]))
-            if (Covered(version)) watched.Add((string)version.First()["video"]!);
+            WHERE v.library=$lib AND i.user=$user AND i.actionAt>coalesce(b.watchedAt,0) ORDER BY f.rowid,i.startMs
+            """;
+        command.Parameters.AddWithValue("$user", user);
+        command.Parameters.AddWithValue("$lib", library);
+        using var reader = command.ExecuteReader();
+        long? file = null;
+        long duration = 0;
+        var coverage = new Coverage();
+        while (reader.Read())
+        {
+            var next = reader.GetInt64(0);
+            if (file != next)
+            {
+                file = next;
+                coverage = new Coverage();
+                duration = reader.GetValue(4) is long length ? length : 0;
+            }
+            if (duration <= 0) continue;
+            coverage.Add(reader.GetInt64(2), reader.GetInt64(3));
+            if (coverage.Watched(duration))
+            {
+                watched.Add(reader.GetString(1));
+                duration = 0;
+            }
+        }
         return watched;
     }
     public static void Map(WebApplication app, Database store)
@@ -146,7 +178,7 @@ static class History
             var feedback = db.Rows("SELECT * FROM feedback WHERE user=$user AND subject=$id", ("user", user), ("id", id)).FirstOrDefault();
             var stats = video ? db.Rows("""
                 SELECT coalesce(sum(duration),0) AS totalViewingMs,count(CASE WHEN duration>10000 THEN 1 END) AS playCount FROM
-                (SELECT sum(i.endMs-i.startMs) AS duration FROM intervals i JOIN files f ON i.file=f.id WHERE i.user=$user AND f.video=$id GROUP BY i.session)
+                (SELECT sum(i.endMs-i.startMs) AS duration FROM files f CROSS JOIN intervals i ON i.file=f.id WHERE i.user=$user AND f.video=$id GROUP BY i.session)
                 """, ("user", user), ("id", id))[0] : null;
             var result = new FeedbackView(feedback?["favorite"] is long f && f != 0, (string?)feedback?["reaction"], (long?)feedback?["rating"],
                 video ? Watched(db, user, id, feedback) : (bool?)null, (long?)stats?["playCount"], (long?)stats?["totalViewingMs"]);

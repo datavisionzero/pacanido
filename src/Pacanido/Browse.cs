@@ -4,9 +4,10 @@ using System.Text.Json;
 
 static class Browse
 {
-    // Both video listings and studio totals use the viewer's qualifying playback sessions.
+    // SQLite can otherwise scan the viewer's entire history once per video. CROSS JOIN
+    // starts with that video's files and probes the (user,file) indexes for each one.
     internal const string VideoPlayCount = """
-        (SELECT count(*) FROM (SELECT i.session FROM intervals i JOIN files f ON i.file=f.id
+        (SELECT count(*) FROM (SELECT i.session FROM files f CROSS JOIN intervals i ON i.file=f.id
         WHERE i.user=$user AND f.video=v.id GROUP BY i.session HAVING sum(i.endMs-i.startMs)>10000))
         """;
 
@@ -91,7 +92,7 @@ static class Browse
         [
             ("coverImageId", "coalesce((SELECT preview FROM covers WHERE video=v.id),(SELECT id FROM previews WHERE video=v.id ORDER BY origin='uploaded' DESC,rowid LIMIT 1))"),
             ("availableVersions", "(SELECT count(*) FROM files f JOIN folders d ON f.folder=d.id WHERE f.video=v.id AND d.reachable AND NOT f.missing AND f.analysis IS NOT NULL)"),
-            ("lastPlayback", "(SELECT max(actionAt) FROM progress p JOIN files f ON f.id=p.file WHERE p.user=$user AND f.video=v.id)"),
+            ("lastPlayback", "(SELECT max(actionAt) FROM files f CROSS JOIN progress p ON f.id=p.file WHERE p.user=$user AND f.video=v.id)"),
             ("playCount", VideoPlayCount),
             ("releaseYear", "CAST(substr(json_extract(v.data,'$.publishedOn'),1,4) AS INTEGER)"),
             ("metadata", "v.data"),

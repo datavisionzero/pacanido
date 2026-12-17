@@ -315,6 +315,15 @@ public class WatchedTests
         Video("theirs"); Played("theirs", 0, 1000, user: "other");
         Video("elsewhere", "lib2"); Played("elsewhere", 0, 1000);
         Video("untouched");
+        // Partial coverage of different versions must not add up, even on adjacent rows.
+        Video("split"); Played("split", 0, 500);
+        db.Run("""
+            INSERT INTO files(id,folder,rel,size,modified,observed,video,analysis)
+                VALUES('extra','d','extra.mp4',1,1,1,'split','{"durationMs":1000}');
+            INSERT INTO intervals VALUES('u','extra','another',500,1000,10);
+            """);
+        Video("unknown"); Played("unknown", 0, 1000);
+        db.Run("UPDATE files SET analysis=NULL WHERE video='unknown'");
 
         var all = History.WatchedVideos(db, "u", "lib");
         Assert.Equal(new[] { "again", "complete", "flagged" }, all.Order());
