@@ -699,6 +699,8 @@ def check_versions(directory):
             assert placeholder and placeholder != video
             # An applied match remembers its source video without the administrator's help.
             assert rows("SELECT remoteId,video,sourceName FROM sourceLinks WHERE kind='videos'") == [("signal", video, "Signal archive")]
+            embedded = rows("SELECT kind,remoteId,record FROM sourceLinks WHERE kind<>'videos' ORDER BY kind")
+            assert [(kind, key) for kind, key, _ in embedded] == [("people", "p1"), ("studios", "s1")]
             assert call(f"/admin/libraries/{library}/references/links/videos/{video}")[0]["remoteId"] == "signal"
             rows("INSERT INTO feedback(user,subject,favorite,favoriteAt) SELECT id,?,1,1 FROM users", placeholder)
 
@@ -728,6 +730,7 @@ def check_versions(directory):
             assert rows("SELECT id,title FROM videos") == [(video, "Signal study")]
             assert rows("SELECT DISTINCT video FROM files") == [(video,)]
             assert rows("SELECT remoteId,video FROM sourceLinks WHERE kind='videos'") == [("signal", video)]
+            assert rows("SELECT kind,remoteId,record FROM sourceLinks WHERE kind<>'videos' ORDER BY kind") == embedded
             assert rows("SELECT subject,favorite FROM feedback") == [(video, 1)]
             assert rows("SELECT count(*) FROM records") == [(2,)]
         finally:

@@ -372,11 +372,29 @@ static class Sidecars
             if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
             if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
             if (sourcePlugin != null)
+            {
+                // A later version of this video must identify its people and
+                // studios by stable source IDs. Only remember newly created
+                // records from advertised collections. Never infer a binding to
+                // an existing record or opt a library into additional share reads.
+                if (!Metashare.Active(db, library))
+                {
+                    var source = db.Rows("""
+                        SELECT s.connection,coalesce(p.name,p.id) AS name FROM metadataSources s
+                        JOIN plugins p ON p.id=s.plugin WHERE p.id=$plugin
+                        """, ("plugin", sourcePlugin)).Single();
+                    var capabilities = System.Text.Json.JsonSerializer.Deserialize<MetadataSource>((string)source["connection"]!)!.Capabilities;
+                    foreach (var (local, kind) in kinds)
+                        if (kind is "people" or "studios" && bindings[local] == null && MetadataSource.Identifier(local)
+                            && (capabilities.CanSync(kind) || capabilities.HasCatalog && capabilities.Collections?.Contains(kind) == true))
+                            SourceLinks.Insert(db, library, sourcePlugin, (string)source["name"]!, kind, local, mapping[local]);
+                }
                 db.Run("""
                     DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
                     INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
                     SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
                     """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
+            }
             tx.Commit();
             copies.Kept = true;
             foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);
