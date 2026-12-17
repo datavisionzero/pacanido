@@ -9,7 +9,7 @@ using Microsoft.Data.Sqlite;
 static class Profiles
 {
     public const string Standard = "org.pacanido.standard";
-    const long MaxFileSize = 1024 * 1024;
+    internal const long MaxFileSize = 1024 * 1024;
     /// <summary>The largest publisher revision: integers up to 2^53-1 survive every JSON client unchanged.</summary>
     public const long MaxPublisherRevision = 9007199254740991;
     static readonly Regex IdPattern = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", RegexOptions.CultureInvariant);
@@ -111,7 +111,7 @@ static class Profiles
     /// publisher revision is the number the profile's publisher gave the file; it never goes backwards, and one
     /// publisher revision always names the same definition. Name and description may change freely.
     /// </remarks>
-    public static bool Register(SqliteConnection db, ProfileFile file, string source, string? origin)
+    public static bool Register(SqliteConnection db, ProfileFile file, string source, string? origin, bool reviewed = false)
     {
         var row = db.Rows("SELECT * FROM profiles WHERE id=$id", ("id", file.Id)).FirstOrDefault();
         var definition = file.Definition.ToJsonString();
@@ -146,6 +146,8 @@ static class Profiles
         CheckDefinition(file.Definition, previous);
         var publisher = file.PublisherRevision ?? installed;
         var changed = !sameDefinition || publisher != installed;
+        if (changed && !reviewed && db.Rows("SELECT 1 FROM metashare WHERE profile=$id", ("id", file.Id)).Count != 0)
+            throw new ApiError(409, "review_required", "Review this profile in the library's Metashare settings.");
         db.Run("""
             UPDATE profiles SET name=$name,description=$description,origin=coalesce($origin,origin),definition=$definition,publisherRevision=$publisher,
                 revision=revision+$step,updatedAt=$now WHERE id=$id
@@ -197,11 +199,13 @@ static class Profiles
     }
 
     /// <summary>Selects a library's profile, unless its records hold values that depend on the current one.</summary>
-    public static void Select(SqliteConnection db, string library, string profile, IEnumerable<LoadedPlugin>? plugins = null)
+    public static void Select(SqliteConnection db, string library, string profile, IEnumerable<LoadedPlugin>? plugins = null, bool reviewed = false)
     {
         var current = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault() ?? throw new ApiError(404, "unknown_library", "Library was not found.");
         if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
         if ((string?)current["profile"] == profile) return;
+        if (!reviewed && Metashare.Active(db, library))
+            throw new ApiError(409, "review_required", "Change this profile in the library's Metashare settings.");
         var enabled = db.Rows("SELECT plugin FROM libraryPlugins WHERE library=$lib", ("lib", library)).Select(r => (string)r["plugin"]!).ToHashSet();
         foreach (var plugin in plugins ?? [])
             if (enabled.Contains(plugin.Id) && !plugin.SupportsProfile(db, profile))

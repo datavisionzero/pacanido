@@ -16,10 +16,10 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'
+      - run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: dotnet test tests/Pacanido.Tests
       - run: python3 tests/migration.py
       - run: python3 tests/discovery-advertiser.py
-      - run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: python3 tests/metadata-sources.py
   image:
     runs-on: ubuntu-24.04

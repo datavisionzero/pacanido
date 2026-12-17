@@ -18,7 +18,7 @@ static class Editor
             return new
             {
                 contractVersion = "1.0.0", serverId = db.Rows("SELECT id FROM installation")[0]["id"],
-                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "rename", "addVersion", "deleteFile", "sourceLinks", "matchObservations" },
+                features = new[] { "catalog", "snapshot", "changes", "checkedBulk", "checkedAssignments", "idempotency", "impact", "merge", "move", "rename", "addVersion", "deleteFile", "sourceLinks", "matchObservations", "libraryMode", "metashareProfile", "metashareSync" },
                 limits = new
                 {
                     videos = 10000, records = 1000, fileOperations = FileOperations.Limit, reservationSeconds = FileOperations.Lifetime,
@@ -30,6 +30,7 @@ static class Editor
                     return new
                     {
                         id, name = l["name"], profile = AdminCatalog.Profile(db, id),
+                        mode = Metashare.Active(db, id) ? "metashare" : "personal",
                         scanning = folders[id].Any(f => f["activeScan"] != null),
                         folders = folders[id].Select(f => new
                         {

@@ -130,6 +130,7 @@ static class Sidecars
                 sourcePlugin = db.Rows("SELECT p.id FROM plugins p JOIN metadataSources s ON s.plugin=p.id WHERE p.provider=$owner", ("owner", owner)).FirstOrDefault()?["id"] as string;
                 if (sourcePlugin == null || !SourceMatching.From(library, sourcePlugin, plan).Current(db))
                     throw new ApiError(409, "stale_match", "This source match is out of date.");
+                Metashare.LinkContext(db, library, sourcePlugin);
             }
             var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
             if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
@@ -179,6 +180,16 @@ static class Sidecars
                 throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
             var videoLocal = Required(video, "id");
             var videoId = Resolve(videoLocal);
+            // A match can have waited for review or for artwork across a mode
+            // switch. Recheck inside the final import transaction, including
+            // manually accepted suggestions and updates to embedded people.
+            if (db.Rows("SELECT 1 FROM plugins WHERE provider=$owner", ("owner", owner)).Count != 0 &&
+                (plan["placeholder"] != null || bindings.Any(p => p.Key == videoLocal || (string?)p.Value?["action"] != "reuse")) &&
+                (Metashare.Active(db, library) || bindings.Any(p => db.Rows("""
+                    SELECT 1 FROM shareRecords WHERE library=$lib AND target=$id
+                    UNION ALL SELECT 1 FROM shareDecisions WHERE library=$lib AND target=$id
+                    """, ("lib", library), ("id", (string?)p.Value?["id"])).Count > 0)))
+                throw new ApiError(409, "review_required", "Resolve existing metadata through Metashare review.");
             if (sourcePlugin != null)
             {
                 // A manual binding can arrive while a match is staging artwork.

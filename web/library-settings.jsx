@@ -1,3 +1,4 @@
+import {LibraryMode} from './metashare.jsx';
 import {Button,Duration,Section,ask,onSubmit} from './actions.jsx';
 import {FolderPath,folderStatus} from './library.jsx';
 import React,{useState} from 'react';
@@ -59,6 +60,7 @@ export function GeneralSettings({api,run,lib}){
       </form>
       <dl className="facts library-id"><div><dt>Library ID</dt><dd><code>{lib.id}</code></dd></div></dl>
     </Section>
+    <LibraryMode key={lib.id} lib={lib} api={api} run={run}/>
     <Section danger title="Delete library" hint={'Removes the library and its '+lib.videoCount+' catalog videos. Original media files stay on disk.'}>
       <div><Button danger icon="trash" label="Delete library…" onClick={async()=>{
         if(await ask({title:'Delete '+lib.name+'?',body:'Removes the library with its '+lib.discovered+' files and '+lib.videoCount+' catalog videos. Original media files stay on disk.',confirm:'Delete library',danger:true}))

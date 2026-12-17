@@ -10,6 +10,10 @@ This requires a server-wide administrator. No provider takeover, viewer grant or
 
 Read `GET /admin/editor/libraries`. Check the server ID and contract major version. Use the advertised features and limits. Each library includes its profile, scan state and active folders with ID, server display path, generation, exclusions, reachability, scan state and last successful scan (nullable Unix seconds). Store Mac mount mappings locally by server, library and folder ID. Review changed generations before using the mount again. All paths below are relative to `/admin/libraries/{library}`.
 
+## Library mode and published changes
+
+Check `libraryMode`, `metashareProfile` and `metashareSync` before enabling contributions. Follow the [Metashare library contract](editor-metashare.md) for mode and profile preview, server synchronization, decisions and conflict resolution. Personal libraries keep ordinary editing and source tools.
+
 ## Match observation settings
 
 If `features` includes `matchObservations`, use [GET and PUT /references/{id}/match-observations](editor-sources.md#automatic-match-observations) with the selected library and connection. The server owns the key, file checks and delivery.

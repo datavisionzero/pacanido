@@ -132,7 +132,7 @@ static class AdminCatalog
         else
             db.Run("UPDATE videos SET revision=revision+1,title=$title,data=$data,locked=$locked WHERE id=$id",
                 ("id", video), ("title", (string?)fields["title"]), ("data", fields.ToJsonString()), ("locked", locked));
-        references.LinkVideo(video);
+        references.LinkVideo(video, creating);
         db.Run("DELETE FROM associations WHERE video=$id", ("id", video));
         foreach (var (record, role, sort) in links)
             db.Run("INSERT INTO associations(video,record,role,sortOrder) VALUES($video,$record,$role,$sort)", ("video", video), ("record", record), ("role", role), ("sort", sort));

@@ -21,6 +21,7 @@ sealed class SourceSelections(SqliteConnection db, string library)
 
     void Check(SourceReview.Ticket item)
     {
+        Metashare.LinkContext(db, library, item.Plugin);
         if (SourceReview.Binding(db, library, item.Plugin, item.Kind, item.RemoteId) != item.Linked) throw SourceReview.Stale();
     }
 
@@ -62,6 +63,7 @@ sealed class SourceSelections(SqliteConnection db, string library)
             if ((long)row["revision"]! != revision || item.Linked != null && item.Revision != revision) throw SourceReview.Stale();
             if (update.Count != 0)
             {
+                if (Metashare.Active(db, library)) throw new ApiError(409, "review_required", "Review the complete linked record in Metashare.");
                 var patch = new JsonObject();
                 foreach (var field in update)
                 {
@@ -99,8 +101,10 @@ sealed class SourceSelections(SqliteConnection db, string library)
         if ((videoTicket != null || resolved.Count != 0) && body["files"] != null) body["checked"] = true;
     }
 
-    public void LinkVideo(string video)
+    public void LinkVideo(string video, bool creating)
     {
+        if (!creating && videoTicket != null && Metashare.Active(db, library))
+            throw new ApiError(409, "review_required", "Use whole-record Metashare review for this video.");
         if (videoTicket != null) Link(videoTicket, video);
     }
 }

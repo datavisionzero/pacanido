@@ -1270,10 +1270,115 @@ def check_migration(directory, endpoint):
         assert state[target]["connection"]["restrictHash"] == "oshash"
 
 
+def check_metashare(directory):
+    """Run the actual hosted worker before and after a process restart, without editor polling."""
+    media = directory / "media"
+    media.mkdir()
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
+               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
+    database = directory / "data" / "pacanido.sqlite"
+    video, person = "exvideo000000001", "experson00000001"
+    revisions = {video: 1, person: 1}
+    calls = []
+    exports = []
+
+    class Share(Service):
+        def do_GET(self):
+            assert self.headers["Authorization"] == "Bearer " + keys["one"]
+            if self.path == "/api/v1/capabilities":
+                return self.reply({"name": "Share", "apiVersion": "1", "authentication": "bearer",
+                                   "profiles": ["*"], "capabilities": ["hashLookup"], "hashAlgorithms": ["oshash"]})
+            if self.path == "/api/contributions/v1/profile/export":
+                exports.append(self.path)
+                return self.reply({"id": "org.pacanido.standard", "name": "Standard", "definition": {"labels": {
+                    "videos.title": "Title", "videos.description": "Description", "videos.recordedOn": "Recorded",
+                    "videos.publishedOn": "Published", "videos.sourceUrl": "Source URL", "people.name": "Name",
+                    "people.birthDate": "Born", "studios.name": "Studio", "credits.Actor": "Cast", "credits.Director": "Director"
+                }}})
+            assert self.path == "/api/contributions/v1/capabilities"
+            fields = {"video": {"title": "Title", "description": "Description", "recordedOn": "Recorded",
+                                "publishedOn": "Published", "sourceUrl": "Source URL"},
+                      "person": {"name": "Name", "birthDate": "Born"}, "studio": {"name": "Studio"}}
+            types = [{"type": kind, "fields": [{"name": field, "label": label, "kind": "name"}
+                                               for field, label in fields.get(kind, {"name": None}).items()]}
+                     for kind in ("video", "person", "studio", "genre", "category", "source", "tag")]
+            self.reply({"apiVersion": "1", "contractVersion": "1.0.0-draft.2",
+                        "shareId": "524c867a-265a-48b0-8ff3-0cc8a6943fcb", "memberId": "1ce051a0-b777-4e50-a198-eeb0fcb1e78a",
+                        "rights": {"effectivePermissions": ["read"], "actions": [{"action": "read_records", "allowed": True}]},
+                        "profile": {"id": "org.pacanido.standard", "standard": True, "revision": None, "exportAvailable": True}, "recordTypes": types})
+
+        def do_POST(self):
+            calls.append(self.path)
+            assert self.headers["Authorization"] == "Bearer " + keys["one"]
+            assert self.path in ("/api/contributions/v1/records/batch", "/api/contributions/v1/records/changes")
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            results = []
+            for item in body["items"]:
+                changes = self.path.endswith("/changes")
+                key = item["id"] if changes else item
+                revision = revisions[key]
+                row = dict(id=key, currentId=key, revision=revision, changeToken=str(revision) * 43)
+                if changes:
+                    assert set(item) == {"id", "revision", "changeToken"}
+                    row.update(comparison="snapshot", status="unchanged" if item["changeToken"] == row["changeToken"] else "changed")
+                elif key == person:
+                    row.update(status="published", type="person", document={"name": "Anna" if revision == 1 else "Jane"})
+                else:
+                    doc = {"title": "Harbor"} if revision == 1 else {"title": "Bay", "credits": [{"personId": person, "role": "Actor"}]}
+                    row.update(status="published", type="video", document=doc, versions=[])
+                results.append(row)
+            self.reply({"items": results})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Share) as service, sqlite3.connect(database) as db:
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        endpoint = f"http://127.0.0.1:{service.server_port}/api/"
+        try:
+            with running(env) as call:
+                library = call("/admin/libraries", "POST", {"name": "Share", "folders": [str(media)]})["id"]
+                lib = f"/admin/libraries/{library}"
+                admin, = db.execute("SELECT id FROM users WHERE admin").fetchone()
+                call(lib + "/grants/user/" + admin, "PUT", {"enabled": True})
+                target = call(lib + "/videos", "POST", {"fields": {"title": "Harbor"}, "locked": False})["id"]
+                plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"], "libraries": []})["id"]
+                root = lib + "/metashare"
+                assert call(root)["mode"] == "personal"
+                config = dict(mode="metashare", plugin=plugin, endpoint=endpoint)
+                preview = call(root + "/preview", "POST", config)
+                assert preview["review"]["profileSource"] == "download" and len(exports) == 1
+                assert call(root)["mode"] == "personal"
+                config["confirmation"] = preview["confirmation"]
+                assert call(root, "PUT", config)["ready"] and len(exports) == 2
+                call(lib + "/references/" + plugin + "/links", "POST",
+                     {"links": [dict(kind="videos", remoteId=video, target=target, revision=1)]}, retry="publish")
+                wait(lambda: db.execute("SELECT 1 FROM shareRecords WHERE state='current'").fetchone())
+                revisions[video] += 1
+                # Advance only the test clock for this job. No manual sync endpoint.
+                db.execute("UPDATE metashare SET due=0")
+                db.commit()
+                media_root = f"/api/media/libraries/{library}"
+                def playback():
+                    return call(media_root + "/videos/" + target)
+                wait(lambda: playback()["title"] == "Bay")
+                who = playback()["associations"][0]["recordId"]
+            revisions[person] += 1
+            db.execute("UPDATE metashare SET due=0")
+            db.commit()
+            with running(env) as call:
+                wait(lambda: call(media_root + "/records/people/" + who)["name"] == "Jane")
+                assert playback()["title"] == "Bay"
+                assert len(exports) == 2
+                assert all(path.endswith(("/changes", "/batch")) for path in calls)
+        finally:
+            service.shutdown()
+
+
 with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Service) as service:
     threading.Thread(target=service.serve_forever, daemon=True).start()
     try:
         base_url = f"http://127.0.0.1:{service.server_port}"
+        with tempfile.TemporaryDirectory() as share_dir:
+            check_metashare(Path(share_dir).resolve())
         with tempfile.TemporaryDirectory() as published_dir:
             check_published_links(Path(published_dir).resolve())
         with tempfile.TemporaryDirectory() as gallery_dir:

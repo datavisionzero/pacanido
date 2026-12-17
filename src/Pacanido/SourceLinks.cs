@@ -159,24 +159,34 @@ static class SourceLinks
             var retry = new Editor.Retry(ctx, db, library, body, false);
             Grant grant;
             HashSet<Link> pending;
+            string? generation;
             using (var snapshot = db.BeginTransaction(deferred: true))
             {
                 if (retry.Replay() is { } saved) return saved;
                 grant = Connection(db, host, library, id);
+                generation = Metashare.LinkContext(db, library, id);
                 pending = links.Where(l => NeedsLink(db, library, grant.Plugin, l)).ToHashSet();
             }
-            if (pending.Count != 0)
+            if (pending.Count != 0 && generation != null)
+                await Metashare.VerifyLinks(db, host, library, generation, pending.Select(l => (l.Kind, l.RemoteId)).ToArray(), cancel);
+            else if (pending.Count != 0)
                 await Verify(host, grant, links.Where(l => l.Kind == "videos" || pending.Contains(l)).ToList(), cancel);
             cancel.ThrowIfCancellationRequested();
             using var tx = db.BeginTransaction();
             AdminCatalog.Authorize(ctx, db, library);
             if (retry.Replay() is { } concurrent) return concurrent;
-            if (grant != Connection(db, host, library, id)) throw SourceReview.Stale();
+            if (generation != Metashare.LinkContext(db, library, id) || grant != Connection(db, host, library, id)) throw SourceReview.Stale();
             foreach (var link in links)
                 if (NeedsLink(db, library, grant.Plugin, link) != pending.Contains(link)) throw SourceReview.Stale();
             foreach (var link in pending)
             {
                 Insert(db, library, id, grant.Name, link.Kind, link.RemoteId, link.Target);
+                if (generation != null)
+                    db.Run("""
+                        INSERT OR REPLACE INTO shareLinkProof VALUES($lib,$plugin,$kind,$target,$remote,$revision);
+                        UPDATE metashare SET due=0,cursor='' WHERE generation=$generation AND error IS NULL
+                        """, ("lib", library), ("plugin", id), ("kind", link.Kind), ("target", link.Target),
+                        ("remote", link.RemoteId), ("revision", link.Revision), ("generation", generation));
                 var table = link.Kind == "videos" ? "videos" : "records";
                 db.Run($"UPDATE {table} SET revision=revision+1 WHERE id=$target AND library=$lib",
                     ("target", link.Target), ("lib", library));

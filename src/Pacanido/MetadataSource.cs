@@ -38,7 +38,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
             throw new ApiError(400, "invalid_field", "Enter a valid API key without spaces.", "apiKey");
     }
 
-    public static async Task<MetadataSource> Discover(IHttpClientFactory factory, string? endpoint, string? key, CancellationToken cancel)
+    public static async Task<MetadataSource> Discover(IHttpClientFactory factory, string? endpoint, string? key, CancellationToken cancel, bool metashare = false)
     {
         if (endpoint is not { Length: > 0 and <= 2000 } || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
             || uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)
@@ -47,7 +47,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         if (key != null) CheckKey(key);
         uri = new Uri(uri.AbsoluteUri.TrimEnd('/') + "/");
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(uri, "v1/capabilities"));
-        var result = await Send(factory, request, key, 64 * 1024, cancel);
+        var result = await Send(factory, request, key, 64 * 1024, cancel, contribution: metashare);
         SourceCapabilities? info;
         try { info = result?.Deserialize<SourceCapabilities>(Json); }
         catch (JsonException) { throw Invalid("Invalid discovery document."); }
@@ -90,7 +90,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (contribution && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
-                throw new ApiError(400, "unsupported", "Match observations are unavailable.");
+                throw new ApiError(400, "unsupported", "The requested Metashare operation is unavailable.");
             if (single && response.StatusCode == HttpStatusCode.NotFound) return null;
             if (sync && response.StatusCode == HttpStatusCode.Gone)
                 throw new ApiError(410, "expired_cursor", "The catalog cursor expired.");

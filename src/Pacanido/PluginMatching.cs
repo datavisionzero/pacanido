@@ -260,6 +260,8 @@ static class PluginMatching
             if (target != null)
             {
                 var row = db.Rows("SELECT revision,locked FROM videos WHERE id=$id", ("id", target)).Single();
+                if (Metashare.Active(db, library))
+                    throw new MatchSuggestion("Review existing metadata and file assignments in the Metashare library.");
                 if (placeholder == null) Refuse(target, linked);
                 // The administrator's confirmation keeps a lock that the result does not state.
                 if ((long)row["locked"]! != 0 && locked == null) locked = true;

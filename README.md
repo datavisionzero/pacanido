@@ -186,6 +186,12 @@ Each link keeps the service identity and remote record ID through local changes 
 
 See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 
+### Library mode and Metashare synchronization
+
+New and upgraded libraries start in **Personal** mode. To follow published records, connect a Metashare API source with a separate server Read key. You can leave the library selection empty during connection setup. Open **Libraries → your library → Settings → Library mode**, select **Metashare** and the exact source, then preview and confirm. Preview downloads the published profile automatically when the share offers it. For older shares, supply the official pacanido JSON export for a new or revised custom profile. Review the publisher revision, existing values, affected libraries and any additional submission requirements before confirming.
+
+The server checks linked videos and shared records even while the Mac editor is closed. It downloads published changes and artwork after alignment, preserves local work and exposes differences for review. The editor owns submissions and the member key. Returning to Personal stops these checks and retains metadata and comparison history. Lookup and match observation settings remain independent. See the [editor integration and recovery guide](contracts/editor-metashare.md).
+
 ### Automatic match observations for Metashare
 
 This is off by default. Give the pacanido connection its own Metashare key with **Read** for lookup. To share file observations, grant that key **Confirm** as well. Keep the editor’s personal key in the editor.

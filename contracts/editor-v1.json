@@ -151,7 +151,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "Check for sourceLinks and matchObservations separately before using the optional references operations."
+                      "description": "Check libraryMode, metashareProfile and metashareSync together. Check sourceLinks and matchObservations separately."
                     },
                     "limits": {
                       "type": "object",
@@ -215,6 +215,13 @@
                             "items": {
                               "$ref": "#/components/schemas/Folder"
                             }
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "metashare"
+                            ]
                           }
                         },
                         "required": [
@@ -3388,6 +3395,328 @@
           }
         }
       }
+    },
+    "/admin/libraries/{library}/metashare": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read library mode, bound destination, profile and sync health",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "summary": "Commit a reviewed configuration with its confirmation",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareConfig"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/metashare/preview": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Check the destination, profile export and affected libraries without saving",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareReview"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareConfig"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/metashare/records": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Page linked records in this generation",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
+    "/admin/libraries/{library}/metashare/records/{kind}/{target}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "target",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read local, common and published versions",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/admin/libraries/{library}/metashare/records/{kind}/{target}/decision": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "target",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Record a private editor decision or hold by operation UUID",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareDecision"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/libraries/{library}/metashare/records/{kind}/{target}/resolve": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "library",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "kind",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "target",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Recheck and resolve a complete record",
+        "description": "Requires an administrator session. See contracts/editor-metashare.md for prerequisites, conditional fields, status transitions and recovery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareResolution"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3457,6 +3786,12 @@
           },
           "definition": {
             "type": "object"
+          },
+          "publisherRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4817,6 +5152,510 @@
           "results",
           "error",
           "retryAt"
+        ]
+      },
+      "ShareStatus": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "metashare"
+            ]
+          },
+          "plugin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shareId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serverMemberId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "recordTypes": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nextCheck": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "endpoint": {
+                  "type": "string"
+                },
+                "matchMode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "endpoint"
+              ]
+            }
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "state",
+                "count"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "profile",
+          "ready",
+          "sources",
+          "states"
+        ]
+      },
+      "ShareConfig": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "metashare"
+            ]
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "profileFile": {
+            "description": "Optional official export for older shares. Omit to use the published profile download when available. A supplied definition must agree with the live export.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publisherRevision": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "definition": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "definition"
+            ],
+            "additionalProperties": false
+          },
+          "confirmation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "ShareReview": {
+        "type": "object",
+        "properties": {
+          "review": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "personal",
+                  "metashare"
+                ]
+              },
+              "plugin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "shareId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "serverMemberId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "$ref": "#/components/schemas/Profile"
+              },
+              "profileSource": {
+                "type": "string",
+                "enum": ["download", "file", "installed"],
+                "description": "How the server obtained the profile for review."
+              },
+              "profileDescription": {
+                "type": ["string", "null"]
+              },
+              "after": {
+                "$ref": "#/components/schemas/Profile"
+              },
+              "impact": {
+                "type": "object"
+              },
+              "affected": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "recordTypes": {
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "addReferenceOnlyGrant": {
+                "type": "boolean"
+              },
+              "observationsUnchanged": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "mode",
+              "before",
+              "after",
+              "impact",
+              "affected"
+            ]
+          },
+          "confirmation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "review",
+          "confirmation"
+        ]
+      },
+      "ShareRecord": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "remoteId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "local": {
+            "type": "object"
+          },
+          "localBase": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "base": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "published": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "redirects": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "remoteId",
+          "version",
+          "state",
+          "local",
+          "localBase",
+          "base",
+          "published",
+          "decisions",
+          "redirects"
+        ]
+      },
+      "ShareDecision": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "string"
+          },
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shareId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ]
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "approvedRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remoteId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "memberId",
+          "shareId",
+          "operation",
+          "status",
+          "localRevision"
+        ],
+        "additionalProperties": false
+      },
+      "ShareResolution": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "changeToken": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "keepLocal",
+              "acceptPublished"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "generation",
+          "version",
+          "localRevision",
+          "action"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "changeToken"
+            ]
+          },
+          {
+            "required": [
+              "operation"
+            ]
+          }
+        ]
+      },
+      "SharePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cursor": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "remoteId": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "state": {
+                  "type": "string"
+                },
+                "localRevision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "baseRevision": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "publishedRevision": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "cursor",
+                "kind",
+                "target",
+                "remoteId",
+                "version",
+                "state",
+                "localRevision"
+              ]
+            }
+          },
+          "nextAfter": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextAfter"
         ]
       }
     },

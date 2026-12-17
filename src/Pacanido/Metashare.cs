@@ -1,0 +1,201 @@
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Row = System.Collections.Generic.Dictionary<string, object?>;
+
+static partial class Metashare
+{
+    // Absence means Personal. Pins and comparisons survive disabling a grant, removing
+    // a source or switching modes. A different connection never inherits this history.
+    internal static void Initialize(SqliteConnection db) => db.Run("""
+        CREATE TABLE IF NOT EXISTS sharePins(
+            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,share TEXT,endpoint TEXT,
+            PRIMARY KEY(library,plugin));
+        CREATE TABLE IF NOT EXISTS metashare(
+            library TEXT PRIMARY KEY REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,
+            share TEXT NOT NULL,member TEXT NOT NULL,endpoint TEXT NOT NULL,generation TEXT NOT NULL,
+            profile TEXT NOT NULL,revision INTEGER NOT NULL,rules TEXT NOT NULL,
+            cursor TEXT NOT NULL DEFAULT '',due INTEGER DEFAULT 0,checked INTEGER,error TEXT,attempts INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS shareRecords(
+            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
+            base TEXT,localBase TEXT,published TEXT,state TEXT NOT NULL,version INTEGER DEFAULT 1,held INTEGER DEFAULT 0,
+            PRIMARY KEY(library,plugin,kind,target));
+        CREATE INDEX IF NOT EXISTS sharePage ON sourceLinks(library,plugin,kind||'/'||remoteId);
+        CREATE TABLE IF NOT EXISTS shareLinkProof(
+            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
+            priorRevision INTEGER,PRIMARY KEY(library,plugin,kind,target,remote));
+        CREATE TABLE IF NOT EXISTS shareRedirects(
+            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,
+            previous TEXT,survivor TEXT,at INTEGER,PRIMARY KEY(library,plugin,kind,previous));
+        CREATE TABLE IF NOT EXISTS shareDecisions(
+            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,
+            member TEXT,operation TEXT,localRevision INTEGER,status TEXT,approvedRevision INTEGER,
+            PRIMARY KEY(library,plugin,kind,target,member,operation));
+        CREATE TRIGGER IF NOT EXISTS shareGrantRemoved AFTER DELETE ON libraryPlugins BEGIN
+            UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16))
+            WHERE library=OLD.library AND plugin=OLD.plugin;
+        END;
+        CREATE TRIGGER IF NOT EXISTS shareSourceDisabled AFTER UPDATE OF enabled ON plugins WHEN NOT NEW.enabled BEGIN
+            UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16)) WHERE plugin=NEW.id;
+        END;
+        """);
+
+    internal static bool Active(SqliteConnection db, string library) =>
+        db.Rows("SELECT 1 FROM metashare WHERE library=$lib", ("lib", library)).Count > 0;
+
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    static string Encode(object value) => JsonSerializer.Serialize(value, Json);
+    static JsonNode? Parse(object? value) => value is string json ? JsonNode.Parse(json) : null;
+    static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    static string Required(JsonObject o, string key) =>
+        Text(o[key]) is { Length: > 0 } s && s.Length <= (key == "endpoint" ? 2001 : 256) ? s : throw Invalid();
+    static ApiError Invalid() => new(400, "invalid_field", "Check the Metashare request fields.");
+    static ApiError Stale() => new(412, "stale_review", "Reload the library, record and review before continuing.");
+    static ApiError Changed() => new(409, "source_changed", "Check the source grant, address and share identity.");
+    static ApiError Profile(string field = "profile") => new(409, "profile_changed", "Review the share's current pacanido profile and official export.", field);
+    static ApiError Malformed() => new(502, "invalid_source", "Unexpected Metashare response.");
+    static void Only(JsonObject body, params string[] names)
+    {
+        if (body.Any(p => !names.Contains(p.Key))) throw Invalid();
+    }
+
+    static string Kind(string? type) => type switch
+    {
+        "person" => "people", "category" => "categories",
+        "studio" or "video" or "genre" or "source" or "tag" => type + "s",
+        _ => throw Malformed()
+    };
+
+    sealed record Grant(LoadedPlugin Plugin, string Key, string? MatchGeneration)
+    {
+        internal MetadataSource Source => Plugin.Source!;
+    }
+
+    static Grant Connection(SqliteConnection db, PluginHost host, string library, string plugin, string endpoint, bool setup = false)
+    {
+        var row = db.Rows("""
+            SELECT lp.matchGeneration,json_extract(p.settings,'$.apiKey') AS secret FROM plugins p
+            JOIN metadataSources s ON p.id=s.plugin LEFT JOIN libraryPlugins lp ON lp.library=$lib AND lp.plugin=p.id
+            WHERE p.enabled AND p.id=$id
+            """, ("lib", library), ("id", plugin)).FirstOrDefault();
+        if (row?["secret"] is not string key || !setup && row["matchGeneration"] == null ||
+            host.Find(plugin) is not { Loaded: true, Source: { } source } loaded ||
+            source.Endpoint.AbsoluteUri != endpoint || !source.Endpoint.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
+            source.Endpoint.Scheme != "https" && !source.Endpoint.IsLoopback || source.Capabilities.Authentication != "bearer")
+            throw Changed();
+        return new(loaded, key, (string?)row["matchGeneration"]);
+    }
+
+    sealed record Discovery(string Share, string Member, string Profile, long? Publisher, JsonArray Types, bool ExportAvailable)
+    {
+        internal void CheckFields(JsonObject published)
+        {
+            var type = Text(published["type"]);
+            var fields = Types.Single(t => Text(t!["type"]) == type)!["fields"]!.AsArray();
+            foreach (var (name, value) in published["document"]!.AsObject())
+            {
+                if (name.StartsWith("externalId") && string.IsNullOrWhiteSpace(Text(value))) throw Malformed();
+                if ((name.StartsWith("externalId") || name.StartsWith("custom") || name is "countryId" or "genderId" or "orientationId")
+                    && !fields.Any(f => Text(f!["name"]) == name)) throw Metashare.Profile(name);
+            }
+        }
+
+        // Share requirements affect proposals only.
+        internal JsonArray Semantics()
+        {
+            var copy = (JsonArray)Types.DeepClone();
+            foreach (var type in copy)
+                foreach (var f in type!["fields"]!.AsArray())
+                {
+                    f!.AsObject().Remove("required");
+                    f.AsObject().Remove("requiredBy");
+                }
+            return copy;
+        }
+    }
+
+    static async Task<Discovery> Discover(PluginHost host, Grant grant, CancellationToken cancel)
+    {
+        var d = await grant.Source.ShareRead(host.Http, grant.Key, null, null, cancel);
+        if (Text(d["apiVersion"]) != "1" || Text(d["contractVersion"]) != "1.0.0-draft.2" ||
+            !Guid.TryParse(Text(d["shareId"]), out var share) || !Guid.TryParse(Text(d["memberId"]), out var member) ||
+            d["rights"] is not JsonObject rights || rights["effectivePermissions"] is not JsonArray permissions ||
+            !permissions.Any(p => Text(p) == "read") || rights["actions"] is not JsonArray actions ||
+            actions.OfType<JsonObject>().Where(a => Text(a["action"]) == "read_records").ToArray() is not [var action] ||
+            !JsonNode.DeepEquals(action["allowed"], JsonValue.Create(true)))
+            throw new ApiError(409, "read_unavailable", "Verify draft 2 support and the server's Read permission.");
+        if (d["profile"] is not JsonObject profile || Text(profile["id"]) is not string id ||
+            d["recordTypes"] is not JsonArray { Count: 7 } types || types.Any(t => t is not JsonObject obj || obj["fields"] is not JsonArray { Count: > 0 }) ||
+            types.Select(t => Kind(Text(t!["type"]))).Distinct().Count() != 7) throw Malformed();
+        var standard = id == Profiles.Standard;
+        long? revision = profile["revision"] is JsonValue v && v.TryGetValue<long>(out var rev) && rev is > 0 and <= Profiles.MaxPublisherRevision ? rev : null;
+        if (!JsonNode.DeepEquals(profile["standard"], JsonValue.Create(standard)) ||
+            (standard ? profile["revision"] != null : revision == null)) throw Profile();
+        bool export = false;
+        if (profile.TryGetPropertyValue("exportAvailable", out var flag) &&
+            (flag is not JsonValue advertised || !advertised.TryGetValue(out export))) throw Malformed();
+        return new(share.ToString(), member.ToString(), id, revision, types, export);
+    }
+
+    static void VerifyDefinition(Discovery d, JsonObject definition)
+    {
+        var offered = new HashSet<string>();
+        foreach (var type in d.Types)
+        {
+            var kind = Kind(Text(type!["type"]));
+            foreach (var field in type["fields"]!.AsArray())
+            {
+                if (field is not JsonObject f || Text(f["name"]) is not string name) throw Malformed();
+                var key = kind + "." + name;
+                if (!offered.Add(key)) throw Malformed();
+                if (!JsonNode.DeepEquals(f["label"], definition["labels"]?[key]) ||
+                    !JsonNode.DeepEquals(f["system"], definition["externalIds"]?[key])) throw Profile(key);
+                var table = definition["codes"]?[key] as JsonObject;
+                if (f["codes"] is JsonArray codes)
+                {
+                    if (codes.Count != table?.Count) throw Profile(key);
+                    var seen = new HashSet<int>();
+                    foreach (var code in codes)
+                    {
+                        if (code is not JsonObject c || c["id"] is not JsonValue id || !id.TryGetValue<int>(out var number) ||
+                            !seen.Add(number) || table[number.ToString()] is not JsonObject entry ||
+                            !JsonNode.DeepEquals(c["meaning"], entry["meaning"]) ||
+                            !JsonNode.DeepEquals(c["deprecated"], entry["deprecated"] ?? JsonValue.Create(false))) throw Profile(key);
+                    }
+                }
+                else if (table != null || f["codes"] != null) throw Profile(key);
+                var fieldKind = Text(f["kind"]);
+                if (name.StartsWith("externalId") && (Text(f["system"]) == null || fieldKind != "externalId") ||
+                    name.StartsWith("customInteger") && fieldKind != (table == null ? "integer" : "code") ||
+                    name.StartsWith("customBoolean") && fieldKind != "boolean" ||
+                    name.StartsWith("customString") && fieldKind != "text" ||
+                    name is "countryId" or "genderId" or "orientationId" && fieldKind != "code" ||
+                    name.StartsWith("custom") && !name.StartsWith("customSocialUrl") && table == null && Text(f["label"]) == null ||
+                    (fieldKind == "code") != (table != null)) throw Profile(key);
+            }
+            if (!offered.Contains(kind + (kind == "videos" ? ".title" : ".name"))) throw Malformed();
+        }
+        foreach (var section in definition)
+            foreach (var item in section.Value!.AsObject())
+                if (!offered.Contains(item.Key) && !(section.Key == "labels" && item.Key is "credits.Actor" or "credits.Director"))
+                    throw Profile(item.Key);
+    }
+}
+
+sealed partial record MetadataSource
+{
+    internal async Task<JsonObject> ProfileExport(IHttpClientFactory factory, string key, CancellationToken cancel)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, "contributions/v1/profile/export"));
+        return await Send(factory, request, key, Profiles.MaxFileSize, cancel, contribution: true)
+            ?? throw Invalid("Missing profile export.");
+    }
+
+    internal async Task<JsonObject> ShareRead(IHttpClientFactory factory, string key, string? operation, object? items, CancellationToken cancel)
+    {
+        using var request = operation == null
+            ? new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, "contributions/v1/capabilities"))
+            : Post(new Uri(Endpoint, "contributions/v1/records/" + operation), new { items });
+        return await Send(factory, request, key, 8 * 1024 * 1024, cancel, contribution: true) ?? throw Invalid("Missing response.");
+    }
+}

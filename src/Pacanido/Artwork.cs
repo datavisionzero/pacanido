@@ -65,6 +65,28 @@ static class Artwork
         tx.Commit();
         foreach (var asset in expired) Delete((string)asset["id"]!);
     }
+    internal static async Task<(string Format, int Width, int Height)> Inspect(string path, CancellationToken cancel)
+    {
+        // Force an image demuxer so uploaded playlists cannot reference local media.
+        var signature = new byte[12];
+        using (var source = File.OpenRead(path))
+            if (source.Read(signature) != 12) throw new ApiError(415, "unsupported_image", "Unrecognized image.");
+        string format = ImageFormat(signature) ?? throw new ApiError(415, "unsupported_image", "Unrecognized image.");
+        if (format is "webp" or "png")
+        {
+            var bytes = await File.ReadAllBytesAsync(path, cancel);
+            if (IsAnimated(bytes, format)) throw new ApiError(415, "unsupported_image", "Upload a static image.");
+        }
+        var demuxer = Demuxer(format);
+        var output = await Tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-show_entries", "stream=width,height", "-of", "json", path], cancel);
+        using var json = JsonDocument.Parse(output);
+        var stream = json.RootElement.GetProperty("streams")[0];
+        int width = stream.GetProperty("width").GetInt32(), height = stream.GetProperty("height").GetInt32();
+        if (width <= 0 || height <= 0 || (long)width * height > 40000000) throw new ApiError(415, "invalid_dimensions", "Image dimensions exceed the supported range.");
+        await Tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer, "-i", path, "-frames:v", "1", "-f", "null", "-"], cancel);
+        return (format, width, height);
+    }
+
     public static void Map(WebApplication app, Database store)
     {
         var directory = Path.Combine(Server.DataDirectory, "assets");
@@ -89,23 +111,7 @@ static class Artwork
             {
                 await using (var file = new FileStream(path, FileMode.CreateNew))
                     await ctx.Request.Body.CopyToAsync(file, cancel);
-                // Force an image demuxer so uploaded playlists cannot reference local media.
-                var signature = new byte[12];
-                using (var source = File.OpenRead(path))
-                    if (source.Read(signature) != 12) throw new ApiError(415, "unsupported_image", "Unrecognized image.");
-                string format = ImageFormat(signature) ?? throw new ApiError(415, "unsupported_image", "Unrecognized image.");
-                if (format is "webp" or "png")
-                {
-                    var bytes = await File.ReadAllBytesAsync(path, cancel);
-                    if (IsAnimated(bytes, format)) throw new ApiError(415, "unsupported_image", "Upload a static image.");
-                }
-                var demuxer = Demuxer(format);
-                var output = await Tool("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-show_entries", "stream=width,height", "-of", "json", path], cancel);
-                using var json = JsonDocument.Parse(output);
-                var stream = json.RootElement.GetProperty("streams")[0];
-                int width = stream.GetProperty("width").GetInt32(), height = stream.GetProperty("height").GetInt32();
-                if (width <= 0 || height <= 0 || (long)width * height > 40000000) throw new ApiError(415, "invalid_dimensions", "Image dimensions exceed the supported range.");
-                await Tool("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer, "-i", path, "-frames:v", "1", "-f", "null", "-"], cancel);
+                var (format, width, height) = await Inspect(path, cancel);
                 using var tx = db.BeginTransaction();
                 var owner = Authorize();
                 var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400), ("locked", Ownership.LockParameter(ctx)) };

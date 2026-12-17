@@ -20,6 +20,11 @@ with tempfile.TemporaryDirectory() as temp:
         current=db.execute("PRAGMA user_version").fetchone()[0]
         server=db.execute("SELECT id FROM installation").fetchone()[0]
         db.execute("DROP TRIGGER sync_folder_state")
+        db.execute("DROP TRIGGER shareGrantRemoved")
+        db.execute("DROP TRIGGER shareSourceDisabled")
+        share_tables = ("sharePins", "metashare", "shareRecords", "shareLinkProof", "shareRedirects", "shareDecisions")
+        for table in share_tables:
+            db.execute(f"DROP TABLE {table}")
         for table in ("sourceLinks", "sourceHashes", "sourcePayloads", "sourceRecords", "sourceSync", "metadataSources"):
             db.execute(f"DROP TABLE {table}")
         db.execute("DROP TABLE editorPaths")
@@ -51,6 +56,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert {"matchMode", "matchGeneration"} <= {row[1] for row in db.execute("PRAGMA table_info(libraryPlugins)")}
         # Sources from before the timed recheck never ask again on their own.
         assert [row[4] for row in db.execute("PRAGMA table_info(plugins)") if row[1]=="recheckDays"] == ["0"]
+        assert all(not db.execute(f"SELECT * FROM {table}").fetchall() for table in share_tables)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))
         # Profiles from before publisher revisions keep their local revision and have none from a publisher.

@@ -52,6 +52,7 @@ builder.Services.AddHttpClient(MetadataSource.Client)
 builder.Services.AddSingleton<PluginHost>();
 builder.Services.AddHostedService<PluginRunner>();
 builder.Services.AddHostedService<SourceSync>();
+builder.Services.AddHostedService<MetashareWorker>();
 builder.Services.AddSingleton<MatchObservations>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MatchObservations>());
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
@@ -147,6 +148,7 @@ PluginAdmin.Map(app, store);
 SourceCache.Map(app, store);
 SourceReview.Map(app, store);
 MatchObservations.Map(app, store);
+Metashare.Map(app, store);
 Folders.Map(app, store);
 MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);

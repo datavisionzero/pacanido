@@ -2,6 +2,8 @@
 
 Use a pacanido administrator session. All paths below are relative to `/admin/libraries/{library}/references` unless they start with `/admin`. The [native editor contract](editor.md) includes connection discovery and source links. The web editor also supports [reviewing and importing fields](#review-source-metadata). The external service implements the [Metadata Source API](metadata-source-v1.md).
 
+For a [bound Metashare library](editor-metashare.md), new links on that connection are verified against published records in draft 2 batches. Other connections continue to use the metadata source checks below. Existing linked records and local edits in Metashare libraries are protected from ordinary replacement imports. Use whole-record review for differences.
+
 ## Automatic match observations
 
 Use this optional setting only for a Metashare connection identified by the administrator. The editor manages consent. Pacanido does the work without a running editor.

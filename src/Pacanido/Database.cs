@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 23;
+    public const int SchemaVersion = 24;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -286,6 +286,7 @@ sealed class Database
                         WHERE p.record=sourceRecords.id AND json_valid(p.payload)))
                 WHERE job IN (SELECT id FROM sourceSync WHERE collection='videos')
                 """);
+        Metashare.Initialize(db);
         Profiles.Seed(db);
         tx.Commit();
     }
