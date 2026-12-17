@@ -1,5 +1,7 @@
 # Pacanido editor API 1.0.0
 
+See [catalog additions](editor-catalog.md) for aliases, studio logos and availability. Omitted alias arrays survive replacement writes.
+
 Released with 0.1.0-rc.20. The [OpenAPI 3.1 contract](editor-v1.json) is also served at `/openapi/editor-v1.json`. [The integration test](../tests/editor.py) exercises the API with one administrator session across a restart. It runs with `sh tests/editor.sh IMAGE` on Linux with Docker, Python 3 and jsonschema.
 
 ## Connect
