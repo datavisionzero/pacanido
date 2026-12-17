@@ -7,7 +7,7 @@ import {Missing} from './catalog-video.jsx';
 
 /** Form state from a stored video, or from a file for a new one. */
 function formFrom(video,file,draft){
-  const fields=Object.fromEntries(schemas.videos.map(def=>[def.key,toInput(video?.fields[def.key])]));
+  const fields=Object.fromEntries(schemas.videos.map(def=>[def.key,def.type==='aliases'?video?.fields[def.key]||[]:toInput(video?.fields[def.key])]));
   const links=Object.fromEntries(linkKinds.map(kind=>[kind,[]])),credits=Object.fromEntries(roles.map(role=>[role,[]]));
   for(const a of video?.associations||[]){
     const entry={id:a.recordId,name:a.name,detail:a.parentName?a.parentName+' › '+a.name:undefined};
@@ -146,8 +146,8 @@ export function VideoEditor({lib,id,fileId}){
     <ReferencePanel key={generation} lib={libId} form={form} setForm={setForm} file={creating?loaded.file:null} videoId={id} profile={profile}/>
     {form.videoOrigin&&<p className="callout">Draft from {form.videoOrigin} <Button type="button" icon="close" label="Remove source link" onClick={()=>setForm({...form,videoOrigin:null,videoReference:null})}/></p>}
     <Section id="edit-basics" title="Basics">
-      {field(schemas.videos[0])}{field(schemas.videos[1])}
-      <div className="field-grid">{field(schemas.videos[2])}{field(schemas.videos[3])}</div>
+      {defs('basics').filter(d=>d.type!=='date').map(field)}
+      <div className="field-grid">{defs('basics').filter(d=>d.type==='date').map(field)}</div>
     </Section>
     <Section id="edit-source" title="Source" hint="Where the video comes from, such as a platform or a camera, and the address of its original page.">
       <RecordPicker lib={libId} kind="sources" id="field-source" label="Source" multiple={false} value={form.source} onChange={setPart('source')} error={errors.source} placeholder="Search sources or add a new one"/>

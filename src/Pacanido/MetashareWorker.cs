@@ -50,10 +50,10 @@ static partial class Metashare
         }
     }
 
-    static async Task<JsonObject[]> Batch(PluginHost host, Grant grant, string[] ids, CancellationToken cancel, object? compare = null)
+    static async Task<JsonObject[]> Batch(PluginHost host, Grant grant, string[] ids, CancellationToken cancel, object? compare = null, Reads? reads = null)
     {
         if (ids.Length == 0) return [];
-        var result = await grant.Source.ShareRead(host.Http, grant.Key, compare == null ? "batch" : "changes", compare ?? ids, cancel);
+        var result = await grant.Source.ShareRead(host.Http, grant.Key, compare == null ? "batch" : "changes", compare ?? ids, cancel, reads?.PreferProof == true);
         if (result["items"] is not JsonArray items || items.Count != ids.Length) throw Malformed();
         return items.Select((item, i) =>
         {
@@ -71,6 +71,7 @@ static partial class Metashare
             }
             else if (status is not ("published" or "merged") || row["document"] is not JsonObject ||
                 Kind(Text(row["type"])) == "videos" && row["versions"] is not JsonArray { Count: <= 100 }) throw Malformed();
+            if (compare == null) reads?.Extract(row);
             return row;
         }).ToArray();
     }
@@ -128,35 +129,68 @@ static partial class Metashare
             }
             else fetch.Add(link);
         }
-        var comparison = seen.Select(l => new { id = l.Remote, revision = snapshots[l]["revision"], changeToken = snapshots[l]["changeToken"] }).ToArray();
-        var checks = await Batch(host, grant, seen.Select(l => l.Remote).ToArray(), cancel, comparison);
-        foreach (var (link, check) in seen.Zip(checks))
+        var reads = new Reads(grant, live);
+        var comparison = seen.Select(l => reads.Compare(l, observed[l]!, snapshots[l])).ToArray();
+        var ids = seen.Select(l => l.Remote).ToArray();
+        JsonObject[] checks;
+        try { checks = await Batch(host, grant, ids, cancel, comparison); }
+        catch (ApiError e) when (e.Code == "changes_rejected" && comparison.Any(c => c.ContainsKey("readProof")))
+        {
+            Guard();
+            live = await Discover(host, grant, cancel);
+            Guard();
+            CheckProfile(db, b, live);
+            if (live.ReadProof) throw;
+            reads = new Reads(grant, live);
+            foreach (var item in comparison) item.Remove("readProof");
+            checks = await Batch(host, grant, ids, cancel, comparison);
+        }
+        foreach (var (link, check, sent) in seen.Zip(checks, comparison))
         {
             if (Text(check["status"]) is "missing" or "archived") snapshots[link] = check;
             else if (Text(check["status"]) != "unchanged") fetch.Add(link);
             else if (!JsonNode.DeepEquals(check["revision"], snapshots[link]["revision"]) ||
                 !JsonNode.DeepEquals(check["changeToken"], snapshots[link]["changeToken"])) throw Malformed();
+            else if (live.ReadProof && !sent.ContainsKey("readProof")) fetch.Add(link);
         }
         Guard();
-        var incoming = await Batch(host, grant, fetch.Select(l => l.Remote).ToArray(), cancel);
+        var incoming = await Batch(host, grant, fetch.Select(l => l.Remote).ToArray(), cancel, reads: reads);
         foreach (var (link, item) in fetch.Zip(incoming)) snapshots[link] = item;
+        // A redirect carries no proof. Read its survivor directly before moving
+        // the binding. A hidden survivor leaves the old identity and data intact.
+        var redirects = fetch.Where(l => Text(snapshots[l]["status"]) == "merged" &&
+            Kind(Text(snapshots[l]["type"])) == l.Kind).ToArray();
+        if (live.ReadProof && redirects.Length != 0)
+        {
+            Guard();
+            var survivors = redirects.Select(l => Text(snapshots[l]["currentId"])!).ToArray();
+            var direct = await Batch(host, grant, survivors, cancel, reads: reads);
+            foreach (var (link, item) in redirects.Zip(direct))
+            {
+                if (Text(item["status"]) == "merged") throw Stale();
+                snapshots[link] = item;
+            }
+        }
         foreach (var link in links)
         {
             Guard();
             var prior = observed[link];
             var published = snapshots.GetValueOrDefault(link);
             var status = Text(published?["status"]);
+            if (status == "published" && Text(published?["id"]) != link.Remote) status = "merged";
             var valid = published != null && status is "published" or "merged" && Kind(Text(published["type"])) == link.Kind;
             if (valid && status == "published" && Parse(prior?["published"]) is JsonObject previous &&
                 (long)previous["revision"]! > (long)published!["revision"]!) valid = false;
             if (valid) live.CheckFields(published!);
             var state = valid ? link.State(db, prior, link.Local(db), published) : "ambiguous";
-            using var graph = new Graph(host, grant, link, Guard, live);
+            var backfill = valid && link.NeedsImport(prior, published!, live.Logos);
+            if (state == "current" && backfill) state = "incoming";
+            using var graph = new Graph(host, grant, link, Guard, live, reads);
             bool adopt = resolution == null ? state is "incoming" or "approved" : Text(resolution["action"]) == "acceptPublished";
             bool failed = false;
             // Token-only version and confidence changes have no local file counterpart.
             // Keep stable asset IDs when the playback document did not change.
-            var snapshotOnly = state == "incoming" && resolution == null &&
+            var snapshotOnly = state == "incoming" && resolution == null && !backfill &&
                 JsonNode.DeepEquals(Parse(prior?["base"])?["document"], published?["document"]);
             if (valid && adopt && !snapshotOnly && state is not ("pending" or "otherSource"))
             {
@@ -168,7 +202,9 @@ static partial class Metashare
             if (adopt && !failed && valid && !snapshotOnly)
             {
                 Guard();
-                live = await Discover(host, grant, cancel);
+                var refreshed = await Discover(host, grant, cancel);
+                if (refreshed.Logos != live.Logos) throw Stale();
+                live = refreshed;
             }
             using var tx = db.BeginTransaction();
             Guard();
@@ -207,6 +243,7 @@ static partial class Metashare
                         [.. link.Args, ("next", current.Remote)]);
                 }
                 state = current.State(db, prior, local, published);
+                if (state == "current" && backfill) state = "incoming";
                 if (resolution != null && !adopt)
                 {
                     current.Finish(db);
@@ -221,6 +258,7 @@ static partial class Metashare
                         if (!snapshotOnly) graph.Apply(db, published!);
                         current.Finish(db);
                         current.Save(db, "current", published, current.Local(db));
+                        if (live.Logos && !snapshotOnly) current.LogoApplied(db, published!);
                     }
                     catch (ApiError e) when (single == null)
                     {
@@ -233,6 +271,7 @@ static partial class Metashare
                 else if (prior?["base"] == null && state is "unverified" or "review" && graph.Equivalent(db, local, published!))
                     current.Save(db, "current", published, local);
                 else current.Save(db, state == "unverified" ? "review" : state, published);
+                reads.Confirm(db, current, published!);
             }
             tx.Commit();
             if (!failed) graph.Complete();

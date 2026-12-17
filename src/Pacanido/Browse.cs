@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 static class Browse
 {
@@ -15,11 +16,13 @@ static class Browse
     internal static readonly string[] VideoFields = ["publishedOn", "recordedOn",
         .. Enumerable.Range(1, 5).SelectMany(i => new[] { $"customString{i}", $"customInteger{i}", $"customBoolean{i}" })];
 
-    record RelatedRecord(string Id, string Name);
+    record RelatedRecord(string Id, string Name,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LogoId);
 
     // Collect all four kinds in a single pass, in the same order as video details.
     const string RelatedRecords = """
-        (SELECT json_group_array(json_object('kind',r.kind,'id',r.id,'name',json_extract(r.data,'$.name'))
+        (SELECT json_group_array(json_object('kind',r.kind,'id',r.id,'name',json_extract(r.data,'$.name'),
+            'logoId',CASE WHEN r.kind='studios' THEN (SELECT id FROM logos WHERE studio=r.id) END)
             ORDER BY a.sortOrder IS NULL,a.sortOrder,r.id)
          FROM associations a JOIN records r ON r.id=a.record
          WHERE a.video=v.id AND a.role='' AND r.library=v.library AND r.kind IN ('studios','genres','categories','tags'))
@@ -39,7 +42,7 @@ static class Browse
             var values = query[name].Where(v => v != null).Select(v => condition(Parameter(v))).ToArray();
             if (values.Length != 0) clauses.Add("(" + string.Join(" OR ", values) + ")");
         }
-        Filter("search", p => "instr(lower(v.title),lower(" + p + "))>0");
+        Filter("search", p => $"(instr(lower(v.title),lower({p}))>0 OR EXISTS(SELECT 1 FROM videosAliases WHERE target=v.id AND instr(lower(name),lower({p}))>0))");
         Filter("sourceId", p => "json_extract(v.data,'$.sourceId')=" + p);
         foreach (var (filter, kind) in new[] { ("studioId", "studios"), ("genreId", "genres"), ("categoryId", "categories"), ("tagId", "tags") })
             Filter(filter, p => "EXISTS(SELECT 1 FROM associations a JOIN records r ON r.id=a.record WHERE a.video=v.id AND r.kind='" + kind + "' AND (a.record=" + p +
@@ -111,6 +114,7 @@ static class Browse
         {
             row.Remove("metadata", out var metadata);
             using var fields = JsonDocument.Parse((string)metadata!);
+            if (fields.RootElement.TryGetProperty("alternativeTitles", out var aliases)) row["alternativeTitles"] = aliases.Clone();
             foreach (var key in VideoFields)
                 row[key] = fields.RootElement.TryGetProperty(key, out var value) ? value.Clone() : null;
 
@@ -121,7 +125,7 @@ static class Browse
             {
                 var kind = record.GetProperty("kind").GetString()!;
                 var list = (List<RelatedRecord>)row[kind]!;
-                list.Add(new(record.GetProperty("id").GetString()!, record.GetProperty("name").GetString()!));
+                list.Add(new(record.GetProperty("id").GetString()!, record.GetProperty("name").GetString()!, record.GetProperty("logoId").GetString()));
             }
         }
         return rows;

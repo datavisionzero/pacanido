@@ -4,7 +4,7 @@ Check the features array in GET /admin/editor/libraries. Paths below are relativ
 
 ## catalogAliases
 
-Video detail and POST/PUT use `fields.alternativeTitles`. People and studio list items, the `record` in record detail and flat record POST/PUT bodies use `alternativeNames`. Snapshot and change data use these keys directly. In Metashare comparisons see local.fields and localBase.fields. Examples of editable fields
+Catalog video rows include `alternativeTitles`. Video detail and POST/PUT use `fields.alternativeTitles`. People and studio list items, the `record` in record detail and flat record POST/PUT bodies use `alternativeNames`. Snapshot and change data use these keys directly. In Metashare comparisons see local.fields and localBase.fields. Examples of editable fields
 
 ```json
 {"title":"Harbor","alternativeTitles":["Port","Hafen"]}

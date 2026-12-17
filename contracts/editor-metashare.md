@@ -97,7 +97,7 @@ For details read `GET /records/videos/v?generation=9DB15A`. Substitute any of `v
 }
 ```
 
-`base` and `published` contain complete filtered batch results in the share's ID space. `localBase` and `local` use local IDs. The common pair can be null. A link proves identity only. Initial matching fields and verified associations can establish equality. Existing artwork requires review. For a missing or archived record, any retained published snapshot is historical. Display redirects by previous ID, survivor and time. Show all maintained fields and associations together.
+`base` and `published` contain filtered batch results without private read proofs in the share's ID space. `localBase` and `local` use local IDs. The common pair can be null. A link proves identity only. Initial matching fields and verified associations can establish equality. Existing artwork requires review. For a missing or archived record, any retained published snapshot is historical. Display redirects by previous ID, survivor and time. Show all maintained fields and associations together.
 
 | State | Editor behavior |
 |---|---|
@@ -107,7 +107,7 @@ For details read `GET /records/videos/v?generation=9DB15A`. Substitute any of `v
 | local, conflict, kept | Preserve local changes. Present the common pair, current local and latest publication. |
 | pending, rejected, otherSource | Follow the original member operation. Preserve rejected work until a decision. |
 | blocked, dependency, ambiguous | Review locks, owner priority, names, IDs, multiple bindings and artwork availability. No partial graph is committed. |
-| missing, archived | Retain local data. Only an explicit archived response proves archival. A Read key normally sees missing for both hidden and archived records. |
+| missing, archived | Retain local data. Only an explicit archived response proves archival. Show missing as “Currently unavailable”. Show lastSuccessfulAt (nullable Unix seconds) and nextCheck from library status. Treat read_unavailable and source_authentication as separate library access problems. |
 
 `POST /records/videos/v/resolve` with the live comparison version, local revision and published change token
 
@@ -146,7 +146,11 @@ The same endpoint accepts `rejected` for a terminal nonpublication, including a 
 
 ## Scheduling, errors and recovery
 
-The worker checks up to 25 links per page using `POST contributions/v1/records/changes` with revision and snapshot token, and `POST contributions/v1/records/batch` on first read and changes. It never pages the remote catalog. Direct dependencies use groups of up to 50. Each linked person and studio has its own check. New dependencies, associations, static images, revisions, comparison and playback journal updates commit together per root. Complete version lists including confirmation changes remain in the comparison. They never create local files or rewrite labels. Aliases and studio logo IDs remain in the published snapshot. The current playback schema has no corresponding fields, and the metadata artwork route excludes studio logos.
+The worker checks up to 25 links per page using `POST contributions/v1/records/changes` with revision and snapshot token, and `POST contributions/v1/records/batch` on first read and changes. It never pages the remote catalog. Direct dependencies use groups of up to 50. Each linked person and studio has its own check. New dependencies, associations, static images, revisions, comparison and playback journal updates commit together per root. Complete version lists including confirmation changes remain in the comparison. They never create local files or rewrite labels. The [catalog additions](editor-catalog.md) participate in local snapshots, revision checks and conflict resolution. A change to a list is a change to the record. An aligned publication can remove previously published alternatives when the field is supported. A source without that field preserves local alternatives.
+
+On each refresh pacanido checks the server key's Contribution discovery. With `recordReadProof: true`, batch requests send `Prefer: include-read-proof`. A directly published result can supply an opaque proof. It stays in the server database and travels only to the same connection in a changes item alongside the exact published ID, revision and change token. The editor never needs this credential. Rotation leaves comparison versions unchanged. Already visible records without a proof get a targeted batch read, including after a key change. Redirects require a direct read of the survivor for its own proof. Older shares receive the original requests. A rejected comparison triggers rediscovery before a retry without the extension.
+
+With `studioLogoArtwork: true` and live Source `artwork`, the worker reads visible studio `document.logoImageId` values via `GET v1/artwork/{id}` on the same connection. Reuse checks the remote ETag when available. The worker never requests private uploads. Without support it leaves the local logo in place. A published removal with support clears the aligned logo. A failed download preserves the previous image and common pair for retry. A local change, including removing the image, participates in the same conflict checks as metadata. An explicit acceptance rechecks both versions before commit.
 
 Due work is polled every 15 seconds, with a 30-second page interval, a 15-minute interval after a completed pass and a three-minute work budget per library. A durable cursor resumes interrupted work. Already committed rows are safe to check again. Transient errors use exponential backoff and Retry-After, shared across the same share and server member on quota responses. Revocation, identity mismatch and profile drift pause synchronization. Restore authorization and repeat preview and confirmation. No background transfers run in safe mode.
 

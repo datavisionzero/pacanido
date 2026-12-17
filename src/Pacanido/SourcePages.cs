@@ -26,6 +26,14 @@ sealed partial record MetadataSource
         var name = index ? id : Text(fields?[video ? "title" : "name"]);
         if (fields == null || !Identifier(id) || string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Contains('\0'))
             throw Invalid("Expected a stable catalog ID and name.");
+        if (fields.ContainsKey("alternativeTitles") || fields.ContainsKey("alternativeNames"))
+        {
+            if (collection is not ("videos" or "people" or "studios") || fields.ContainsKey(video ? "alternativeNames" : "alternativeTitles"))
+                throw Invalid("Unexpected alternative names or titles.");
+            var primary = video ? "title" : "name";
+            try { Alternatives.Apply(new JsonObject { [primary] = name }, fields, primary); }
+            catch (ApiError) { throw Invalid("Invalid alternative names or titles."); }
+        }
         string? External(string key) => !fields.ContainsKey(key) ? null :
             Text(fields[key]) is { Length: <= 36 } value ? value : throw Invalid("Invalid external ID.");
 

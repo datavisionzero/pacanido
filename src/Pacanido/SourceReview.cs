@@ -61,7 +61,7 @@ static class SourceReview
             if (reviewed.TryGetValue((kind, record.Id), out var previous)) return previous;
             var video = kind == "videos";
             var fields = Fields(video ? item["video"]!.AsObject() : item);
-            if (fields.Any(pair => pair.Value is not JsonValue)) throw Invalid();
+            if (fields.Any(pair => pair.Value is not JsonValue && !(pair.Key is "alternativeTitles" or "alternativeNames" && pair.Value is JsonArray))) throw Invalid();
             if (video && JsonFields.Integer(item["profileRevision"], "profileRevision") is long minimum
                 && Profiles.MissingRevision(db, profile, minimum) is { } missing)
                 throw new ApiError(409, "profile_unsupported", missing);
@@ -169,11 +169,20 @@ static class SourceReview
         {
             using var db = store.Open();
             AdminCatalog.Authorize(ctx, db, library);
-            return db.Rows("""
-                SELECT b.plugin,b.sourceName,b.remoteId,lp.plugin IS NOT NULL AS connected FROM sourceLinks b
+            var links = db.Rows("""
+                SELECT b.plugin,b.sourceName,b.remoteId,lp.plugin IS NOT NULL AS connected,
+                    s.state,s.lastSuccessfulAt,m.due AS nextCheck,m.error AS syncError
+                FROM sourceLinks b
+                LEFT JOIN metashare m ON m.library=b.library AND m.plugin=b.plugin
+                LEFT JOIN shareRecords s ON s.library=m.library AND s.plugin=m.plugin AND s.kind=b.kind
+                    AND s.target=coalesce(b.video,b.record) AND s.remote=b.remoteId
                 LEFT JOIN libraryPlugins lp ON lp.library=b.library AND lp.plugin=b.plugin
                 WHERE b.library=$lib AND b.kind=$kind AND (b.record=$target OR b.video=$target)
                 """, ("lib", library), ("kind", kind), ("target", target));
+            foreach (var link in links)
+                foreach (var field in new[] { "state", "lastSuccessfulAt", "nextCheck", "syncError" })
+                    if (link[field] == null) link.Remove(field);
+            return links;
         });
 
         app.MapPost(root + "/{id}", async (HttpContext ctx, PluginHost host, string library, string id, SourceQuery input, bool? live, CancellationToken cancel) =>
@@ -212,7 +221,7 @@ static class SourceReview
                 var rows = db.Rows("""
                     SELECT r.id,p.payload FROM sourceSync s JOIN sourceRecords r ON r.job=s.id JOIN sourcePayloads p ON p.record=r.id
                     WHERE s.plugin=$id AND s.library=$lib AND s.collection=$kind AND r.pending=0 AND
-                    ($q='' OR instr(lower(r.name),lower($q))>0 OR r.remoteId=$q OR r.externalId1=$q OR r.externalId2=$q OR
+                    ($q='' OR instr(lower(r.name),lower($q))>0 OR EXISTS(SELECT 1 FROM sourcePayloadsAliases WHERE target=r.id AND instr(lower(name),lower($q))>0) OR r.remoteId=$q OR r.externalId1=$q OR r.externalId2=$q OR
                      r.id IN (SELECT record FROM sourceHashes WHERE value=lower($q))) AND
                     ($from IS NULL OR r.publishedOn>=$from) AND ($to IS NULL OR r.publishedOn<=$to)
                     ORDER BY r.name,r.remoteId LIMIT $limit OFFSET $offset

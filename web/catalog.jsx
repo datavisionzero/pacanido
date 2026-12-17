@@ -241,7 +241,7 @@ function VideoList({lib,query}){
       <button key={value} type="button" className="filter-pill" aria-pressed={state.filter===value} onClick={()=>set({filter:value})}>
         <span>{name}</span><strong>{summary?count(summary[key]):'—'}</strong></button>)}</div>
     <div className="file-toolbar catalog-toolbar video-toolbar">
-      <label className="file-search">Search<div><Glyph icon="search"/><input type="search" placeholder="Title, file name, path or hash" value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
+      <label className="file-search">Search<div><Glyph icon="search"/><input type="search" placeholder="Title, alternative title, file name, path or hash" value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
       <label>Missing<select value={state.missing} onChange={e=>set({missing:e.target.value})}>{missingOptions.map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>
       <label>Media folder<select value={state.folder} onChange={e=>set({folder:e.target.value})}><option value="">All media folders</option>
         {data?.folders.map(f=><option key={f.id} value={f.id}>{f.path}</option>)}</select></label>
@@ -283,7 +283,7 @@ function VideoRow({lib,entry,selected,toggle}){
     <td className="check-cell"><input type="checkbox" className="row-check" checked={selected} onChange={toggle} aria-label={'Select '+entry.title}/></td>
     <th scope="row"><a className="row-link" href={catalogHash(lib,'video',entry.id)} onClick={saveScroll}>
       <Thumb lib={lib} image={entry.coverId}/>
-      <span className="entry-text"><strong>{entry.title}</strong><small>{facts.join(' · ')}</small>
+      <span className="entry-text"><strong>{entry.title}</strong>{entry.alternativeTitles?.length>0&&<small>{entry.alternativeTitles.join(' · ')}</small>}<small>{facts.join(' · ')}</small>
         {(entry.locked||entry.playableVersions===0)&&<span className="entry-badges">{entry.locked&&<Badge tone="accent">Locked</Badge>}{entry.playableVersions===0&&<Badge tone="warn">Not playable</Badge>}</span>}</span>
     </a></th>
     <td data-label="Studio"><Names items={linkNames(entry,'studios')} max={2}/></td>
@@ -350,7 +350,7 @@ function RecordList({lib,kind,query}){
     <div className="heading record-heading"><div><h2>{k.plural}</h2><p className="hint">{recordHints[kind]}</p></div>
       <Button icon="add" label={'New '+k.singular} href={catalogHash(lib,kind,'new')}/></div>
     <div className="file-toolbar record-toolbar">
-      <label className="file-search">Search {many}<div><Glyph icon="search"/><input type="search" placeholder={kind==='people'||kind==='studios'?'Name or handle':'Name'} value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
+      <label className="file-search">Search {many}<div><Glyph icon="search"/><input type="search" placeholder={kind==='people'||kind==='studios'?'Name, alternative name or handle':'Name'} value={search} onChange={e=>setSearch(e.target.value)}/></div></label>
       <Action type="button" icon="scan" label="Refresh" disabled={loading} onClick={reload}/>
     </div>
     <Message message={message}/>
@@ -364,8 +364,8 @@ function RecordList({lib,kind,query}){
         <tbody>{data.items.map(record=>{const selected=selection.selected.has(record.id);return <tr key={record.id} className={selected?'selected':undefined}>
           <td className="check-cell"><input type="checkbox" className="row-check" checked={selected} onChange={()=>selection.toggle(record.id,record)} aria-label={'Select '+record.name}/></td>
           <th scope="row"><a className="row-link" href={catalogHash(lib,kind,record.id)} onClick={saveScroll}>
-            {kind==='people'?<Thumb lib={lib} image={record.portraitId} icon="person"/>:<span className="thumb small"><Glyph icon={k.icon}/></span>}
-            <span className="entry-text"><strong>{record.name}</strong>{detail(record)&&<small>{detail(record)}</small>}</span>
+            {(kind==='people'||kind==='studios')?<Thumb lib={lib} image={record.logoId||record.portraitId} icon={k.icon}/>:<span className="thumb small"><Glyph icon={k.icon}/></span>}
+            <span className="entry-text"><strong>{record.name}</strong>{record.alternativeNames?.length>0&&<small>{record.alternativeNames.join(' · ')}</small>}{detail(record)&&<small>{detail(record)}</small>}</span>
           </a></th>
           <td className="number-cell" data-label="Videos"><a href={catalogHash(lib)+'?record='+encodeURIComponent(record.id)} title={'Show the videos with '+record.name}>{count(record.videoCount)}</a></td>
         </tr>;})}</tbody>

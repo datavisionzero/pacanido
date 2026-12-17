@@ -280,6 +280,7 @@ static class PluginMatching
             if (current == null && !assigned.Contains(fileId)) throw new MatchApplyException("The file is no longer available for matching.");
             // An explicit binding survives local renames and takes precedence over external IDs and names.
             var bound = new Dictionary<string, string>();
+            var needsIdentityReview = false;
             var people = new List<(string Id, JsonObject Person, JsonObject Binding, string? Data, bool ById)>();
             foreach (var kind in Kinds)
                 foreach (var item in (doc[kind] as JsonArray ?? []).OfType<JsonObject>().OrderBy(r => r["parentId"] != null))
@@ -307,6 +308,13 @@ static class PluginMatching
                             """, ("lib", library), ("kind", kind), ("name", name), ("parent", parent));
                     }
                     if (matches.Count == 0) continue;
+                    // Searchable spellings never establish identity. A primary
+                    // name can suggest reuse only after administrator review.
+                    if (kind is "people" or "studios")
+                    {
+                        if (!byId || matches.Count > 1) needsIdentityReview = true;
+                        if (matches.Count > 1) continue;
+                    }
                     var match = matches[0];
                     var id = (string)match["id"]!;
                     bound[local] = id;
@@ -342,6 +350,8 @@ static class PluginMatching
                     else if (Text(person["portrait"], "people.portrait") is { } path) portraitOnly.Add((binding, path));
                 }
             }
+            if (needsIdentityReview && !confirmed)
+                throw new MatchSuggestion("Review person and studio identities. Accept to reuse unique primary name matches and create separate records for ambiguous matches.");
         }
         plan["bindings"] = bindings;
         plan["versions"] = planVersions;

@@ -18,6 +18,7 @@ static class Metadata
         var fields = (JsonObject)original.DeepClone();
         foreach (var (key, value) in patch)
         {
+            if (key == "alternativeNames" && kind is "people" or "studios") continue;
             if (key == "providerProfileId") throw Profiles.Removed();
             string? type = key switch
             {
@@ -59,6 +60,7 @@ static class Metadata
             fields[key] = value.DeepClone();
         }
         fields["name"] = Access.Name((string?)fields["name"], "name");
+        if (kind is "people" or "studios") Alternatives.Apply(fields, patch, "name");
         if (kind == "categories" && fields["parentId"] != null && db.Rows("SELECT id FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
             throw Invalid("parentId", "Move subcategories before moving their parent.");
         if (kind != "people" && db.Rows("""
@@ -69,7 +71,7 @@ static class Metadata
         return fields;
     }
     public static Dictionary<string, object?> Find(SqliteConnection db, string lib, string kind, string id) =>
-        db.Rows("SELECT * FROM records WHERE library=$lib AND kind=$kind AND id=$id", ("lib", lib), ("kind", kind), ("id", id)).FirstOrDefault()
+        db.Rows("SELECT r.*,(SELECT id FROM logos WHERE studio=r.id) AS logoId FROM records r WHERE library=$lib AND kind=$kind AND id=$id", ("lib", lib), ("kind", kind), ("id", id)).FirstOrDefault()
         ?? throw new ApiError(404, "record_missing", "Catalog record was not found.");
     public static void Match(HttpContext ctx, long revision)
     {
@@ -82,6 +84,7 @@ static class Metadata
         obj["id"] = (string)row["id"]!;
         obj["libraryId"] = (string)row["library"]!;
         obj["revision"] = (long)row["revision"]!;
+        if (row["kind"] is "studios") obj["logoId"] = (string?)row.GetValueOrDefault("logoId");
         if (row.TryGetValue("portraitId", out var portrait)) obj["portraitId"] = (string?)portrait;
         if (row.TryGetValue("videoCount", out var videos)) obj["videoCount"] = (long)videos!;
         if (row.TryGetValue("playCount", out var plays)) obj["playCount"] = (long)plays!;
@@ -100,7 +103,7 @@ static class Metadata
                 var owner = Access.Library(ctx, db, library, provider);
                 var args = new List<(string, object?)>{("lib",library),("kind",kind),("search",search??""),("user",owner),
                     ("limit",Math.Clamp(limit??100,1,500)),("offset",Math.Max(0,offset??0))};
-                var clauses = new List<string> { "r.library=$lib", "r.kind=$kind", "instr(lower(json_extract(r.data,'$.name')),lower($search))>0" };
+                var clauses = new List<string> { "r.library=$lib", "r.kind=$kind", "($search='' OR instr(lower(json_extract(r.data,'$.name')),lower($search))>0 OR EXISTS(SELECT 1 FROM recordsAliases WHERE target=r.id AND instr(lower(name),lower($search))>0))" };
                 foreach (var key in ctx.Request.Query.Keys.Where(k => k.StartsWith("externalId", StringComparison.OrdinalIgnoreCase)))
                 {
                     if (!Slot(key, "externalId", 2) || kind is not ("people" or "studios" or "categories"))
@@ -179,7 +182,7 @@ static class Metadata
                         _ => throw new ApiError(400, "invalid_sort", "Unknown studio sort field.", "sort")
                     };
                 }
-                return db.Rows(statsTable + "SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId" + statsColumns + " FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id" + statsJoin + " WHERE " +
+                return db.Rows(statsTable + "SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId,(SELECT id FROM logos WHERE studio=r.id) AS logoId" + statsColumns + " FROM records r LEFT JOIN feedback b ON b.user=$user AND b.subject=r.id" + statsJoin + " WHERE " +
                     string.Join(" AND ", clauses) + " ORDER BY " + order + " LIMIT $limit OFFSET $offset", args.ToArray()).Select(Represent);
             });
             app.MapGet(path + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
@@ -251,7 +254,7 @@ static class Metadata
     {
         if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
             throw new ApiError(409, "category_has_children", "Move or delete the subcategories first.");
-        var portraits = db.Rows("SELECT id FROM portraits WHERE person=$id", ("id", id)).Select(r => (string)r["id"]!).ToList();
+        var portraits = db.Rows("SELECT id FROM portraits WHERE person=$id UNION ALL SELECT id FROM logos WHERE studio=$id", ("id", id)).Select(r => (string)r["id"]!).ToList();
         var unlinked = db.Rows("SELECT DISTINCT video FROM associations WHERE record=$id", ("id", id));
         db.Run("""
             UPDATE records SET data=json_remove(data,'$.ownerPersonId'),revision=revision+1 WHERE kind='studios' AND library=$lib AND json_extract(data,'$.ownerPersonId')=$id;

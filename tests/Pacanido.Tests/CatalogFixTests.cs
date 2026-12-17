@@ -146,7 +146,7 @@ public class PluginMatchApplyTests
             INSERT INTO records VALUES('person','lib','people',
               '{"name":"Sam","description":"  ","customBoolean1":false,"customInteger1":0,"customSocialUrl1":"https://example.org/manual"}',3);
             INSERT INTO portraits VALUES('original','person','jpeg',10,10,10);
-            INSERT INTO records VALUES('studio','lib','studios','{"name":"Studio"}',1);
+            INSERT INTO records VALUES('studio','lib','studios','{"name":"Studio","externalId1":"S"}',1);
             """);
         var stored = JsonNode.Parse("""
             {"document":{"video":{"title":"First"},"people":[{"id":"p","name":"SAM","externalId1":"42",
@@ -155,9 +155,12 @@ public class PluginMatchApplyTests
               "customSocialUrl3":"https://example.org/new","portrait":"photo.jpg","genderId":1,
               "customBoolean1":true,"customInteger1":2,"handle":"   ","customString1":null}],
               "credits":[{"videoId":"video","personId":"p","role":"Actor"}],
-              "studios":[{"id":"s","name":"Studio","description":"Ignored"}]}}
+              "studios":[{"id":"s","name":"Studio","description":"Ignored","externalId1":"S"}]}}
             """)!.AsObject();
         Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        Assert.Equal("suggested", db.Rows("SELECT state FROM pluginMatches WHERE file='a'").Single()["state"]);
+        Assert.Equal(3L, db.Rows("SELECT revision FROM records WHERE id='person'").Single()["revision"]);
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None, confirmed: true));
         var row = db.Rows("SELECT data,revision FROM records WHERE kind='people'").Single();
         Assert.Equal(4L, row["revision"]);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse((string)row["data"]!), JsonNode.Parse("""
@@ -177,6 +180,31 @@ public class PluginMatchApplyTests
         Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None));
         Assert.Equal(4L, db.Rows("SELECT revision FROM records WHERE kind='people'").Single()["revision"]);
         Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE record='person'").Count);
+    }
+
+    [Fact]
+    public async Task AlternativeNamesNeverBindPeopleOrStudios()
+    {
+        await using var server = await EndpointServer.Start(Sidecars.Map);
+        using var db = server.Seed();
+        Files(db);
+        var (host, plugin) = Plugin(server.Test.Store, server.Client);
+        Authorize(server, db, plugin);
+        db.Run("""
+            INSERT INTO records VALUES('a','lib','people','{"name":"First","alternativeNames":["Alex"]}',1),
+                ('s','lib','studios','{"name":"Sun","alternativeNames":["Dawn"]}',1);
+            """);
+        var stored = JsonNode.Parse("""
+            {"document":{"video":{"id":"v","title":"Test","alternativeTitles":["Clip"]},
+              "people":[{"id":"actor","name":"Alex","alternativeNames":["First"]}],
+              "credits":[{"videoId":"v","personId":"actor","role":"Actor"}],
+              "studios":[{"id":"company","name":"Dawn","alternativeNames":["Sun"]}],"associatedIds":["company"]}}
+            """)!.AsObject();
+        Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
+        Assert.Equal(4, db.Rows("SELECT 1 FROM records").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE record NOT IN ('a','s')").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM recordsAliases WHERE name IN ('First','Sun')").Count);
+        Assert.Single(db.Rows("SELECT 1 FROM videosAliases WHERE name='Clip'"));
     }
 
     [Fact]
@@ -208,6 +236,7 @@ public class PluginMatchApplyTests
         Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));
         stored["document"]!["people"]![2]!["externalId1"] = "3";
         Assert.Null(await PluginRunner.ApplyStored(host, plugin, "lib", "b", stored, CancellationToken.None));
+        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='suggested'").Count);
         Assert.Empty(db.Rows("SELECT 1 FROM records WHERE revision<>1 OR json_extract(data,'$.description') IS NOT NULL"));
     }
 
@@ -226,7 +255,7 @@ public class PluginMatchApplyTests
                     INSERT INTO staged SELECT $id,'lib',provider,'jpeg',10,10,10,$expires FROM plugins WHERE id='org.example.test'
                     """, ("id", id), ("expires", Scanner.Now + 600));
                 if (uploads == 1)
-                    db.Run("""UPDATE records SET data='{"name":"Sam","description":"Manual"}',revision=revision+1 WHERE id='sam'""");
+                    db.Run("""UPDATE records SET data='{"name":"Sam","description":"Manual","externalId1":"sam-id"}',revision=revision+1 WHERE id='sam'""");
                 return new { id };
             });
         });
@@ -234,9 +263,9 @@ public class PluginMatchApplyTests
         Files(db);
         var (host, plugin) = Plugin(server.Test.Store, server.Client);
         Authorize(server, db, plugin);
-        db.Run("""INSERT INTO records VALUES('sam','lib','people','{"name":"Sam"}',1)""");
+        db.Run("""INSERT INTO records VALUES('sam','lib','people','{"name":"Sam","externalId1":"sam-id"}',1)""");
         var stored = JsonNode.Parse("""
-            {"document":{"video":{"title":"Test"},"people":[{"id":"p","name":"Sam","description":"Plugin","portrait":"photo"}]},
+            {"document":{"video":{"title":"Test"},"people":[{"id":"p","name":"Sam","externalId1":"sam-id","description":"Plugin","portrait":"photo"}]},
              "assets":{"photo":{"content":"AQ=="}}}
             """)!.AsObject();
         Assert.Contains("Refresh the binding", await PluginRunner.ApplyStored(host, plugin, "lib", "a", stored, CancellationToken.None));

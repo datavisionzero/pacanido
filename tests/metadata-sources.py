@@ -1279,7 +1279,12 @@ def check_metashare(directory):
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     video, person = "exvideo000000001", "experson00000001"
-    revisions = {video: 1, person: 1}
+    import base64
+    studio = "exstudio00000001"
+    logo = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+    revisions = {video: 1, person: 1, studio: 1}
+    hidden = {}
+    proofs = {}
     calls = []
     exports = []
 
@@ -1288,7 +1293,13 @@ def check_metashare(directory):
             assert self.headers["Authorization"] == "Bearer " + keys["one"]
             if self.path == "/api/v1/capabilities":
                 return self.reply({"name": "Share", "apiVersion": "1", "authentication": "bearer",
-                                   "profiles": ["*"], "capabilities": ["hashLookup"], "hashAlgorithms": ["oshash"]})
+                                   "profiles": ["*"], "capabilities": ["hashLookup", "artwork"], "hashAlgorithms": ["oshash"]})
+            if self.path == "/api/v1/artwork/ExampleStudioLogo00001":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/webp")
+                self.end_headers()
+                self.wfile.write(logo)
+                return
             if self.path == "/api/contributions/v1/profile/export":
                 exports.append(self.path)
                 return self.reply({"id": "org.pacanido.standard", "name": "Standard", "definition": {"labels": {
@@ -1304,6 +1315,7 @@ def check_metashare(directory):
                                                for field, label in fields.get(kind, {"name": None}).items()]}
                      for kind in ("video", "person", "studio", "genre", "category", "source", "tag")]
             self.reply({"apiVersion": "1", "contractVersion": "1.0.0-draft.2",
+                        "recordReadProof": True, "studioLogoArtwork": True,
                         "shareId": "524c867a-265a-48b0-8ff3-0cc8a6943fcb", "memberId": "1ce051a0-b777-4e50-a198-eeb0fcb1e78a",
                         "rights": {"effectivePermissions": ["read"], "actions": [{"action": "read_records", "allowed": True}]},
                         "profile": {"id": "org.pacanido.standard", "standard": True, "revision": None, "exportAvailable": True}, "recordTypes": types})
@@ -1320,13 +1332,23 @@ def check_metashare(directory):
                 revision = revisions[key]
                 row = dict(id=key, currentId=key, revision=revision, changeToken=str(revision) * 43)
                 if changes:
-                    assert set(item) == {"id", "revision", "changeToken"}
+                    assert set(item) == {"id", "revision", "changeToken", "readProof"}
+                    assert proofs[(key, item["revision"], item["changeToken"])] == item["readProof"]
+                    if key in hidden:
+                        results.append(dict(id=key, status=hidden[key]))
+                        continue
                     row.update(comparison="snapshot", status="unchanged" if item["changeToken"] == row["changeToken"] else "changed")
+                elif key == studio:
+                    row.update(status="published", type="studio", document={"name": "Studio", "alternativeNames": ["Sunrise"],
+                                                                          "logoImageId": "ExampleStudioLogo00001"})
                 elif key == person:
-                    row.update(status="published", type="person", document={"name": "Anna" if revision == 1 else "Jane"})
+                    row.update(status="published", type="person", document={"name": "Anna" if revision == 1 else "Jane", "alternativeNames": ["A. Star", "Star II"]})
                 else:
-                    doc = {"title": "Harbor"} if revision == 1 else {"title": "Bay", "credits": [{"personId": person, "role": "Actor"}]}
+                    doc = {"title": "Harbor"} if revision == 1 else {"title": "Bay", "alternativeTitles": ["Port", "Port II"], "studioIds": [studio], "credits": [{"personId": person, "role": "Actor"}]}
                     row.update(status="published", type="video", document=doc, versions=[])
+                if not changes:
+                    assert self.headers["Prefer"] == "include-read-proof"
+                    row["readProof"] = proofs[key, revision, row["changeToken"]] = secrets.token_urlsafe(24)
                 results.append(row)
             self.reply({"items": results})
 
@@ -1360,13 +1382,35 @@ def check_metashare(directory):
                 def playback():
                     return call(media_root + "/videos/" + target)
                 wait(lambda: playback()["title"] == "Bay")
-                who = playback()["associations"][0]["recordId"]
+                who = next(a["recordId"] for a in playback()["associations"] if a["role"] == "Actor")
+                assert len(call(media_root + "/videos?search=port")) == 1
+                entry, = call(media_root + "/records/studios?search=sun")
+                asset = entry["logoId"]
+                assert call(media_root + "/videos?search=port")[0]["studios"][0]["logoId"] == asset
+                assert call(media_root + "/previews/" + asset) == logo
+                status = json.dumps(call(root))
+                assert not any(proof in status for proof in proofs.values())
+            hidden[studio] = "archived"
+            hidden[video] = "missing"
             revisions[person] += 1
             db.execute("UPDATE metashare SET due=0")
             db.commit()
             with running(env) as call:
                 wait(lambda: call(media_root + "/records/people/" + who)["name"] == "Jane")
+                wait(lambda: db.execute("SELECT COUNT(*) FROM shareRecords WHERE state IN ('missing','archived')").fetchone()[0] == 2)
                 assert playback()["title"] == "Bay"
+                assert len(call(media_root + "/records/people?search=star")) == 1
+                assert call(media_root + "/previews/" + asset) == logo
+                generation = call(root)["generation"]
+                page = call(root + "/records?generation=" + generation)
+                assert {r["remoteId"]: r["state"] for r in page["items"]} == {video: "missing", person: "current", studio: "archived"}
+                detail = call(root + "/records/videos/" + target + "?generation=" + generation)
+                assert detail["lastSuccessfulAt"] and "readProof" not in json.dumps(detail)
+                hidden.clear()
+                db.execute("UPDATE metashare SET due=0")
+                db.commit()
+                wait(lambda: db.execute("SELECT COUNT(*) FROM shareRecords WHERE state='current'").fetchone()[0] == 3)
+                assert call(media_root + "/previews/" + asset) == logo
                 assert len(exports) == 2
                 assert all(path.endswith(("/changes", "/batch")) for path in calls)
         finally:

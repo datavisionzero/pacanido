@@ -12,6 +12,15 @@ function FieldError({id,error}){return error?<small className="field-error" id={
 export function Field({def,kind,profile,value,onChange,error,hint}){
   const id='field-'+def.key,text=label(profile,kind,def.key),codes=codeTable(profile,kind,def.key);
   const aria={id,'aria-invalid':error?true:undefined,'aria-describedby':error?id+'-error':undefined};
+  if(def.type==='aliases')return <fieldset className="field wide"><legend>{text}</legend>
+    {value.map((name,index)=><div className="actions" key={index}>
+      <input {...aria} id={index?id+'-'+index:id} aria-label={text+' '+(index+1)} required value={name}
+        onChange={e=>onChange(value.map((v,i)=>i===index?e.target.value:v))}/>
+      <Action type="button" icon="close" label={'Remove '+(name||'alternative')} onClick={()=>onChange(value.filter((_,i)=>i!==index))}/>
+    </div>)}
+    <Button type="button" id={value.length?undefined:id} disabled={value.length>=50} label="Add alternative" onClick={()=>onChange([...value,''])}/>
+    <small>Up to 50 distinct alternatives, 255 characters each.</small><FieldError id={id} error={error}/>
+  </fieldset>;
   if(def.type==='boolean')return <fieldset className={'field boolean-field'+(error?' invalid':'')}>
     <legend>{text}</legend>
     <div className="segmented" role="radiogroup">{[['','Not set'],['true','Yes'],['false','No']].map(([option,name])=>
@@ -108,7 +117,7 @@ export function RecordPicker({lib,kind,label:text,value,onChange,multiple=true,a
         {items.map((item,index)=><li key={item.record?.id||'create'} id={listId+'-'+index} role="option" aria-selected={index===active}
           className={(index===active?'active ':'')+(item.create?'create':'')} onMouseDown={e=>e.preventDefault()} onClick={()=>pick(item)}>
           {item.create?<><Glyph icon="add"/><span>Add new{kind==='people'?' person':''} “{item.create}”</span></>:
-            <><span>{describe(kind,item.record)}</span>{item.record.handle&&<small>@{item.record.handle}</small>}<small>{item.record.videoCount} {item.record.videoCount===1?'video':'videos'}</small></>}
+            <><span>{describe(kind,item.record)}</span>{item.record.alternativeNames?.length>0&&<small>{item.record.alternativeNames.join(' · ')}</small>}{item.record.handle&&<small>@{item.record.handle}</small>}<small>{item.record.videoCount} {item.record.videoCount===1?'video':'videos'}</small></>}
         </li>)}
         {loading&&items.length===0&&<li className="loading" role="presentation">Searching …</li>}
       </ul>}

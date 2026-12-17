@@ -64,7 +64,7 @@ static class AdminCatalog
     /// <summary>
     /// Writes a video from the console's edit document: <c>fields</c> (the complete set of video fields), an optional
     /// <c>newSource</c> name, <c>associations</c> (the complete set), <c>primaryPreviewImageId</c>, version labels and the
-    /// final <c>locked</c> state. Fields and associations left out are cleared. New records named in the document are
+    /// final <c>locked</c> state. Omitted fields except alternative titles and omitted associations are cleared. New records named in the document are
     /// created in the same transaction, so a failed save leaves nothing behind.
     /// </summary>
     static void Apply(SqliteConnection db, string library, string video, JsonObject body, JsonObject original, bool creating)
@@ -80,7 +80,7 @@ static class AdminCatalog
             if (key is "files" or "locked" or "takeover") throw Invalid(key, "Unknown or read-only video field.");
         var patch = (JsonObject)given.DeepClone();
         foreach (var (key, _) in original)
-            if (!patch.ContainsKey(key)) patch[key] = null;
+            if (key is not ("alternativeTitles" or "alternativeNames") && !patch.ContainsKey(key)) patch[key] = null;
         if (!patch.ContainsKey("title")) patch["title"] = null; // A full replacement needs a title; Validate reports it on the field.
         if (JsonFields.Text(body["newSource"], "newSource") is { } sourceName)
         {
@@ -181,7 +181,11 @@ static class AdminCatalog
     {
         if (match != null && db.Rows("""
             SELECT id FROM records WHERE library=$lib AND kind=$kind AND json_extract(data,'$.name')=$name COLLATE NOCASE AND json_extract(data,'$.parentId') IS NULL
-            """, ("lib", library), ("kind", kind), ("name", match)).FirstOrDefault() is { } existing) return (string)existing["id"]!;
+            """, ("lib", library), ("kind", kind), ("name", match)).FirstOrDefault() is { } existing)
+        {
+            if (kind == "studios") throw new ApiError(409, "duplicate_name", "Select the existing studio by ID.", "studios");
+            return (string)existing["id"]!;
+        }
         var id = Guid.NewGuid().ToString();
         db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,1)", ("id", id), ("lib", library), ("kind", kind), ("data", new JsonObject { ["name"] = name }.ToJsonString()));
         return id;
@@ -257,7 +261,7 @@ static class AdminCatalog
                 ) AS playableVersions
                   FROM videos v WHERE v.library=$lib
                 """ + (filtered ? """
-                   AND ($q='' OR instr(lower(v.title),lower($q))>0 OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id
+                   AND ($q='' OR instr(lower(v.title),lower($q))>0 OR EXISTS(SELECT 1 FROM videosAliases WHERE target=v.id AND instr(lower(name),lower($q))>0) OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id
                      AND instr(lower(f.rel||' '||coalesce(f.label,'')||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0))
                    AND ($folder='' OR EXISTS(SELECT 1 FROM files f WHERE f.video=v.id AND f.folder=$folder))
                    AND ($owner='' OR ($owner='none' AND v.owner IS NULL) OR v.owner=$owner)
@@ -303,10 +307,10 @@ static class AdminCatalog
                 ORDER BY f.label IS NULL,f.label COLLATE NOCASE,f.rel COLLATE NOCASE
                 """, ("videos", videoIds), ("files", fileIds));
             foreach (var version in versions) { version["missing"] = (long)version["missing"]! != 0; version["available"] = (long)version["available"]! != 0; }
-            var covers = db.Rows("""
-                SELECT v.value AS video,coalesce((SELECT preview FROM covers WHERE video=v.value),
-                  (SELECT id FROM previews WHERE video=v.value ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS cover FROM json_each($videos) v
-                """, ("videos", videoIds)).ToDictionary(r => (string)r["video"]!, r => r["cover"]);
+            var display = db.Rows("""
+                SELECT v.value AS video,json_extract(item.data,'$.alternativeTitles') AS aliases,coalesce((SELECT preview FROM covers WHERE video=v.value),
+                  (SELECT id FROM previews WHERE video=v.value ORDER BY origin='uploaded' DESC,rowid LIMIT 1)) AS cover FROM json_each($videos) v JOIN videos item ON item.id=v.value
+                """, ("videos", videoIds)).ToDictionary(r => (string)r["video"]!, r => r);
             // Studios, people, tags and the other links of the listed videos, so the list shows them in columns.
             var links = db.Rows("""
                 SELECT a.video,r.id,r.kind,nullif(a.role,'') AS role,json_extract(r.data,'$.name') AS name FROM associations a JOIN records r ON r.id=a.record
@@ -334,7 +338,8 @@ static class AdminCatalog
                 return new
                 {
                     kind = "video", id, title = item["title"], owner = Ownership.Owner(db, (string?)item["owner"]), locked = (long)item["locked"]! != 0,
-                    coverId = covers.GetValueOrDefault(id), availableVersions = item["availableVersions"], playableVersions = item["playableVersions"],
+                    alternativeTitles = display[id]["aliases"] is string json ? JsonNode.Parse(json) : new JsonArray(),
+                    coverId = display[id]["cover"], availableVersions = item["availableVersions"], playableVersions = item["playableVersions"],
                     durationMs = own.Select(v => v["durationMs"] as long?).Max(),
                     links = links[id].ToArray(), source = sources.GetValueOrDefault(id),
                     versions = own.Select(v => new
@@ -362,7 +367,7 @@ static class AdminCatalog
             var associations = db.Rows("""
                 SELECT a.record AS recordId,r.kind,a.role,a.sortOrder,json_extract(r.data,'$.name') AS name,json_extract(r.data,'$.parentId') AS parentId,
                   (SELECT json_extract(p.data,'$.name') FROM records p WHERE p.id=json_extract(r.data,'$.parentId')) AS parentName,
-                  (SELECT id FROM portraits WHERE person=r.id) AS portraitId
+                  (SELECT id FROM portraits WHERE person=r.id) AS portraitId,(SELECT id FROM logos WHERE studio=r.id) AS logoId
                 FROM associations a JOIN records r ON r.id=a.record WHERE a.video=$id
                 ORDER BY r.kind,a.role,a.sortOrder IS NULL,a.sortOrder,json_extract(r.data,'$.name') COLLATE NOCASE
                 """, ("id", id));
@@ -598,13 +603,13 @@ static class AdminCatalog
             if (q?.Length > 300) throw new ApiError(400, "invalid_query", "Use at most 300 search characters.", "q");
             (string, object?)[] args = [("lib", library), ("kind", kind), ("q", q?.Trim() ?? ""), ("parent", parent ?? "")];
             var where = """
-                 WHERE r.library=$lib AND r.kind=$kind AND ($q='' OR instr(lower(json_extract(r.data,'$.name')||' '||coalesce(json_extract(r.data,'$.handle'),'')),lower($q))>0)
+                 WHERE r.library=$lib AND r.kind=$kind AND ($q='' OR EXISTS(SELECT 1 FROM recordsAliases WHERE target=r.id AND instr(lower(name),lower($q))>0) OR instr(lower(json_extract(r.data,'$.name')||' '||coalesce(json_extract(r.data,'$.handle'),'')),lower($q))>0)
                  AND ($parent='' OR ($parent='none' AND json_extract(r.data,'$.parentId') IS NULL) OR json_extract(r.data,'$.parentId')=$parent)
                 """;
             int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
             var total = (long)db.Rows("SELECT count(*) AS n FROM records r" + where, args)[0]["n"]!;
             var items = db.Rows("""
-                SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId,
+                SELECT r.*,(SELECT id FROM portraits WHERE person=r.id) AS portraitId,(SELECT id FROM logos WHERE studio=r.id) AS logoId,
                   (SELECT count(DISTINCT a.video) FROM associations a WHERE a.record=r.id)+(SELECT count(*) FROM videos v WHERE v.library=r.library AND json_extract(v.data,'$.sourceId')=r.id) AS videoCount,
                   (SELECT json_extract(p.data,'$.name') FROM records p WHERE p.id=coalesce(json_extract(r.data,'$.parentId'),json_extract(r.data,'$.ownerPersonId'))) AS relatedName
                 FROM records r
@@ -643,7 +648,7 @@ static class AdminCatalog
             });
         });
 
-        // A record document replaces every field: fields left out are cleared.
+        // Omitted alternatives survive a full replacement by an older client.
         app.MapMethods(records + "/{id?}", ["POST", "PUT"], (HttpContext ctx, string library, string kind, string? id, JsonObject body, bool? validateOnly) =>
         {
             Metadata.Kind(kind);
@@ -664,7 +669,7 @@ static class AdminCatalog
             else if (id != null) throw Invalid("id", "The server assigns record IDs.");
             var patch = (JsonObject)body.DeepClone();
             foreach (var (key, _) in original)
-                if (!patch.ContainsKey(key)) patch[key] = null;
+                if (key is not ("alternativeTitles" or "alternativeNames") && !patch.ContainsKey(key)) patch[key] = null;
             var prepared = Metadata.Prepare(db, library, kind, id, patch, original);
             if (validateOnly == true) return Results.Ok(new { valid = true });
             id ??= Guid.NewGuid().ToString();
@@ -774,6 +779,7 @@ static class AdminCatalog
                         UPDATE videos SET data=json_set(data,'$.sourceId',$target),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
                         UPDATE records SET data=json_set(data,'$.ownerPersonId',$target),revision=revision+1 WHERE library=$lib AND kind='studios' AND json_extract(data,'$.ownerPersonId')=$id;
                         UPDATE records SET data=json_set(data,'$.parentId',$target),revision=revision+1 WHERE library=$lib AND kind='categories' AND id<>$target AND json_extract(data,'$.parentId')=$id;
+                        UPDATE logos SET studio=$target WHERE studio=$id AND NOT EXISTS(SELECT 1 FROM logos WHERE studio=$target);
                         UPDATE portraits SET person=$target WHERE person=$id AND NOT EXISTS(SELECT 1 FROM portraits WHERE person=$target);
                         """, ("lib", library), ("id", id), ("target", target));
                     portraits.AddRange(Metadata.Remove(db, library, id));

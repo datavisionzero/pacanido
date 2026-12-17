@@ -98,7 +98,7 @@ static class SourceCache
             if (term.Length > 255) throw new ApiError(400, "invalid_field", "Use at most 255 characters.");
             var predicate = field switch
             {
-                null or "name" => term == "" ? "1" : "instr(lower(name),lower($q))>0",
+                null or "name" => term == "" ? "1" : "(instr(lower(name),lower($q))>0 OR EXISTS(SELECT 1 FROM sourcePayloadsAliases WHERE target=sourceRecords.id AND instr(lower(name),lower($q))>0))",
                 "id" => """
                     id IN (SELECT id FROM sourceRecords WHERE job=$job AND pending=0 AND remoteId=$q
                         UNION ALL SELECT id FROM sourceRecords WHERE job=$job AND pending=0 AND externalId1=$q

@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {availability} from './catalog-references.jsx';
 import {Button,Section} from './actions.jsx';
 
 export function LibraryMode({lib,api,run}){
@@ -30,8 +31,9 @@ export function LibraryMode({lib,api,run}){
       <p>Current mode <strong>{current.mode==='personal'?'Personal':'Metashare'}</strong> · {current.profile.name}</p>
       {current.plugin&&<>
         <p>{current.endpoint}<br/>Share <code>{current.shareId}</code></p>
-        {current.error&&<p className="notice error">Sync paused ({current.error}). {current.nextCheck?'Pacanido will retry.':'Check the source and review the mode again.'}</p>}
-        <p>Last check {current.checkedAt?new Date(current.checkedAt*1000).toLocaleString():'pending'}. {current.states.map(s=>s.count+' '+s.state).join(' · ')}</p>
+        {current.error&&<p className="notice error">{['source_authentication','read_unavailable'].includes(current.error)?'Read access unavailable.':'Sync paused ('+current.error+').'} {current.nextCheck?'Pacanido will retry.':'Check the source and review the mode again.'}</p>}
+        <p>Last check {current.checkedAt?new Date(current.checkedAt*1000).toLocaleString():'pending'}. {current.states.map(s=>s.count+' '+availability(s.state)).join(' · ')}</p>
+        {current.nextCheck!=null&&<p>Next library check {new Date(current.nextCheck*1000).toLocaleString()}</p>}
         <small>Open the native editor to review differences and submission decisions.</small>
       </>}
       <form key={current.generation||'personal'} onSubmit={e=>{e.preventDefault();run(preview,'');}} onChange={()=>setReview(null)}>

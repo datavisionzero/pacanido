@@ -3,6 +3,13 @@ import {Badge,Button} from './actions.jsx';
 import {request,kinds,roles,roleLabel,label,schemas,toInput} from './catalog-model.jsx';
 import {collections} from './source-cache.jsx';
 
+export function availability(state){
+  const german=navigator.language.startsWith('de');
+  if(state==='missing')return german?'Derzeit nicht verfügbar':'Currently unavailable';
+  if(state==='archived')return german?'Archiviert':'Archived';
+  return state;
+}
+
 export function Provenance({lib,kind,id}){
   const [links,setLinks]=useState([]);
   useEffect(()=>{
@@ -11,7 +18,11 @@ export function Provenance({lib,kind,id}){
     return ()=>{live=false;};
   },[lib,kind,id]);
   return links.map(link=><p className="hint path" key={JSON.stringify([link.plugin,link.remoteId])}>
-    {link.sourceName} · {link.remoteId}{!link.connected&&' · disconnected'}</p>);
+    {link.sourceName} · {link.remoteId}{!link.connected&&' · disconnected'}
+    {['missing','archived'].includes(link.state)&&<> · <strong>{availability(link.state)}</strong>
+      <br/>Last successful read {link.lastSuccessfulAt?new Date(link.lastSuccessfulAt*1000).toLocaleString():'unknown'}
+      {link.nextCheck!=null&&<> · Next library check {new Date(link.nextCheck*1000).toLocaleString()}</>}</>}
+    {['source_authentication','read_unavailable'].includes(link.syncError)&&<> · Read access unavailable. Review the library connection.</>}</p>);
 }
 
 const identity=e=>JSON.stringify([e.plugin,e.kind,e.id]);
@@ -68,7 +79,7 @@ function Review({item,profile,path,form,setForm,file,videoId,done}){
     unique.forEach(add);
     return initial;
   });
-  const [fields,setFields]=useState(()=>Object.keys(item.fields).filter(k=>!form.fields[k]||file&&k==='title'));
+  const [fields,setFields]=useState(()=>Object.keys(item.fields).filter(k=>!form.fields[k]?.length||file&&k==='title'));
   const [version,setVersion]=useState('');
   function change(entry,target,key){
     const old=choices[entry.token].update;
@@ -89,7 +100,7 @@ function Review({item,profile,path,form,setForm,file,videoId,done}){
     if(video){
       next.videoReference=item.token;
       next.videoOrigin=item.source+' · '+item.id;
-      for(const def of schemas.videos)if(fields.includes(def.key))next.fields[def.key]=toInput(item.fields[def.key]);
+      for(const def of schemas.videos)if(fields.includes(def.key))next.fields[def.key]=def.type==='aliases'?item.fields[def.key]:toInput(item.fields[def.key]);
       if(file&&version)next.versions[file.id]=item.versions.find(v=>v.id===version).versionLabel||'';
     }
     for(const {entry:e,role:r} of [...parts].sort((a,b)=>(a.sortOrder??Infinity)-(b.sortOrder??Infinity))){

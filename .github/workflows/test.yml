@@ -19,6 +19,7 @@ jobs:
       - run: command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: dotnet test tests/Pacanido.Tests
       - run: python3 tests/migration.py
+      - run: python3 tests/catalog-extensions.py
       - run: python3 tests/discovery-advertiser.py
       - run: python3 tests/metadata-sources.py
   image:

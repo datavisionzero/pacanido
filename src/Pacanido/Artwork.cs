@@ -129,6 +129,49 @@ static class Artwork
             }
             catch { File.Delete(path); throw; }
         }
+        app.MapMethods("/admin/libraries/{library}/records/studios/{id}/logo", ["PUT", "DELETE"],
+            async (HttpContext ctx, string library, string id, CancellationToken cancel) =>
+        {
+            using var db = store.Open();
+            long Check()
+            {
+                AdminCatalog.Authorize(ctx, db, library);
+                var studio = Metadata.Find(db, library, "studios", id);
+                var revision = (long)studio["revision"]!;
+                Metadata.Match(ctx, revision);
+                return revision;
+            }
+            Check();
+            string? staged = null;
+            try
+            {
+                (string Format, int Width, int Height) image = default;
+                if (HttpMethods.IsPut(ctx.Request.Method))
+                {
+                    if (ctx.Request.ContentLength is null or <= 0 or > MaxSize)
+                        throw new ApiError(413, "invalid_size", "Specify an image size up to 16 MiB.");
+                    staged = Guid.NewGuid().ToString();
+                    var path = Path.Combine(directory, staged);
+                    await using (var file = new FileStream(path, FileMode.CreateNew))
+                        await ctx.Request.Body.CopyToAsync(file, cancel);
+                    image = await Inspect(path, cancel);
+                }
+                using var tx = db.BeginTransaction();
+                var revision = Check() + 1;
+                var old = db.Rows("DELETE FROM logos WHERE studio=$id RETURNING id", ("id", id)).SingleOrDefault();
+                if (staged != null)
+                    db.Run("INSERT INTO logos(id,studio,format,width,height,size) VALUES($asset,$id,$format,$width,$height,$size)", ("asset", staged),
+                        ("id", id), ("format", image.Format), ("width", image.Width), ("height", image.Height), ("size", ctx.Request.ContentLength));
+                db.Run("UPDATE records SET revision=$revision WHERE id=$id", ("revision", revision), ("id", id));
+                tx.Commit();
+                var logoId = staged;
+                staged = null;
+                if (old != null) Delete((string)old["id"]!);
+                ctx.Response.Headers.ETag = "\"" + revision + "\"";
+                return Results.Ok(new { id, revision, logoId });
+            }
+            finally { if (staged != null) Delete(staged); }
+        });
         const string root = "/api/provider/libraries/{library}";
         app.MapPost(root + "/videos/{video}/previews", (HttpContext ctx, string library, string video, CancellationToken cancel) => Upload(ctx, library, video, null, cancel));
         app.MapPost(root + "/people/{person}/portrait", (HttpContext ctx, string library, string person, CancellationToken cancel) => Upload(ctx, library, null, person, cancel));
@@ -137,25 +180,28 @@ static class Artwork
         {
             using var db = store.Open();
             Access.Library(ctx, db, library);
+            ctx.Response.Headers.CacheControl = "private, no-cache";
             return Serve(db, library, id, size, cancel);
         });
-        // The admin console shows covers and portraits without a library grant.
+        // The admin console shows covers, logos and portraits without a library grant.
         app.MapGet("/admin/libraries/{library}/previews/{id}", (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
         {
             using var db = store.Open();
             Access.User(ctx, db, true);
+            ctx.Response.Headers.CacheControl = "private, no-cache";
             return Serve(db, library, id, size, cancel);
         });
     }
 
-    /// <summary>A preview image or portrait of the library, at its original size or scaled to 320 or 1280 pixels.</summary>
+    /// <summary>A preview image, studio logo or portrait of the library, at its original size or scaled to 320 or 1280 pixels.</summary>
     static async Task<IResult> Serve(Microsoft.Data.Sqlite.SqliteConnection db, string library, string id, int? size, CancellationToken cancel)
     {
         var directory = Path.Combine(Server.DataDirectory, "assets");
-        var row = db.Rows("SELECT p.id,p.format FROM previews p JOIN videos v ON v.id=p.video WHERE p.id=$id AND v.library=$lib UNION ALL SELECT a.id,a.format FROM portraits a JOIN records r ON r.id=a.person WHERE a.id=$id AND r.library=$lib",
+        var row = db.Rows("SELECT p.id,p.format FROM previews p JOIN videos v ON v.id=p.video WHERE p.id=$id AND v.library=$lib UNION ALL SELECT a.id,a.format FROM logos a JOIN records r ON r.id=a.studio WHERE a.id=$id AND r.library=$lib UNION ALL SELECT a.id,a.format FROM portraits a JOIN records r ON r.id=a.person WHERE a.id=$id AND r.library=$lib",
             ("id", id), ("lib", library)).FirstOrDefault() ?? throw new ApiError(404, "unknown_image", "Image was not found.");
         if (size is not (null or 320 or 1280)) throw new ApiError(400, "invalid_size", "Select 320, 1280 or original.", "size");
         var path = Path.GetFullPath(Path.Combine(directory, (string)row["id"]!));
+        if (!File.Exists(path)) throw new ApiError(404, "unknown_image", "Image was not found.");
         var mime = "image/" + row["format"];
         if (size != null)
         {

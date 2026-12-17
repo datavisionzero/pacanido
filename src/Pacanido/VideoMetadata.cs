@@ -13,7 +13,7 @@ static class VideoMetadata
         Profiles.CheckCodes(db, library, "videos", body, stored ?? fields);
         foreach (var (key, node) in body)
         {
-            if (key is "files" or "locked" or "takeover") continue;
+            if (key is "alternativeTitles" or "files" or "locked" or "takeover") continue;
             if (key == "providerProfileId") throw Profiles.Removed();
             bool known = key is "title" or "description" or "recordedOn" or "publishedOn" or "sourceId" or "sourceUrl" or "externalId1" or "externalId2"
                 || Enumerable.Range(1, 5).Any(i => key == "customString" + i || key == "customBoolean" + i || key == "customInteger" + i);
@@ -34,6 +34,7 @@ static class VideoMetadata
             fields[key] = node.DeepClone();
         }
         fields["title"] = Access.Name((string?)fields["title"], "title");
+        Alternatives.Apply(fields, body, "title", stored);
         return fields;
     }
     static Dictionary<string, object?> Video(SqliteConnection db, string library, string id) =>

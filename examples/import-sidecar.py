@@ -56,7 +56,7 @@ else:
                 else:
                     parent_id=plan["bindings"][parent]["id"] if parent else None
                     matches=[r for r in matches if r.get("parentId")==parent_id]
-            if matches and (kind=="people" or len(matches)!=1):
+            if matches and (kind in ("people","studios") or len(matches)!=1):
                 choices=[{"id":r["id"],"name":r["name"],"revision":r["revision"]} for r in matches]
                 raise SystemExit("Resolve "+local+" with --bindings before import. Candidates: "+json.dumps(choices))
             if matches:

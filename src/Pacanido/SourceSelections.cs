@@ -67,7 +67,7 @@ sealed class SourceSelections(SqliteConnection db, string library)
                 var patch = new JsonObject();
                 foreach (var field in update)
                 {
-                    if (JsonFields.Text(field, "update") is not string name || incoming[name] is not JsonValue value) throw Invalid();
+                    if (JsonFields.Text(field, "update") is not string name || incoming[name] is not { } value || value is not JsonValue && name != "alternativeNames") throw Invalid();
                     patch[name] = value.DeepClone();
                 }
                 var fields = Metadata.Prepare(db, library, kind, target, patch, JsonNode.Parse((string)row["data"]!)!.AsObject());

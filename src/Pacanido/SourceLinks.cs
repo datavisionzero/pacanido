@@ -167,8 +167,10 @@ static class SourceLinks
                 generation = Metashare.LinkContext(db, library, id);
                 pending = links.Where(l => NeedsLink(db, library, grant.Plugin, l)).ToHashSet();
             }
+            Action? saveReads = null;
             if (pending.Count != 0 && generation != null)
-                await Metashare.VerifyLinks(db, host, library, generation, pending.Select(l => (l.Kind, l.RemoteId)).ToArray(), cancel);
+                saveReads = await Metashare.VerifyLinks(db, host, library, generation,
+                    pending.Select(l => (l.Kind, l.RemoteId, l.Target)).ToArray(), cancel);
             else if (pending.Count != 0)
                 await Verify(host, grant, links.Where(l => l.Kind == "videos" || pending.Contains(l)).ToList(), cancel);
             cancel.ThrowIfCancellationRequested();
@@ -191,6 +193,7 @@ static class SourceLinks
                 db.Run($"UPDATE {table} SET revision=revision+1 WHERE id=$target AND library=$lib",
                     ("target", link.Target), ("lib", library));
             }
+            saveReads?.Invoke();
             var result = retry.Save(new
             {
                 plugin = id,

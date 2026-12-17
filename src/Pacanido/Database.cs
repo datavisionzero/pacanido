@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 24;
+    public const int SchemaVersion = 25;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -38,6 +38,18 @@ sealed class Database
             {
                 AddColumn("previews", "sourceFile", "TEXT");
                 AddColumn("previews", "origin", "TEXT NOT NULL DEFAULT 'uploaded'");
+            }
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='shareRecords'").Count != 0)
+            {
+                AddColumn("shareRecords", "readProof", "TEXT");
+                AddColumn("shareRecords", "proofScope", "TEXT");
+                AddColumn("shareRecords", "lastSuccessfulAt", "INTEGER");
+                AddColumn("shareRecords", "appliedLogo", "TEXT");
+                // Earlier versions stored entire batch responses, including unknown extensions.
+                db.Run("""
+                    UPDATE shareRecords SET base=json_remove(base,'$.readProof'),published=json_remove(published,'$.readProof')
+                    WHERE json_type(base,'$.readProof') IS NOT NULL OR json_type(published,'$.readProof') IS NOT NULL
+                    """);
             }
             AddColumn("folders", "lastSuccessfulScan", "INTEGER");
             AddColumn("folders", "activeScan", "TEXT");
@@ -139,6 +151,7 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS previews(id TEXT PRIMARY KEY, video TEXT NOT NULL REFERENCES videos, format TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL,origin TEXT NOT NULL DEFAULT 'uploaded',sourceFile TEXT);
             CREATE TABLE IF NOT EXISTS covers(video TEXT PRIMARY KEY REFERENCES videos ON DELETE CASCADE,preview TEXT REFERENCES previews ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS staged(id TEXT PRIMARY KEY,library TEXT NOT NULL REFERENCES libraries,owner TEXT NOT NULL REFERENCES providers,format TEXT NOT NULL,width INTEGER,height INTEGER,size INTEGER,expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS logos(id TEXT PRIMARY KEY,studio TEXT UNIQUE NOT NULL REFERENCES records ON DELETE CASCADE,format TEXT NOT NULL,width INTEGER,height INTEGER,size INTEGER,validator TEXT);
             CREATE TABLE IF NOT EXISTS portraits(id TEXT PRIMARY KEY,person TEXT UNIQUE REFERENCES records ON DELETE CASCADE,format TEXT NOT NULL,width INTEGER,height INTEGER,size INTEGER);
             CREATE TABLE IF NOT EXISTS sprites(id TEXT PRIMARY KEY,file TEXT REFERENCES files ON DELETE CASCADE,map TEXT NOT NULL,sheet TEXT,origin TEXT NOT NULL DEFAULT 'generated',format TEXT NOT NULL DEFAULT 'jpeg');
             CREATE TABLE IF NOT EXISTS imageErrors(file TEXT REFERENCES files ON DELETE CASCADE,step TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(file,step));
@@ -248,6 +261,7 @@ sealed class Database
             CREATE INDEX IF NOT EXISTS feedback_subject ON feedback(subject);
             """, ("id", Guid.NewGuid().ToString()));
         if (legacy) db.Run("REINDEX NOCASE");
+        Alternatives.Initialize(db, legacy);
         Sync.Initialize(db);
         // Data steps, keyed on the schema version the database is upgraded from.
         if (legacy && version < 11)

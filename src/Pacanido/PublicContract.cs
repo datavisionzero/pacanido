@@ -2,6 +2,30 @@ using Microsoft.OpenApi;
 
 static class PublicContract
 {
+    static OpenApiSchema AlternativesSchema() => new()
+    {
+        Type = JsonSchemaType.Array, MaxItems = 50,
+        Description = "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming.",
+        Items = new OpenApiSchema { Type = JsonSchemaType.String, MinLength = 1 }
+    };
+
+    static OpenApiSchema CatalogSchema(bool video)
+    {
+        var fields = new Dictionary<string, IOpenApiSchema>
+        {
+            ["id"] = new OpenApiSchema { Type = JsonSchemaType.String },
+            ["revision"] = new OpenApiSchema { Type = JsonSchemaType.Integer },
+            [video ? "title" : "name"] = new OpenApiSchema { Type = JsonSchemaType.String },
+            [video ? "alternativeTitles" : "alternativeNames"] = AlternativesSchema()
+        };
+        if (!video) fields["logoId"] = new OpenApiSchema
+        {
+            Type = JsonSchemaType.String | JsonSchemaType.Null,
+            Description = "Studio logo. Use the library preview route with this local image ID."
+        };
+        return new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields };
+    }
+
     static OpenApiSchema VideoListSchema()
     {
         const JsonSchemaType text = JsonSchemaType.String, number = JsonSchemaType.Integer, nullable = JsonSchemaType.Null;
@@ -31,16 +55,20 @@ static class PublicContract
                     }
                 }
             };
+        ((OpenApiSchema)fields["studios"].Items!).Properties!["logoId"] = new OpenApiSchema
+            { Type = text, Description = "Local image ID for the library preview route." };
         foreach (var key in Browse.VideoFields)
             fields[key] = new OpenApiSchema
             {
                 Type = nullable | (key.StartsWith("customInteger") ? number : key.StartsWith("customBoolean") ? JsonSchemaType.Boolean : text),
                 Format = key is "publishedOn" or "recordedOn" ? "date" : null
             };
+        var required = fields.Keys.ToHashSet();
+        fields["alternativeTitles"] = AlternativesSchema();
         return new OpenApiSchema
         {
             Type = JsonSchemaType.Array,
-            Items = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields, Required = fields.Keys.ToHashSet() }
+            Items = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields, Required = required }
         };
     }
 
@@ -65,8 +93,13 @@ static class PublicContract
                 };
                 foreach (var (path, item) in doc.Paths)
                 {
+                    if (path.EndsWith("/records/{kind}/{id}") || path.EndsWith("/videos/{id}"))
+                        item.Operations![HttpMethod.Get].Responses!["200"].Content!["application/json"].Schema = CatalogSchema(path.EndsWith("/videos/{id}"));
                     if (path.EndsWith("/records/{kind}") && item.Operations!.TryGetValue(HttpMethod.Get, out var records))
                     {
+                        records.Description = "Search primary and alternative names by case-insensitive substring. Each ID occurs once. People and studios support alternativeNames.";
+                        records.Responses!["200"].Content!["application/json"].Schema =
+                            new OpenApiSchema { Type = JsonSchemaType.Array, Items = CatalogSchema(false) };
                         records.Parameters ??= [];
                         var viewer = path.StartsWith("/api/media/");
                         records.Parameters.Add(new OpenApiParameter
@@ -138,7 +171,7 @@ static class PublicContract
                         OpenApiSchema Many(OpenApiSchema item) => new() { Type = JsonSchemaType.Array, Items = item };
                         foreach (var (name, description, schema) in new (string, string, OpenApiSchema)[]
                         {
-                            ("search", "Case-insensitive substring of the title.", Text()),
+                            ("search", "Case-insensitive substring of the primary or an alternative title. Each video occurs once.", Text()),
                             ("sort", "title (default), recordedOn, publishedOn, createdAt, lastPlayback or playCount; other values return 400 invalid_sort. Ties use the video ID.", Text("title", "recordedOn", "publishedOn", "createdAt", "lastPlayback", "playCount")),
                             ("direction", "desc for descending order; ascending otherwise.", Text("asc", "desc")),
                             ("offset", "Items to skip. A value that is not a number returns 400.", new() { Type = JsonSchemaType.Integer, Minimum = "0", Default = 0 }),
@@ -199,6 +232,13 @@ static class PublicContract
                         import.Description = "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.";
                     if (path.EndsWith("/libraries/{library}/profile"))
                         item.Operations![HttpMethod.Get].Description = "The library's profile from the profile catalog: profileId, name, description, revision, publisherRevision and definition (labels, externalIds and codes). revision is this server's own counter and changes with every visible change, including a new publisherRevision; publisherRevision is the publisher's number from the profile file, or null for profiles without one. Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.";
+                    if (path.EndsWith("/records/{kind}") || path.EndsWith("/records/{kind}/{id}") ||
+                        path.EndsWith("/videos") || path.EndsWith("/videos/{id}"))
+                        foreach (var (method, operation) in item.Operations!)
+                            if (method == HttpMethod.Post || method == HttpMethod.Patch)
+                                operation.Description = ((operation.Description ?? "") + " Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.").Trim();
+                    if (path == "/api/media/libraries/{library}/previews/{id}")
+                        item.Operations![HttpMethod.Get].Description = "Read a local preview, portrait or studio logo with this library’s viewer grant.";
                     var scheme = path.StartsWith("/api/provider/") ? "providerKey" : path.StartsWith("/api/media/") || path is "/api/logout" or "/api/device/inspect" or "/api/device/confirm" or "/api/device/phone-code" ? "userSession" : null;
                     if (scheme != null)
                         foreach (var operation in item.Operations!.Values)

@@ -68,7 +68,7 @@ static class Folders
             const string files = "(SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE d.library=$lib)";
             const string videos = "(SELECT id FROM videos WHERE library=$lib)";
             var assets = db.Rows("SELECT id FROM staged WHERE library=$lib UNION SELECT id FROM previews WHERE video IN " + videos +
-                " UNION SELECT id FROM portraits WHERE person IN(SELECT id FROM records WHERE library=$lib) UNION SELECT id FROM sprites WHERE file IN " + files, ("lib", library));
+                " UNION SELECT id FROM logos WHERE studio IN(SELECT id FROM records WHERE library=$lib) UNION SELECT id FROM portraits WHERE person IN(SELECT id FROM records WHERE library=$lib) UNION SELECT id FROM sprites WHERE file IN " + files, ("lib", library));
             db.Run("DELETE FROM playback WHERE file IN " + files + "; DELETE FROM progress WHERE file IN " + files + "; DELETE FROM intervals WHERE file IN " + files +
                 "; DELETE FROM files WHERE id IN " + files + "; DELETE FROM feedback WHERE subject IN " + videos +
                 "; DELETE FROM feedback WHERE subject IN(SELECT id FROM records WHERE library=$lib); DELETE FROM playlists WHERE library=$lib; DELETE FROM previews WHERE video IN " + videos +

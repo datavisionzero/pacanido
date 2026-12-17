@@ -151,7 +151,7 @@ To replace a plugin in one library, open **Libraries → [library] → Metadata*
 
 The plugin stays installed for other libraries. Switching removes its settings for this library only. Resolve any open suggestions from that plugin in this library first. Matching runs in the background. Existing videos keep their metadata until a match is accepted. Locked videos stay locked. If verification fails, the library keeps its original configuration.
 
-If different person IDs in one API result would map to the same person by name, the match waits under **Catalog → Suggestions**. Accepting it creates separate records for the people who lack an ID match. Check the existing records first to avoid duplicates.
+If only the primary name matches a person or studio, review the suggestion before reusing the record. An alternative name never establishes a link. If different person IDs in one API result would map to the same person by name, the match waits under **Catalog → Suggestions**. Accepting it creates separate records for the people who lack an ID match. Check the existing records first to avoid duplicates.
 
 Choose **File matching** for each source on its **Libraries** tab. **Connect an API source** starts with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
 
@@ -186,11 +186,21 @@ Each link keeps the service identity and remote record ID through local changes 
 
 See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 
+### Alternative titles, names and studio logos
+
+Open a video, person or studio in **Catalog**, choose **Edit** and select **Add alternative**. The first title or name stays the primary display and sort value. Search finds each matching record once. Different people and studios may share alternative names. Select the intended record by identity when reviewing imports.
+
+Open a studio to upload, replace or remove its logo. Selecting a file saves it immediately. Pacanido checks the studio revision and validates static JPEG, PNG and WebP files up to 16 MiB. The [editor contract](contracts/editor-catalog.md) describes changes and the [media API](contracts/README.md#browsing-and-playback) serves the local images.
+
+Schema 25 backs up an older database before migration and builds local search tables from the existing catalog and cached reference documents. Keep the database and assets together in a protected backup. The database includes private Metashare credentials.
+
 ### Library mode and Metashare synchronization
 
 New and upgraded libraries start in **Personal** mode. To follow published records, connect a Metashare API source with a separate server Read key. You can leave the library selection empty during connection setup. Open **Libraries → your library → Settings → Library mode**, select **Metashare** and the exact source, then preview and confirm. Preview downloads the published profile automatically when the share offers it. For older shares, supply the official pacanido JSON export for a new or revised custom profile. Review the publisher revision, existing values, affected libraries and any additional submission requirements before confirming.
 
 The server checks linked videos and shared records even while the Mac editor is closed. It downloads published changes and artwork after alignment, preserves local work and exposes differences for review. The editor owns submissions and the member key. Returning to Personal stops these checks and retains metadata and comparison history. Lookup and match observation settings remain independent. See the [editor integration and recovery guide](contracts/editor-metashare.md).
+
+**Currently unavailable** means the server cannot confirm publication. Only an explicit archive status displays **Archived**. The catalog keeps the local record, links, artwork and edits. The record view shows the last successful read and the next scheduled library check. A loss of Read access pauses synchronization. Restore access and review the connection again. A Read key can identify a retained archive only after a supported share supplied a proof while that record was visible. A new key requires a new visible read.
 
 ### Automatic match observations for Metashare
 

@@ -155,7 +155,7 @@ static class LibraryFiles
                 "errors" => "(f.analysisError IS NOT NULL OR f.hashError IS NOT NULL OR f.shaError IS NOT NULL)",
                 _ => throw new ApiError(400, "invalid_status", "Choose a valid file status.", "status")
             };
-            var where = " WHERE d.library=$lib AND " + filter + " AND ($folder='' OR f.folder=$folder) AND ($q='' OR instr(lower(f.rel||' '||coalesce(v.title,'')||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0)";
+            var where = " WHERE d.library=$lib AND " + filter + " AND ($folder='' OR f.folder=$folder) AND ($q='' OR EXISTS(SELECT 1 FROM videosAliases WHERE target=v.id AND instr(lower(name),lower($q))>0) OR instr(lower(f.rel||' '||coalesce(v.title,'')||' '||coalesce(f.oshash,'')||' '||coalesce(f.sha256,'')),lower($q))>0)";
             (string, object?)[] args = [("lib", library), ("folder", folder ?? ""), ("q", q?.Trim() ?? "")];
             int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
             var summary = db.Rows("SELECT count(*) AS total,coalesce(sum(" + Available + "),0) AS available,coalesce(sum(f.missing),0) AS missing,coalesce(sum(f.video IS NULL),0) AS unassigned,coalesce(sum(f.oshash IS NOT NULL),0) AS hashed" + Join + " WHERE d.library=$lib", ("lib", library))[0];

@@ -203,6 +203,19 @@
         },
         "sourceUrl": {
           "type": "string"
+        },
+        "alternativeTitles": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
         }
       },
       "required": [
@@ -345,6 +358,19 @@
         },
         "customBoolean5": {
           "type": "boolean"
+        },
+        "alternativeNames": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
         }
       },
       "required": [
@@ -533,6 +559,19 @@
         },
         "customBoolean5": {
           "type": "boolean"
+        },
+        "alternativeNames": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
         }
       },
       "required": [

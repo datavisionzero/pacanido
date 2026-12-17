@@ -87,7 +87,15 @@ Provider file lists and newly journaled sync file records expose independent Boo
 
 Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `externalId2=VALUE` for people, studios and categories. For example, when the selected profile maps `people.externalId1` to PRDB, query `records/people?externalId1=001234` to find the same person after a name change. Matching is exact and case-sensitive, preserves leading zeros and whitespace, and treats `null` as a literal string. URL-encode values. Repeated values within a slot are alternatives; different slots and other filters are combined with AND. IDs are at most 36 characters, as on writes. Unsupported slots or record types return `400`. External IDs are not unique constraints; the paginated response can contain multiple matches.
 
+## Alternative titles and names
+
+Video documents support `"alternativeTitles":["Port","Hafen"]`. People and studios support `"alternativeNames":["Daybreak","Aube"]`. These optional fields use ordered lists of up to 50 nonempty strings. See the [validation and replacement rules](editor-catalog.md#catalogaliases). They work in provider writes, sidecars, snapshots and changes. Omission preserves existing lists on imports, including video replacement and takeover. Send [] or null to clear a list. A conflicting primary rename fails validation. Search does not establish identity. Verify IDs before choosing bindings.
+
 ## Browsing and playback
+
+Use `GET /api/media/libraries/{library}/videos?search=Hafen` for primary and alternative titles. Use `records/people?search=Aube` or `records/studios?search=Aube` under the same prefix for names. Each matching ID occurs once before pagination. Lists and detail documents retain the primary value and include stored alternatives. Absent arrays mean empty.
+
+Studio list and detail documents can include `logoId`. A studio reference in a video list can also include this ID. Fetch the local image via `GET /api/media/libraries/{library}/previews/{logoId}?size=320` with the viewer session. Use 1280 for a larger preview or omit size for original bytes. Refresh the studio after an image change. A provider with a grant can retrieve original bytes from its library assets route. Local IDs are distinct from source artwork use IDs.
 
 `GET /api/media/libraries?include=libraryStats` adds `videoCount` and `lastPlayback` to each accessible library. The count includes all catalog videos, counting multiple versions once. The timestamp is the viewer’s latest playback progress in Unix milliseconds, or `null` if none exists.
 
@@ -125,4 +133,4 @@ A portable sidecar contains shared catalog data and file references. It excludes
 
 An import plan contains `document`, `bindings` keyed by document-local record ID, `versions` keyed by document version index, and `assets` keyed by relative artwork path. A binding identifies a destination ID, its observed revision, and the action reuse or update. Unbound records are created. Each version binding requires the destination MediaFile ID and revision. Assets refer to staged uploads owned by the importing provider in this library. Pass `validateOnly=true` for preflight. The command-line tools expose unresolved files and assets and support explicit `--accept-missing`.
 
-The examples directory includes single-video import, export and resumable collection import. Keep the collection state outside read-only media. Preserve a cached plan to retry an interrupted commit with the original idempotency key. Supply explicit bindings for people with matching names.
+The examples directory includes single-video import, export and resumable collection import. Keep the collection state outside read-only media. Preserve a cached plan to retry an interrupted commit with the original idempotency key. Supply explicit bindings for people and studios with matching names.

@@ -184,6 +184,17 @@ public class SourceFilterTests
         Assert.Equal(["Title a", "Title b", "Title c"], Ids(body));
         (_, body) = await Search(plain.Id, new { collection = "videos" });
         Assert.Equal(5, Ids(body).Length);
+        db.Run("""
+            UPDATE sourcePayloads SET payload=json_set(payload,'$.video.alternativeTitles',json_array('Harbor','Harbor II'))
+            WHERE json_extract(payload,'$.video.id')='Title a'
+            """);
+        (status, body) = await Search(plain.Id, new { collection = "videos", query = "HARBOR" });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["Title a"], Ids(body));
+        Assert.Equal(2, body["items"]![0]!["fields"]!["alternativeTitles"]!.AsArray().Count);
+        db.Run("UPDATE sourcePayloads SET payload=json_remove(payload,'$.video.alternativeTitles')");
+        (_, body) = await Search(plain.Id, new { collection = "videos", query = "harbor" });
+        Assert.Empty(Ids(body));
 
         (status, body) = await Search(plain.Id, new { collection = "videos", filters = new { publishedFrom = "2026-03-01", publishedTo = "2026-02-28" } });
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_field"), (status, (string?)body["code"]));

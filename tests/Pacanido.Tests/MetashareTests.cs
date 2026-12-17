@@ -18,7 +18,13 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     string share = Guid.NewGuid().ToString(), title = "Start", name = "Anna", mode = "", generation = "";
     long revision = 1, personRevision = 1, publisher;
     int requests, versions;
-    int downloads;
+    int downloads, batches, logoReads;
+    string apiKey = "server-key";
+    bool hideSurvivor;
+    bool proofSupport, rejectProof, logoSupport, artworkSupport, aliases;
+    JsonObject? comparison;
+    string? logo;
+    HttpStatusCode logoStatus = HttpStatusCode.OK;
     bool? exportAvailable;
     long? sourcePublisher;
     JsonObject? export;
@@ -63,6 +69,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             foreach (var field in labels.Keys.Where(k => k.StartsWith(type + ".")).Select(k => k.Split('.')[1])
                 .Append(type == "video" ? "title" : "name").Distinct())
                 fields.Add(new JsonObject { ["name"] = field, ["kind"] = field == "customString1" ? "text" : "name", ["label"] = labels.GetValueOrDefault(type + "." + field) });
+            if (type == "video") fields.Add(new JsonObject { ["name"]="alternativeTitles", ["kind"]="nameList" });
             if (profileSlots && type == "person")
             {
                 fields.Add(JsonNode.Parse("""{"name":"externalId1","kind":"externalId","system":"registry"}"""));
@@ -85,7 +92,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken cancel)
     {
         requests++;
-        Assert.Equal("Bearer server-key", req.Headers.Authorization!.ToString());
+        Assert.Equal("Bearer " + apiKey, req.Headers.Authorization!.ToString());
         var path = req.RequestUri!.AbsoluteUri;
         Assert.StartsWith(Endpoint, path);
         if (mode == "denied") return new(HttpStatusCode.Forbidden);
@@ -94,6 +101,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         if (path == Endpoint + "contributions/v1/capabilities")
         {
             var result = Capabilities();
+            if (proofSupport) result["recordReadProof"] = true;
+            if (logoSupport) result["studioLogoArtwork"] = true;
             if (exportAvailable != null) result["profile"]!["exportAvailable"] = exportAvailable.Value;
             return Reply(result);
         }
@@ -101,7 +110,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         {
             long rev = sourcePublisher ?? publisher;
             return Reply(new { apiVersion = "1", name = "Share", authentication = "bearer",
-                capabilities = new[] { "hashLookup" }, hashAlgorithms = new[] { "oshash" },
+                capabilities = artworkSupport ? new[] { "hashLookup", "artwork" } : new[] { "hashLookup" }, hashAlgorithms = new[] { "oshash" },
                 profiles = new[] { rev == 0 ? "*" : "custom" }, profileRevisions = rev == 0 ? null : new { custom = rev } });
         }
         if (path == Endpoint + "contributions/v1/profile/export")
@@ -112,13 +121,36 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             onDownload?.Invoke();
             return exportStatus == HttpStatusCode.OK ? Reply(export!) : new(exportStatus);
         }
+        if (logo != null && path == Endpoint + "v1/artwork/" + logo)
+        {
+            logoReads++;
+            if (logoStatus != HttpStatusCode.OK) return new(logoStatus);
+            if (req.Headers.IfNoneMatch.SingleOrDefault()?.Tag == "\"" + logo + "\"") return new(HttpStatusCode.NotModified);
+            var result = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(Convert.FromBase64String("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
+            };
+            result.Headers.ETag = new("\"" + logo + "\"");
+            return result;
+        }
         if (path == Endpoint + "v1/artwork/" + Picture)
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")) };
         var changes = path.EndsWith("/changes");
         Assert.Equal(Endpoint + "contributions/v1/records/" + (changes ? "changes" : "batch"), path);
         var items = JsonNode.Parse(await req.Content!.ReadAsStringAsync(cancel))!["items"]!.AsArray();
         Assert.InRange(items.Count, 1, 50);
-        if (!changes) onBatch?.Invoke();
+        Assert.Equal(!changes && proofSupport, req.Headers.Contains("Prefer"));
+        if (!changes && proofSupport) Assert.Equal("include-read-proof", req.Headers.GetValues("Prefer").Single());
+        if (!changes) { batches++; onBatch?.Invoke(); }
+        else
+        {
+            comparison = items[0]!.AsObject();
+            if (rejectProof && comparison.ContainsKey("readProof"))
+            {
+                proofSupport = rejectProof = false;
+                return new(HttpStatusCode.BadRequest);
+            }
+        }
         var rows = new JsonArray();
         foreach (var item in items)
         {
@@ -128,6 +160,11 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             var rev = person ? personRevision : revision;
             var token = new string((char)('a' + rev + (person ? 0 : versions)), 43);
             var merged = id == Video && mode == "merge";
+            if (hideSurvivor && id == Survivor)
+            {
+                rows.Add(new JsonObject { ["id"]=id, ["status"]="missing" });
+                continue;
+            }
             if (mode is "missing" or "archived")
             {
                 rows.Add(new JsonObject { ["id"]=id, ["status"]=mode });
@@ -169,6 +206,13 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
                         doc["coverImageId"]=Picture;
                     }
                     row["versions"]=versions == 0 ? new JsonArray() : JsonNode.Parse("""[{"id":"exver00001","oshash":"0123456789abcdef","confidence":"exact","confirmations":2}]""");
+                }
+                if (proofSupport && !merged) row["readProof"] = "ExampleReadProof" + batches;
+                if (aliases && (string?)row["type"] == "video") doc["alternativeTitles"] = new JsonArray("Harbor");
+                if ((string?)row["type"] == "studio")
+                {
+                    if (aliases) doc["alternativeNames"] = new JsonArray("Sunrise");
+                    if (logo != null) doc["logoImageId"] = logo;
                 }
                 row["document"]=doc;
             }
@@ -344,6 +388,220 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     }
 
     [Fact]
+    public async Task RedirectNeedsDirectPublicationAndANewProof()
+    {
+        await using var test = await Start();
+        proofSupport = true;
+        await Configure();
+        await Run();
+        mode = "merge";
+        hideSurvivor = true;
+        await Run();
+        var hidden = await Detail();
+        Assert.Equal("missing", (string?)hidden["state"]);
+        Assert.Equal(Video, (string?)hidden["remoteId"]);
+        Assert.Empty(hidden["redirects"]!.AsArray());
+        hideSurvivor = false;
+        await Run();
+        var moved = await Detail();
+        Assert.Equal(Survivor, (string?)moved["remoteId"]);
+        Assert.Equal(Survivor, (string?)moved["published"]!["id"]);
+        Assert.Single(moved["redirects"]!.AsArray());
+        mode = "archived";
+        await Run();
+        Assert.Equal(Survivor, (string?)comparison!["id"]);
+        Assert.Equal("ExampleReadProof5", (string?)comparison["readProof"]);
+        Assert.Equal("archived", (string?)(await Detail())["state"]);
+    }
+
+    [Fact]
+    public async Task KeyReplacementWaitsForPublicationAndAcquiresANewProof()
+    {
+        await using var test = await Start();
+        proofSupport = true;
+        await Configure();
+        await Run();
+        using var db = test.Test.Open();
+        apiKey = "replacement-key";
+        db.Run("UPDATE plugins SET settings=json_set(settings,'$.apiKey',$key) WHERE id=$id", ("key", apiKey), ("id", plugin.Id));
+        mode = "missing";
+        await Run();
+        Assert.False(comparison!.ContainsKey("readProof"));
+        Assert.Equal(1, batches);
+        Assert.Equal("missing", (string?)(await Detail())["state"]);
+        mode = "";
+        await Run();
+        Assert.False(comparison!.ContainsKey("readProof"));
+        Assert.Equal(2, batches);
+        await Run();
+        Assert.Equal("ExampleReadProof2", (string?)comparison!["readProof"]);
+        Assert.Equal(2, batches);
+    }
+
+    [Fact]
+    public async Task OldPublishedAlternativesAreImportedOnceAndCanBeRemoved()
+    {
+        await using var test = await Start();
+        await Configure();
+        await Run();
+        using var db = test.Test.Open();
+        db.Run("""
+            UPDATE shareRecords SET published=json_set(published,'$.document.alternativeTitles',json_array('Harbor')),
+                base=json_set(base,'$.document.alternativeTitles',json_array('Harbor'))
+            """);
+        aliases = true;
+        await Run();
+        Assert.Equal("Harbor", (string?)(await Playback())["alternativeTitles"]![0]);
+        var imported = await Detail();
+        await Run();
+        Assert.Equal((long)imported["version"]!, (long)(await Detail())["version"]!);
+        aliases = false;
+        revision++;
+        await Run();
+        Assert.Null((await Playback())["alternativeTitles"]);
+    }
+
+    [Fact]
+    public async Task PrivateProofBackfillRecoveryAndDowngrade()
+    {
+        await using var test = await Start();
+        await Configure();
+        await Run();
+        var original = await Detail();
+        using var db = test.Test.Open();
+        // Simulate schema 24 including an unknown extension retained verbatim.
+        db.Run("""
+            UPDATE shareRecords SET published=json_set(published,'$.readProof','LegacyProof'),
+                base=json_set(base,'$.readProof','LegacyProof');
+            ALTER TABLE shareRecords DROP COLUMN readProof;
+            ALTER TABLE shareRecords DROP COLUMN proofScope;
+            ALTER TABLE shareRecords DROP COLUMN lastSuccessfulAt;
+            ALTER TABLE shareRecords DROP COLUMN appliedLogo;
+            PRAGMA user_version=24;
+            """);
+        void Restart()
+        {
+            host = new PluginHost(new Database(test.Test.Directory), NullLoggerFactory.Instance, this);
+            host.Load(server.App);
+        }
+        Restart();
+        proofSupport = true;
+        await Run();
+        var upgraded = await Detail();
+        Assert.Equal(2, batches);
+        Assert.Equal((long)original["version"]!, (long)upgraded["version"]!);
+        Assert.DoesNotContain("Proof", upgraded.ToJsonString());
+        var last = (long)upgraded["lastSuccessfulAt"]!;
+        Assert.True(last > 0);
+        Restart();
+        mode = "archived";
+        await Run();
+        Assert.Equal("ExampleReadProof2", (string?)comparison!["readProof"]);
+        Assert.Equal(Video, (string?)comparison["id"]);
+        Assert.Equal(1, (long)comparison["revision"]!);
+        Assert.Equal(new string('b', 43), (string?)comparison["changeToken"]);
+        Assert.Equal("archived", (string?)(await Detail())["state"]);
+        mode = "missing";
+        await Run();
+        Assert.Equal(2, batches);
+        var page = await Call(Root + "/records?generation=" + generation);
+        Assert.DoesNotContain("Proof", page.ToJsonString());
+        Assert.Equal(last, (long)page["items"]![0]!["lastSuccessfulAt"]!);
+        Assert.Equal("missing", (string?)(await Detail())["state"]);
+        Assert.True(JsonNode.DeepEquals(original["base"], (await Detail())["base"]));
+        mode = "";
+        await Run();
+        Assert.Equal("current", (string?)(await Detail())["state"]);
+        rejectProof = true;
+        await Run();
+        Assert.False(comparison!.ContainsKey("readProof"));
+        Assert.Equal(2, batches);
+        proofSupport = true;
+        mode = "";
+        title = "Recovered"; revision++;
+        await Run();
+        Assert.Equal(title, (string?)(await Playback())["title"]);
+        mode = "archived";
+        await Run();
+        Assert.Equal("ExampleReadProof3", (string?)comparison!["readProof"]);
+        db.Run("UPDATE videos SET revision=revision+1,data='{\"alternativeTitles\":[\"Local\"]}' WHERE id='v'");
+        mode = ""; aliases = true; revision++;
+        await Run();
+        var changed = await Detail();
+        Assert.Equal("conflict", (string?)changed["state"]);
+        Assert.Equal("Local", (string?)(await Playback())["alternativeTitles"]![0]);
+        Assert.DoesNotContain("Proof", changed.ToJsonString());
+        await Call(Record + "/resolve", new { generation, action="acceptPublished", version=(long)changed["version"]!,
+            localRevision=(long)changed["local"]!["revision"]!, changeToken=(string)changed["published"]!["changeToken"]! });
+        Assert.Equal("Harbor", (string?)(await Playback())["alternativeTitles"]![0]);
+        await Run();
+        Assert.Equal("ExampleReadProof5", (string?)comparison!["readProof"]);
+    }
+
+    [Fact]
+    public async Task PublishedLogosRequireBothCapabilitiesAndRespectLocalEdits()
+    {
+        await using var test = await Start();
+        await Configure();
+        await Run();
+        aliases = true;
+        completeGraph = true;
+        logo = "ExampleStudioLogo00001";
+        revision++;
+        await Run();
+        using var db = server.Test.Open();
+        var studio = (string)db.Rows("SELECT id FROM records WHERE kind='studios'").Single()["id"]!;
+        var record = Root + "/records/studios/" + studio;
+        Task<JsonObject> Studio() => Call("/api/media/libraries/lib/records/studios/" + studio);
+        Assert.Equal("Sunrise", (string?)(await Studio())["alternativeNames"]![0]);
+        Assert.Equal("Harbor", (string?)(await Playback())["alternativeTitles"]![0]);
+        Assert.Null((await Studio())["logoId"]);
+        logoSupport = true;
+        await Run();
+        Assert.Equal(0, logoReads);
+        artworkSupport = true;
+        await Run();
+        Assert.Equal(1, logoReads);
+        var first = (string)(await Studio())["logoId"]!;
+        async Task<HttpStatusCode> Read(string id) =>
+            (await server.Send(HttpMethod.Get, "/api/media/libraries/lib/previews/" + id, EndpointServer.AdminToken)).StatusCode;
+        Assert.Equal(HttpStatusCode.OK, await Read(first));
+        await Run();
+        Assert.Equal(1, logoReads);
+        aliases = false;
+        revision++;
+        await Run();
+        Assert.Equal(2, logoReads);
+        Assert.Equal(first, (string?)(await Studio())["logoId"]);
+        logo = "ExampleStudioLogo00002"; revision++;
+        logoStatus = HttpStatusCode.NotFound;
+        await Run();
+        Assert.Equal(first, (string?)(await Studio())["logoId"]);
+        Assert.Equal("dependency", (string?)(await Call(record + "?generation=" + generation))["state"]);
+        logoStatus = HttpStatusCode.OK;
+        await Run();
+        var second = (string)(await Studio())["logoId"]!;
+        Assert.NotEqual(first, second);
+        Assert.Equal(HttpStatusCode.NotFound, await Read(first));
+        logo = null; revision++;
+        await Run();
+        Assert.Null((await Studio())["logoId"]);
+        Assert.Equal(HttpStatusCode.NotFound, await Read(second));
+        logo = "ExampleStudioLogo00003"; revision++;
+        await Run();
+        var local = await Studio();
+        var route = "/admin/libraries/lib/records/studios/" + studio + "/logo";
+        var response = await server.Send(HttpMethod.Delete, route, EndpointServer.AdminToken, etag: "\"" + local["revision"] + "\"");
+        response.EnsureSuccessStatusCode();
+        var reads = logoReads;
+        logo = "ExampleStudioLogo00004"; revision++;
+        await Run();
+        Assert.Equal(reads, logoReads);
+        Assert.Null((await Studio())["logoId"]);
+        Assert.Equal("conflict", (string?)(await Call(record + "?generation=" + generation))["state"]);
+    }
+
+    [Fact]
     public async Task MissingArchiveMergeAndRevocationAreDistinct()
     {
         await using var test = await Start();
@@ -384,6 +642,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var operation = Guid.NewGuid();
         var editor = Guid.NewGuid();
         await Call(Record + "/decision", new { generation, memberId=editor, shareId=share, operation, status="pending", localRevision=1 });
+        proofSupport = true;
         title = "Published after corrections";
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/admin/libraries/lib/references/{plugin.Id}/links")
         {
@@ -394,6 +653,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var response = await server.Client.SendAsync(request);
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         await Run();
+        Assert.Equal("ExampleReadProof1", (string?)comparison!["readProof"]);
         Assert.Equal("Start", (string?)(await Playback())["title"]);
         await Call(Record + "/decision", new { generation, memberId=editor, shareId=share, operation, status="approved",
             localRevision=1, approvedRevision=1, remoteId=Video });

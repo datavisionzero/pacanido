@@ -19,6 +19,17 @@ const describe={
 export function RecordView({lib,kind,id}){
   const libId=lib.id,k=kinds[kind],path='libraries/'+libId+'/records/'+kind+'/'+id;
   const [data,setData]=useState(null),[error,setError]=useState(null),[videos,setVideos]=useState(null),[remove,setRemove]=useState(false);
+  const [logoBusy,setLogoBusy]=useState(false),[logoError,setLogoError]=useState('');
+  async function changeLogo(file){
+    const revision=data.record.revision;
+    if(!file&&!await ask({title:'Remove the studio logo?',confirm:'Remove logo',danger:true}))return;
+    setLogoBusy(true);setLogoError('');
+    try{
+      await request(path+'/logo',{method:file?'PUT':'DELETE',body:file,etag:revision});
+      setData(await request(path));
+    }catch(e){setLogoError(e.status===412?'This studio changed. Reload before editing its logo.':e.message);}
+    finally{setLogoBusy(false);}
+  }
   const [message]=useState(()=>{const text=takeFlash();return text?{text}:null;});
   useEffect(()=>{
     let live=true;window.scrollTo(0,0);
@@ -34,7 +45,7 @@ export function RecordView({lib,kind,id}){
   return <article className="detail" aria-labelledby="detail-title">
     <a className="back" href={back}><Glyph icon="back"/>{k.plural}</a>
     <header className="detail-hero record-hero">
-      {kind==='people'?<Thumb lib={libId} image={record.portraitId} icon="person" large/>:<span className="thumb large symbol"><Glyph icon={k.icon}/></span>}
+      {(kind==='people'||kind==='studios')?<Thumb lib={libId} image={record.logoId||record.portraitId} icon={k.icon} large/>:<span className="thumb large symbol"><Glyph icon={k.icon}/></span>}
       <div className="hero-body">
         <p className="eyebrow">{k.singular[0].toUpperCase()+k.singular.slice(1)}{data.parent?' in '+data.parent.name:''}</p>
         <h2 id="detail-title">{record.name}</h2>
@@ -47,6 +58,13 @@ export function RecordView({lib,kind,id}){
       </div>
     </header>
     <Status message={message}/>
+    {kind==='studios'&&<section className="detail-section"><h3>Studio logo</h3>
+      <div className="actions"><label>{record.logoId?'Replace logo':'Upload logo'}
+        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={logoBusy}
+          onChange={e=>{const file=e.target.files[0];e.target.value='';if(file)changeLogo(file);}}/></label>
+        {record.logoId&&<Button type="button" danger disabled={logoBusy} label="Remove logo" onClick={()=>changeLogo()}/>}</div>
+      <small>Static JPEG, PNG or WebP up to 16 MiB. Selecting a file saves it immediately.</small>
+      {logoError&&<p role="alert" className="notice error">{logoError}</p>}</section>}
     {record.description&&<section className="detail-section"><h3>Description</h3><p className="prose">{record.description}</p></section>}
     {schemas[kind].some(d=>d.group==='basics'&&!['name','description'].includes(d.key))&&<section className="detail-section"><h3>Details</h3>
       <FieldFacts profile={profile} kind={kind} values={record} group="basics" skip={['name','description','ownerPersonId','parentId']}/>
@@ -71,7 +89,7 @@ export function RecordView({lib,kind,id}){
 }
 
 function formFrom(kind,record,owner){
-  const fields=Object.fromEntries(schemas[kind].filter(d=>d.type!=='person').map(def=>[def.key,toInput(record?.[def.key])]));
+  const fields=Object.fromEntries(schemas[kind].filter(d=>d.type!=='person').map(def=>[def.key,def.type==='aliases'?record?.[def.key]||[]:toInput(record?.[def.key])]));
   return {fields,owner:owner?[{id:owner.id,name:owner.name}]:[]};
 }
 

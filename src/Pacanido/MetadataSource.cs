@@ -89,6 +89,8 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (contribution && response.StatusCode == HttpStatusCode.BadRequest && request.RequestUri!.AbsolutePath.EndsWith("/records/changes", StringComparison.Ordinal))
+                throw new ApiError(502, "changes_rejected", "The share rejected the comparison.");
             if (contribution && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
                 throw new ApiError(400, "unsupported", "The requested Metashare operation is unavailable.");
             if (single && response.StatusCode == HttpStatusCode.NotFound) return null;

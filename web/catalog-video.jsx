@@ -8,6 +8,7 @@ import {ConfirmDialog,Status,Thumb} from './catalog-controls.jsx';
 /** A stored field value for reading; unset values say so instead of leaving a gap. */
 export function Value({profile,kind,def,value}){
   if(value==null||value==='')return <span className="unset">Not set</span>;
+  if(def.type==='aliases')return value.join(' · ');
   if(def.type==='boolean')return value?'Yes':'No';
   if(def.type==='integer'&&codeTable(profile,kind,def.key))return codeMeaning(profile,kind,def.key,value);
   if(def.type==='integer')return Number(value).toLocaleString();
@@ -100,6 +101,7 @@ export function VideoView({lib,id}){
 
     <section className="detail-section"><h3>Details</h3>
       <dl className="facts detail-facts">
+        {fields.alternativeTitles?.length>0&&<div><dt>Alternative titles</dt><dd>{fields.alternativeTitles.join(' · ')}</dd></div>}
         {['recordedOn','publishedOn'].map(key=><div key={key}><dt>{label(profile,'videos',key)}</dt><dd><Value profile={profile} kind="videos" def={{key,type:'date'}} value={fields[key]}/></dd></div>)}
         <div><dt>{label(profile,'videos','sourceId')}</dt><dd>{video.source?<a href={catalogHash(libId,'sources',video.source.id)}>{video.source.name}</a>:<span className="unset">Not set</span>}</dd></div>
         <div><dt>{label(profile,'videos','sourceUrl')}</dt><dd><Value def={{type:'url'}} value={fields.sourceUrl}/></dd></div>

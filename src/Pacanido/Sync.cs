@@ -62,7 +62,10 @@ static class Sync
             '$.previews',(SELECT json_group_array(json_object('id',id,'width',width,'height',height,'origin',origin)) FROM previews WHERE video=@.id),
             '$.primaryPreviewImageId',(SELECT preview FROM covers WHERE video=@.id))
             """.Replace("OWNER", Ownership.OwnerJson("@.owner")));
-        Track("records", "@.kind", "@.library", "json_set(@.data,'$.id',@.id,'$.revision',@.revision,'$.portraitId',(SELECT id FROM portraits WHERE person=@.id))");
+        Track("records", "@.kind", "@.library", """
+            json_set(CASE WHEN @.kind='studios' THEN json_set(@.data,'$.logoId',(SELECT id FROM logos WHERE studio=@.id))
+                ELSE @.data END,'$.id',@.id,'$.revision',@.revision,'$.portraitId',(SELECT id FROM portraits WHERE person=@.id))
+            """);
         const string fileData = """
             json_object('id',@.id,'folderId',@.folder,'relativePath',@.rel,'videoId',@.video,'versionLabel',@.label,'revision',@.revision,
             'sizeBytes',@.size,'oshash',@.oshash,'sha256',@.sha256,'analysis',json(@.analysis),

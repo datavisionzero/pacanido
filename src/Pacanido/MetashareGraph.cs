@@ -10,10 +10,10 @@ static partial class Metashare
     // Prepare network reads and validate images without a SQLite write lock.
     // Materialize only unbound dependencies. Existing targets have their own
     // comparison and must never be overwritten through a referring video.
-    sealed class Graph(PluginHost host, Grant grant, Link root, Action guard, Discovery discovery) : IDisposable
+    sealed class Graph(PluginHost host, Grant grant, Link root, Action guard, Discovery discovery, Reads reads) : IDisposable
     {
         sealed record Reference(string Field, string Kind, string Id, string? Role = null, int? Order = null);
-        sealed record Image(string Id, string Format, int Width, int Height, int Size);
+        sealed record Image(string Id, string Format, int Width, int Height, int Size, string? Validator);
         readonly Dictionary<string, JsonObject> children = [];
         readonly Dictionary<string, Image> images = [];
         readonly HashSet<string> staged = [], attached = [], replaced = [];
@@ -44,9 +44,7 @@ static partial class Metashare
         static JsonObject Fields(JsonObject doc)
         {
             var fields = (JsonObject)doc.DeepClone();
-            // The public playback model does not have aliases or studio logos.
-            // Retain these in the complete published snapshot.
-            foreach (var field in new[] { "alternativeTitles", "alternativeNames", "logoImageId", "portraitImageId", "imageIds",
+            foreach (var field in new[] { "logoImageId", "portraitImageId", "imageIds",
                 "coverImageId", "credits", "studioIds", "categoryIds", "genreIds", "tagIds" }) fields.Remove(field);
             return fields;
         }
@@ -54,10 +52,13 @@ static partial class Metashare
         string? Bound(SqliteConnection db, Reference reference) =>
             SourceReview.Binding(db, root.Library, root.Plugin, reference.Kind, reference.Id);
 
-        static string[] ImageIds(JsonObject doc)
+        string[] ImageIds(JsonObject doc, string kind)
         {
+            if (kind == "studios")
+                return discovery.Logos && doc["logoImageId"] != null ? [Text(doc["logoImageId"]) ?? throw Dependency()] : [];
+            if (kind is not ("people" or "videos")) return [];
+            if (kind == "people") return doc["portraitImageId"] == null ? [] : [Text(doc["portraitImageId"]) ?? throw Dependency()];
             var ids = List(doc, "imageIds").Select(id => Text(id) ?? throw Dependency()).ToList();
-            if (doc["portraitImageId"] != null) ids.Add(Text(doc["portraitImageId"]) ?? throw Dependency());
             if (ids.Count > 20 || ids.Distinct().Count() != ids.Count ||
                 doc["coverImageId"] != null && !ids.Contains(Text(doc["coverImageId"]) ?? throw Dependency())) throw Dependency();
             return ids.ToArray();
@@ -68,7 +69,7 @@ static partial class Metashare
             try
             {
                 var doc = Document(published);
-                if (ImageIds(doc).Length > 0 || local["images"] is JsonArray { Count: > 0 } || local["portrait"] != null || local["cover"] != null)
+                if (ImageIds(doc, root.Kind).Length > 0 || local["logoId"] != null || local["images"] is JsonArray { Count: > 0 } || local["portrait"] != null || local["cover"] != null)
                     return false;
                 var fields = Fields(doc);
                 var links = new List<(string, string, int?)>();
@@ -101,7 +102,7 @@ static partial class Metashare
                 foreach (var ids in missing.Chunk(50))
                 {
                     guard();
-                    foreach (var child in await Batch(host, grant, ids, cancel))
+                    foreach (var child in await Batch(host, grant, ids, cancel, reads: reads))
                     {
                         if (Text(child["status"]) != "published" || Text(child["type"]) == "video") throw Dependency();
                         discovery.CheckFields(child);
@@ -112,24 +113,41 @@ static partial class Metashare
                 level = next.ToArray();
             }
             foreach (var item in children.Values.Append(published))
-                foreach (var id in ImageIds(Document(item)))
+                foreach (var id in ImageIds(Document(item), Kind(Text(item["type"]))))
                 {
                     guard();
-                    if (images.Count >= 128 || !images.TryAdd(id, await Download(id, cancel))) throw Dependency();
+                    if (images.Count >= 128 || images.ContainsKey(id)) throw Dependency();
+                    var logo = Text(item["type"]) == "studio";
+                    var cached = logo && item == published ? CachedLogo(db, id) : null;
+                    images.Add(id, await Download(id, logo, cached, cancel));
                 }
         }
 
-        async Task<Image> Download(string token, CancellationToken cancel)
+        Image? CachedLogo(SqliteConnection db, string token)
         {
-            if (token.Length != 22 || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')) throw Dependency();
+            var stored = root.Stored(db);
+            if (!Equals(stored?["appliedLogo"], token)) return null;
+            var id = Text(Parse(stored!["localBase"])?["logoId"]);
+            var row = db.Rows("SELECT * FROM logos WHERE studio=$target AND id=$id AND validator IS NOT NULL",
+                [.. root.Args, ("id", id)]).SingleOrDefault();
+            if (row == null || !File.Exists(Path.Combine(directory, id!))) return null;
+            return new(id!, (string)row["format"]!, Convert.ToInt32(row["width"]), Convert.ToInt32(row["height"]),
+                Convert.ToInt32(row["size"]), (string)row["validator"]!);
+        }
+
+        async Task<Image> Download(string token, bool logo, Image? cached, CancellationToken cancel)
+        {
+            if (token.Length != 22 || token.Any(c => !char.IsAsciiLetterOrDigit(c) && (logo || c is not '-' and not '_'))) throw Dependency();
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(grant.Source.Endpoint, "v1/artwork/" + token));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", grant.Key);
+            if (cached != null) request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(cached.Validator!));
             using var client = host.Http.CreateClient(MetadataSource.Client);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(403, "source_authentication", "Artwork access denied.");
             if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new SourceBusy(response.Headers.RetryAfter?.Delta);
+            if (response.StatusCode == HttpStatusCode.NotModified && cached != null) return cached;
             if (response.StatusCode != HttpStatusCode.OK) throw Dependency();
             var bytes = await PluginAdmin.ReadLimited(response, PluginMatching.MaxAssetSize, cancel) ?? throw Dependency();
             Directory.CreateDirectory(directory);
@@ -138,7 +156,9 @@ static partial class Metashare
             staged.Add(id);
             await File.WriteAllBytesAsync(path, bytes, cancel);
             var (format, width, height) = await Artwork.Inspect(path, cancel);
-            return new(id, format, width, height, bytes.Length);
+            if (logo && format != "webp") throw Dependency();
+            var etag = response.Headers.ETag?.ToString();
+            return new(id, format, width, height, bytes.Length, etag is { Length: <= 512 } and not "*" ? etag : null);
         }
 
         internal void Apply(SqliteConnection db, JsonObject published)
@@ -156,6 +176,8 @@ static partial class Metashare
             Write(db, child, item, true);
             SourceLinks.Insert(db, child.Library, child.Plugin, grant.Plugin.Manifest.Name, child.Kind, child.Remote, child.Target);
             child.Save(db, "current", item, child.Local(db));
+            reads.Confirm(db, child, item);
+            if (discovery.Logos) child.LogoApplied(db, item);
             return child.Target;
         }
 
@@ -179,6 +201,16 @@ static partial class Metashare
                 }
             var args = link.Args;
             var original = create ? new JsonObject() : link.Local(db)["fields"]!.AsObject();
+            // A full publication can remove previously published alternatives.
+            // A source which never supplied them cannot erase local values.
+            var alias = link.Kind == "videos" ? "alternativeTitles" : "alternativeNames";
+            if (!create && original[alias] != null && !fields.ContainsKey(alias))
+            {
+                var previous = Parse(link.Stored(db)?["base"])?["document"]?[alias];
+                var type = discovery.Types.Single(t => Kind(Text(t!["type"])) == link.Kind)!;
+                fields[alias] = previous != null && type["fields"]!.AsArray().Any(f => Text(f!["name"]) == alias)
+                    ? null : original[alias]!.DeepClone();
+            }
             if (link.Kind == "videos")
             {
                 var data = VideoMetadata.Validate(db, link.Library, fields, new(), original);
@@ -189,7 +221,7 @@ static partial class Metashare
                 foreach (var row in db.Rows("SELECT id FROM previews WHERE video=$target AND origin='uploaded'", args))
                     replaced.Add((string)row["id"]!);
                 db.Run("DELETE FROM covers WHERE video=$target; DELETE FROM previews WHERE video=$target AND origin='uploaded'", args);
-                foreach (var token in ImageIds(doc)) Attach(db, link, token);
+                foreach (var token in ImageIds(doc, link.Kind)) Attach(db, link, token);
                 if (Text(doc["coverImageId"]) is string cover)
                     db.Run("INSERT INTO covers VALUES($target,$id)", [.. args, ("id", images[cover].Id)]);
                 db.Run("UPDATE videos SET title=$title,data=$data,revision=revision+1 WHERE id=$target",
@@ -200,24 +232,34 @@ static partial class Metashare
                 foreach (var key in original.Select(p => p.Key))
                     if (!fields.ContainsKey(key)) fields[key] = null;
                 var data = Metadata.Prepare(db, link.Library, link.Kind, link.Target, fields, original);
-                db.Run(create ? "INSERT INTO records VALUES($target,$lib,$kind,$data,1)" :
-                    "UPDATE records SET data=$data,revision=revision+1 WHERE id=$target", [.. args, ("data", data.ToJsonString())]);
+                var values = args.Append(("data", (object?)data.ToJsonString())).ToArray();
+                if (create) db.Run("INSERT INTO records VALUES($target,$lib,$kind,$data,1)", values);
+                var logo = Text(doc["logoImageId"]);
+                if (link.Kind == "studios" && discovery.Logos && (logo == null || staged.Contains(images[logo].Id)))
+                {
+                    foreach (var row in db.Rows("DELETE FROM logos WHERE studio=$target RETURNING id", args))
+                        replaced.Add((string)row["id"]!);
+                    if (logo != null) Attach(db, link, logo);
+                }
                 if (link.Kind == "people")
                 {
                     foreach (var row in db.Rows("DELETE FROM portraits WHERE person=$target RETURNING id", args))
                         replaced.Add((string)row["id"]!);
                     if (Text(doc["portraitImageId"]) is string portrait) Attach(db, link, portrait);
-                    db.Run("UPDATE records SET revision=revision WHERE id=$target", args);
                 }
+                // Publish updated metadata and artwork together in the journal.
+                if (!create) db.Run("UPDATE records SET data=$data,revision=revision+1 WHERE id=$target", values);
+                else if (link.Kind is "people" or "studios") db.Run("UPDATE records SET revision=revision WHERE id=$target", args);
             }
         }
 
         void Attach(SqliteConnection db, Link link, string token)
         {
             var image = images[token];
-            db.Run(link.Kind == "people" ? "INSERT INTO portraits VALUES($id,$target,$format,$width,$height,$size)" :
+            db.Run(link.Kind == "studios" ? "INSERT INTO logos VALUES($id,$target,$format,$width,$height,$size,$validator)" :
+                link.Kind == "people" ? "INSERT INTO portraits VALUES($id,$target,$format,$width,$height,$size)" :
                 "INSERT INTO previews(id,video,format,width,height,size) VALUES($id,$target,$format,$width,$height,$size)",
-                [.. link.Args, ("id", image.Id), ("format", image.Format), ("width", image.Width), ("height", image.Height), ("size", image.Size)]);
+                [.. link.Args, ("id", image.Id), ("format", image.Format), ("width", image.Width), ("height", image.Height), ("size", image.Size), ("validator", image.Validator)]);
             attached.Add(image.Id);
         }
 

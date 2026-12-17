@@ -954,6 +954,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
         "parameters": [
           {
             "name": "library",
@@ -1029,7 +1030,7 @@
           {
             "name": "search",
             "in": "query",
-            "description": "Case-insensitive substring of the title.",
+            "description": "Case-insensitive substring of the primary or an alternative title. Each video occurs once.",
             "schema": {
               "type": "string"
             }
@@ -1325,6 +1326,10 @@
                             },
                             "name": {
                               "type": "string"
+                            },
+                            "logoId": {
+                              "type": "string",
+                              "description": "Local image ID for the library preview route."
                             }
                           }
                         },
@@ -1490,6 +1495,15 @@
                           "null",
                           "boolean"
                         ]
+                      },
+                      "alternativeTitles": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
                       }
                     }
                   }
@@ -1881,6 +1895,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Search primary and alternative names by case-insensitive substring. Each ID occurs once. People and studios support alternativeNames.",
         "parameters": [
           {
             "name": "library",
@@ -1965,7 +1980,34 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/JsonObject"
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "alternativeNames": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                      },
+                      "logoId": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "Studio logo. Use the library preview route with this local image ID."
+                      }
+                    }
                   }
                 }
               }
@@ -2016,7 +2058,34 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "alternativeNames": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    },
+                    "logoId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "Studio logo. Use the library preview route with this local image ID."
+                    }
+                  }
                 }
               }
             }
@@ -2032,6 +2101,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
         "parameters": [
           {
             "name": "library",
@@ -2090,6 +2160,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
         "parameters": [
           {
             "name": "library",
@@ -2191,6 +2262,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Search primary and alternative names by case-insensitive substring. Each ID occurs once. People and studios support alternativeNames.",
         "parameters": [
           {
             "name": "library",
@@ -2288,7 +2360,34 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/JsonObject"
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "alternativeNames": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                      },
+                      "logoId": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "Studio logo. Use the library preview route with this local image ID."
+                      }
+                    }
                   }
                 }
               }
@@ -2339,7 +2438,34 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "alternativeNames": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    },
+                    "logoId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "Studio logo. Use the library preview route with this local image ID."
+                    }
+                  }
                 }
               }
             }
@@ -2381,7 +2507,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "alternativeTitles": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    }
+                  }
                 }
               }
             }
@@ -2397,7 +2543,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock. A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
+        "description": "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock. A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock). Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
         "parameters": [
           {
             "name": "library",
@@ -2519,7 +2665,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "alternativeTitles": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    }
+                  }
                 }
               }
             }
@@ -4100,6 +4266,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Read a local preview, portrait or studio logo with this library’s viewer grant.",
         "parameters": [
           {
             "name": "library",

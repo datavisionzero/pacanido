@@ -12,20 +12,79 @@ static partial class Metashare
         return (string)b["generation"]!;
     }
 
-    internal static async Task VerifyLinks(SqliteConnection db, PluginHost host, string library, string generation,
-        (string Kind, string Id)[] links, CancellationToken cancel)
+    internal static async Task<Action> VerifyLinks(SqliteConnection db, PluginHost host, string library, string generation,
+        (string Kind, string Id, string Target)[] links, CancellationToken cancel)
     {
         var b = Binding(db, library);
         if (b == null || !Equals(b["generation"], generation) || links.Any(l => !MetadataSource.PermanentId(l.Id, 16))) throw Changed();
         var grant = Connection(db, host, library, (string)b["plugin"]!, (string)b["endpoint"]!);
         try
         {
-            CheckProfile(db, b, await Discover(host, grant, cancel));
-            var items = await Batch(host, grant, links.Select(l => l.Id).ToArray(), cancel);
+            var discovery = await Discover(host, grant, cancel);
+            CheckProfile(db, b, discovery);
+            var reads = new Reads(grant, discovery);
+            var items = await Batch(host, grant, links.Select(l => l.Id).ToArray(), cancel, reads: reads);
             if (links.Zip(items).Any(pair => Text(pair.Second["status"]) != "published" || Kind(Text(pair.Second["type"])) != pair.First.Kind))
                 throw new ApiError(409, "remote_unverified", "Check publication and the final record identity.");
+            // The caller rechecks the grant, generation and all local revisions
+            // before running this inside the link transaction. No common baseline yet.
+            return () =>
+            {
+                foreach (var (verified, item) in links.Zip(items))
+                {
+                    var link = new Link(library, grant.Plugin.Id, verified.Kind, verified.Target, verified.Id);
+                    if (link.Stored(db) != null) continue;
+                    discovery.CheckFields(item);
+                    link.Save(db, "review", item);
+                    reads.Confirm(db, link, item);
+                }
+            };
         }
         catch (SourceBusy) { throw new ApiError(503, "source_unavailable", "Try again later."); }
+    }
+
+    // Keep credentials independent of both versions of the public comparison.
+    // A rotating proof must never invalidate a review or appear in an editor DTO.
+    sealed class Reads(Grant grant, Discovery discovery)
+    {
+        readonly string scope = Access.Digest(Encode(new[] { discovery.Share, discovery.Member, grant.Key }));
+        readonly Dictionary<JsonObject, string?> proofs = new();
+
+        internal bool PreferProof => discovery.ReadProof;
+
+        internal void Extract(JsonObject item)
+        {
+            item.Remove("readProof", out var value);
+            string? proof = null;
+            if (discovery.ReadProof && Text(item["status"]) == "published" && value != null)
+            {
+                proof = Text(value);
+                if (proof is not { Length: > 0 and <= 512 } || proof.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
+                    throw Malformed();
+            }
+            proofs.Add(item, proof);
+        }
+
+        internal JsonObject Compare(Link link, Row stored, JsonObject snapshot)
+        {
+            var item = new JsonObject { ["id"] = link.Remote, ["revision"] = snapshot["revision"]!.DeepClone(),
+                ["changeToken"] = snapshot["changeToken"]!.DeepClone() };
+            if (discovery.ReadProof && Equals(stored["proofScope"], scope) && stored["readProof"] is string proof &&
+                Text(snapshot["id"]) == link.Remote && Text(snapshot["currentId"]) == link.Remote)
+                item["readProof"] = proof;
+            return item;
+        }
+
+        internal void Confirm(SqliteConnection db, Link link, JsonObject snapshot)
+        {
+            var fetched = proofs.TryGetValue(snapshot, out var proof);
+            db.Run("""
+                UPDATE shareRecords SET lastSuccessfulAt=$now,
+                    readProof=CASE WHEN $fetched THEN $proof ELSE readProof END,
+                    proofScope=CASE WHEN $fetched THEN $scope ELSE proofScope END
+                WHERE library=$lib AND plugin=$plugin AND kind=$kind AND target=$target AND remote=$remote
+                """, [.. link.Args, ("now", Scanner.Now), ("fetched", fetched), ("proof", proof), ("scope", proof == null ? null : scope)]);
+        }
     }
 
     sealed record Link(string Library, string Plugin, string Kind, string Target, string Remote)
@@ -54,6 +113,23 @@ static partial class Metashare
                     ("base", baseline == null ? null : published!.ToJsonString()), ("local", baseline?.ToJsonString())]);
         }
 
+        internal void LogoApplied(SqliteConnection db, JsonObject published)
+        {
+            if (Kind == "studios")
+                db.Run("UPDATE shareRecords SET appliedLogo=$logo WHERE " + Key, [.. Args, ("logo", Text(published["document"]?["logoImageId"]))]);
+        }
+
+        // Old servers kept aliases and logos only in the published snapshot.
+        // Materialize them on upgrade only while the local baseline still matches.
+        internal bool NeedsImport(Row? stored, JsonObject published, bool logos)
+        {
+            if (stored?["localBase"] == null) return false;
+            var alias = Kind == "videos" ? "alternativeTitles" : "alternativeNames";
+            var doc = published["document"]!;
+            return doc[alias] is JsonArray { Count: > 0 } && Parse(stored["localBase"])?["fields"]?[alias] == null ||
+                Kind == "studios" && logos && !Equals(stored["appliedLogo"], Text(doc["logoImageId"]));
+        }
+
         internal void Finish(SqliteConnection db)
         {
             db.Run("UPDATE shareDecisions SET status='done-'||status WHERE " + Key +
@@ -78,6 +154,8 @@ static partial class Metashare
                 result["cover"] = (string?)db.Rows("SELECT preview FROM covers WHERE video=$target", Args).FirstOrDefault()?["preview"];
                 result["images"] = Parse(Encode(db.Rows("SELECT id FROM previews WHERE video=$target AND origin='uploaded' ORDER BY rowid", Args).Select(r => r["id"])));
             }
+            if (Kind == "studios" && db.Rows("SELECT id FROM logos WHERE studio=$target", Args).FirstOrDefault() is { } logo)
+                result["logoId"] = (string)logo["id"]!;
             if (Kind == "people")
                 result["portrait"] = (string?)db.Rows("SELECT id FROM portraits WHERE person=$target", Args).FirstOrDefault()?["id"];
             return result;
@@ -120,7 +198,7 @@ static partial class Metashare
             var state = State(db, row, local, published);
             return new
             {
-                kind = Kind, target = Target, remoteId = Remote, version = row?["version"] ?? 0L,
+                kind = Kind, target = Target, remoteId = Remote, lastSuccessfulAt = row?["lastSuccessfulAt"], version = row?["version"] ?? 0L,
                 state = row?["state"] is "missing" or "archived" or "ambiguous" or "blocked" or "dependency" ? row["state"] : state,
                 local, localBase = Parse(row?["localBase"]), @base = Parse(row?["base"]), published, decisions = Decisions(db),
                 redirects = db.Rows("SELECT previous,survivor,at FROM shareRedirects WHERE " + Key + " ORDER BY at", Args)
@@ -159,7 +237,7 @@ static partial class Metashare
                     coalesce(v.revision,r.revision) AS localRevision,coalesce(s.version,0) AS version,
                     CASE WHEN s.state='current' AND json_extract(s.localBase,'$.revision')<>coalesce(v.revision,r.revision)
                         THEN 'local' ELSE coalesce(s.state,'unverified') END AS state,
-                    json_extract(s.localBase,'$.revision') AS baseRevision,json_extract(s.published,'$.revision') AS publishedRevision
+                    json_extract(s.localBase,'$.revision') AS baseRevision,s.lastSuccessfulAt,json_extract(s.published,'$.revision') AS publishedRevision
                 FROM sourceLinks l LEFT JOIN videos v ON v.id=l.video LEFT JOIN records r ON r.id=l.record
                 LEFT JOIN shareRecords s ON s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.record,l.video)
                 WHERE l.library=$lib AND l.plugin=$plugin AND l.rowid>$after ORDER BY l.rowid LIMIT 101

@@ -19,6 +19,7 @@ static partial class Metashare
         CREATE TABLE IF NOT EXISTS shareRecords(
             library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
             base TEXT,localBase TEXT,published TEXT,state TEXT NOT NULL,version INTEGER DEFAULT 1,held INTEGER DEFAULT 0,
+            readProof TEXT,proofScope TEXT,lastSuccessfulAt INTEGER,appliedLogo TEXT,
             PRIMARY KEY(library,plugin,kind,target));
         CREATE INDEX IF NOT EXISTS sharePage ON sourceLinks(library,plugin,kind||'/'||remoteId);
         CREATE TABLE IF NOT EXISTS shareLinkProof(
@@ -86,7 +87,7 @@ static partial class Metashare
         return new(loaded, key, (string?)row["matchGeneration"]);
     }
 
-    sealed record Discovery(string Share, string Member, string Profile, long? Publisher, JsonArray Types, bool ExportAvailable)
+    sealed record Discovery(string Share, string Member, string Profile, long? Publisher, JsonArray Types, bool ExportAvailable, bool ReadProof, bool Logos)
     {
         internal void CheckFields(JsonObject published)
         {
@@ -134,7 +135,11 @@ static partial class Metashare
         bool export = false;
         if (profile.TryGetPropertyValue("exportAvailable", out var flag) &&
             (flag is not JsonValue advertised || !advertised.TryGetValue(out export))) throw Malformed();
-        return new(share.ToString(), member.ToString(), id, revision, types, export);
+        bool Enabled(string field) => JsonNode.DeepEquals(d[field], JsonValue.Create(true));
+        var logos = Enabled("studioLogoArtwork") &&
+            (await MetadataSource.Discover(host.Http, grant.Source.Endpoint.AbsoluteUri, grant.Key, cancel, metashare: true))
+                .Capabilities.Capabilities.Contains("artwork");
+        return new(share.ToString(), member.ToString(), id, revision, types, export, Enabled("recordReadProof"), logos);
     }
 
     static void VerifyDefinition(Discovery d, JsonObject definition)
@@ -191,11 +196,12 @@ sealed partial record MetadataSource
             ?? throw Invalid("Missing profile export.");
     }
 
-    internal async Task<JsonObject> ShareRead(IHttpClientFactory factory, string key, string? operation, object? items, CancellationToken cancel)
+    internal async Task<JsonObject> ShareRead(IHttpClientFactory factory, string key, string? operation, object? items, CancellationToken cancel, bool preferProof = false)
     {
         using var request = operation == null
             ? new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, "contributions/v1/capabilities"))
             : Post(new Uri(Endpoint, "contributions/v1/records/" + operation), new { items });
+        if (operation == "batch" && preferProof) request.Headers.Add("Prefer", "include-read-proof");
         return await Send(factory, request, key, 8 * 1024 * 1024, cancel, contribution: true) ?? throw Invalid("Missing response.");
     }
 }

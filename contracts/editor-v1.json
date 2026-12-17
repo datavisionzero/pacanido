@@ -618,6 +618,13 @@
                                   "ready",
                                   "error"
                                 ]
+                              },
+                              "alternativeTitles": {
+                                "type": "array",
+                                "maxItems": 50,
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": [
@@ -1171,7 +1178,7 @@
     },
     "/admin/libraries/{library}/previews/{id}": {
       "get": {
-        "summary": "Read a preview or portrait",
+        "summary": "Read a preview, portrait or studio logo",
         "responses": {
           "200": {
             "description": "Success",
@@ -3717,6 +3724,174 @@
           }
         }
       }
+    },
+    "/admin/libraries/{library}/records/studios/{id}/logo": {
+      "put": {
+        "summary": "Replace a studio logo",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated studio",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "logoId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Local studio logo ID for GET /previews/{id}."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "logoId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Raw static image with Content-Length. Maximum 16 MiB and 40 million pixels.",
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/webp": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a studio logo",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated studio",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "logoId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Local studio logo ID for GET /previews/{id}."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "logoId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4355,6 +4530,19 @@
               "string",
               "null"
             ]
+          },
+          "alternativeTitles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
           }
         },
         "required": [
@@ -4388,6 +4576,13 @@
           },
           "ref": {
             "type": "string"
+          },
+          "logoId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Local studio logo ID for GET /previews/{id}."
           }
         }
       },
@@ -4668,6 +4863,19 @@
               "string",
               "null"
             ]
+          },
+          "alternativeNames": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "People and studios only. Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
           }
         },
         "required": [
@@ -4691,6 +4899,13 @@
               "revision": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "logoId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Local studio logo ID for GET /previews/{id}."
               }
             },
             "required": [
@@ -4940,6 +5155,31 @@
               1
             ],
             "description": "Current library grant, independent of service availability."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSuccessfulAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Last confirmed publication in Unix seconds."
+          },
+          "nextCheck": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "syncError": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5376,11 +5616,18 @@
               },
               "profileSource": {
                 "type": "string",
-                "enum": ["download", "file", "installed"],
+                "enum": [
+                  "download",
+                  "file",
+                  "installed"
+                ],
                 "description": "How the server obtained the profile for review."
               },
               "profileDescription": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "after": {
                 "$ref": "#/components/schemas/Profile"
@@ -5441,16 +5688,97 @@
             "minimum": 0
           },
           "state": {
-            "type": "string"
+            "type": "string",
+            "description": "Only archived confirms archival. Display missing as Currently unavailable. Retain the local record for both."
           },
           "local": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "logoId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Local studio logo ID for GET /previews/{id}."
+              },
+              "fields": {
+                "type": "object",
+                "properties": {
+                  "alternativeTitles": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
+                  },
+                  "alternativeNames": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
+                  }
+                }
+              }
+            }
           },
           "localBase": {
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "properties": {
+              "logoId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Local studio logo ID for GET /previews/{id}."
+              },
+              "fields": {
+                "type": "object",
+                "properties": {
+                  "alternativeTitles": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
+                  },
+                  "alternativeNames": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Ordered alternatives. Each trimmed value has 1 to 255 text elements and differs from the primary and other alternatives ignoring case and repeated whitespace. Omission preserves existing values. Send [] or null to clear."
+                  }
+                }
+              }
+            }
           },
           "base": {
             "type": [
@@ -5475,6 +5803,13 @@
             "items": {
               "type": "object"
             }
+          },
+          "lastSuccessfulAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Last confirmed publication in Unix seconds."
           }
         },
         "required": [
@@ -5616,7 +5951,8 @@
                   "minimum": 0
                 },
                 "state": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Only archived confirms archival. Display missing as Currently unavailable. Retain the local record for both."
                 },
                 "localRevision": {
                   "type": "integer",
@@ -5633,6 +5969,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "lastSuccessfulAt": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Last confirmed publication in Unix seconds."
                 }
               },
               "required": [
