@@ -1,8 +1,10 @@
 # Release acceptance
 
-## Pacanido Server 0.4.0
+## Pacanido Server 0.4.1
 
-The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.0) links the Test and Package release runs. Back up the entire stopped data volume before upgrading from schema 23 to 25. Rollback requires the previous image and the matching pre-upgrade data.
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.1) links the Test and Package release runs. Back up the entire stopped data volume before upgrading from schema 23 to 25. Rollback requires the previous image and the matching pre-upgrade data.
+
+The 0.4.0 tag was not released. Its AMD64 packaging job lacked FFmpeg and FFprobe for the artwork tests. The 0.4.1 workflow installs these tools before running the full suite.
 
 The [joint verification record](tests/joint/evidence.md) covers profile confirmation, alias editing and search, linked records, publication and conflicts, studio artwork and Read-key archive checks. It distinguishes native Mac and Chromium interaction from client and API checks, including the corrected studio batch workflow and the limits of automation.
 
