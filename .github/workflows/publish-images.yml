@@ -1,5 +1,13 @@
 name: Publish release images
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      revision:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -10,12 +18,13 @@ permissions:
   contents: read
   packages: write
 concurrency:
-  group: publish-images-${{ inputs.tag }}
+  group: publish-release-images
   cancel-in-progress: false
 jobs:
   publish:
     runs-on: ubuntu-24.04
     env:
+      EXPECTED_REVISION: ${{ inputs.revision }}
       RELEASE_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -27,6 +36,12 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$ ]]
           version=${RELEASE_TAG#v}
           image="ghcr.io/${GH_REPO,,}"
+          actual=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          if [[ -n "$EXPECTED_REVISION" ]]; then test "$actual" = "$EXPECTED_REVISION"; fi
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
+          if [[ "$version" != *-* ]]; then
+            test "$(gh release view --json tagName --jq .tagName)" = "$RELEASE_TAG"
+          fi
           gh release download "$RELEASE_TAG" -p 'pacanido-*.tar.gz' -p 'SHA256SUMS*' -p 'openapi-v1.json' -p 'editor-v1.json' -p '*.zip' -p '*.nupkg'
           sha256sum -c SHA256SUMS
           sha256sum -c SHA256SUMS.arm64
@@ -38,6 +53,8 @@ jobs:
             docker load -i "$archive"
             source="pacanido:$version"
             test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$source")" = "linux/$arch"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$source")" = "$actual"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$source")" = "$version"
             target="$image:$version-$arch"
             docker tag "$source" "$target"
             docker push --platform "linux/$arch" "$target"

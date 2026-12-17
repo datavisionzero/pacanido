@@ -239,13 +239,28 @@ To test Metashare, pacanido and the native Mac Editor together, follow the [loca
 | GitHub Actions workflow | When it runs | What it does |
 | --- | --- | --- |
 | Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build, OpenAPI checks and an editor integration test with read-only media. |
-| Nightly acceptance | Daily at 01:17 UTC on `main`, or manually for a selected ref | Runs integration, Chromium and SDK suites in parallel. Each job builds its own image from the same commit. |
-| Package release | Manually for a selected ref | Packages AMD64 and ARM64 in parallel, then runs the integration, browser and SDK suites against the packaged AMD64 image. Use both artifacts from the same successful run. |
-| Publish release images | Manually after publishing the GitHub release | Verifies the release checksums and image architectures, then pushes the multi-platform image to GHCR. |
+| Nightly acceptance | Daily at 01:17 UTC on `main`, or manually | Builds both release archives. Runs the complete package suite with real scanner delays, migration and restart tests. |
+| Package release | Manually for a selected ref, or called by Nightly and Release | Packages AMD64 and ARM64 in parallel. Checks catalog integration, file and plugin integration, Chromium with proxy restore and SDKs against the packaged AMD64 image. Keeps both archives for seven days. |
+| Release | Explicitly dispatched on `main` for an existing tag | Reuses a verified pair of packages or calls Package release. Checks the main Test result, publishes nine verified assets and calls Publish release images. |
+| Publish release images | Called by Release, or manually for recovery | Checks the published assets, versions and revisions and pushes both platforms to GHCR. |
 
-Publish only after **Test** passes on the release commit and **Package release** passes on its tag. The [acceptance record](ACCEPTANCE.md) describes the checks and links to the results. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
+### Publish a release
 
-When the Metadata Source API changes, include the protocol version, new capabilities and any migration steps in the GitHub release notes. Link to the [protocol release notes](contracts/metadata-source-v1.md#protocol-release-notes) at the release tag so service authors can check the matching specification.
+1. Run `sh scripts/set-version.sh VERSION` and review the diff, including the compatibility table and acceptance record. Put any upgrade instructions and protocol changes in `docs/releases/vVERSION.md` before committing. For Metadata Source API changes include the protocol version, capabilities, migration steps and a link to the [protocol release notes](contracts/metadata-source-v1.md#protocol-release-notes) at the release tag.
+2. Get the version commit onto `main` through the usual process. Push an annotated tag `vVERSION` on that exact commit. No packaging or publication runs on a push or pull request. The Android emulator test for the Kotlin SDK remains a separate manual workflow.
+3. To **publish**, run `gh workflow run release.yml --ref main -f tag=vVERSION` while that commit is the tip of `main`. To **test only**, run `gh workflow run package.yml --ref vVERSION`. Neither command deploys to any server.
+
+Release looks for a successful Nightly on `main` or a manually dispatched Package release on `main` or the tag. Both unexpired artifacts must come from the same run in this repository at the exact commit. If none qualify, or with `-f rebuild=true`, Release builds and tests fresh packages. A version bump changes the commit and therefore requires a new package run.
+
+Publication waits for the successful **Test** push run on the same commit. It verifies both SHA-256 manifests, OpenAPI documents, image architectures and OCI labels. The draft gets generated notes, links to the checks and any version-specific notes. Release verifies GitHub's uploaded asset digests before making it public. Only stable versions update the minor series and `latest`. Prereleases update `next`.
+
+For a transient failure use **Re-run failed jobs** on the same run (`gh run rerun RUN_ID --failed`). A partial draft can resume with matching files. Conflicting assets stop publication. If only GHCR failed, rerun the images job or dispatch `publish-images.yml` for the published tag. After a code change start a fresh run and keep published tags immutable.
+
+### Acceptance performance
+
+The package jobs use independent BuildKit caches per architecture. The first build of each ISO week starts cold. Changes to dependency locks or the Dockerfile refresh the cache from matching layers within the week. These caches and the acceptance matrix are confined to the scheduled and explicitly dispatched workflows. At most three acceptance jobs run at once per workflow. For local checks, `sh tests/acceptance.sh IMAGE integration` runs both the `catalog` and `files` groups in sequence.
+
+For fresh synthetic media, release jobs backdate the observation timestamp inside disposable containers before analysis. The real scanner, hashes, playback and ownership checks still run. Local tests default to the full interval. Set `PACANIDO_FAST_FIXTURES=1` to reproduce the accelerated suites. Nightly and the reverse-proxy restore test keep the normal interval. Run `python3 tests/release-pipeline.py` for offline checks of the release gates.
 
 ## Package a release locally
 

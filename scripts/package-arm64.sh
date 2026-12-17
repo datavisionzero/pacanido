@@ -4,19 +4,17 @@ set -eu
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
 image=${PACANIDO_IMAGE:-pacanido:0.4.2}
 mkdir -p "$output"
-builder=$(docker buildx create --driver docker-container)
 smoke=pacanido-arm64-smoke:$$
 qemu=$(mktemp -d)
 cleanup() {
-    docker buildx rm "$builder" >/dev/null
     docker image rm "$smoke" >/dev/null 2>&1 || true
     rm -rf "$qemu"
 }
 trap cleanup EXIT
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj)
-docker buildx build --builder "$builder" --platform linux/arm64 -t "$image" \
+sh scripts/build-image.sh arm64 -t "$image" \
   --build-arg PACANIDO_VERSION="$version" --build-arg PACANIDO_REVISION="$(git rev-parse HEAD)" \
-  --output "type=docker,dest=$output/pacanido-arm64.tar" .
+  --output "type=docker,dest=$output/pacanido-arm64.tar"
 # Load the archive under a separate tag and put the host's image back under the release tag.
 previous=$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || true)
 docker load -q -i "$output/pacanido-arm64.tar" >/dev/null

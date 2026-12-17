@@ -33,4 +33,5 @@ server=$(docker run -d --restart unless-stopped --network "$network" -p 127.0.0.
 PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 export PACANIDO_BASE_URL
 wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
+sh tests/media-fixture.sh "$server"
 PACANIDO_TEST_CONTAINER=$server python3 tests/plugins.py run "$work/package.json"

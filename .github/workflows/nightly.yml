@@ -3,57 +3,10 @@ on:
   schedule:
     - cron: '17 1 * * *' # UTC
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      packaged:
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
-  acceptance:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [integration, browser, sdk]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        if: matrix.suite != 'browser'
-        with:
-          dotnet-version: '10.0.x'
-      - if: matrix.suite == 'integration'
-        run: python3 -m pip install --user --break-system-packages jsonschema
-      - if: ${{ !inputs.packaged }}
-        run: docker build -t pacanido:ci .
-      - if: inputs.packaged
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: pacanido-amd64
-          path: ${{ runner.temp }}/release
-      - name: Load the verified release archive
-        if: inputs.packaged
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          sha256sum -c SHA256SUMS
-          docker load -i pacanido-image.tar.gz
-          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$GITHUB_WORKSPACE/src/Pacanido/Pacanido.csproj")
-          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pacanido:$version")" = "$GITHUB_SHA"
-          docker tag "pacanido:$version" pacanido:ci
-      # Reuse Gradle dependencies even if Maven Central rate-limits the runner.
-      - id: gradle-cache
-        if: matrix.suite == 'sdk'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/pacanido/gradle/caches/modules-2
-          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts', 'tests/gradle-mirror.gradle') }}
-          restore-keys: gradle-${{ runner.os }}-
-      - id: tests
-        run: sh tests/acceptance.sh pacanido:ci "${{ matrix.suite }}"
-      - if: always() && matrix.suite == 'sdk' && steps.tests.outcome != 'skipped' && steps.gradle-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/pacanido/gradle/caches/modules-2
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+  verify:
+    uses: ./.github/workflows/package.yml
+    with:
+      nightly: true

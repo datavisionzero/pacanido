@@ -38,7 +38,7 @@ echo "$revision" > "$output/revision.txt"
 cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj)
-docker build --build-arg PACANIDO_VERSION="$version" --build-arg PACANIDO_REVISION="$revision" -t "$image" .
+sh scripts/build-image.sh native --build-arg PACANIDO_VERSION="$version" --build-arg PACANIDO_REVISION="$revision" -t "$image"
 if [ "${1:-}" = --acceptance ]; then
     sh tests/acceptance.sh "$image"
 fi

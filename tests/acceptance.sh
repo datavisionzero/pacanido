@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run all suites on one local image, or one suite per nightly runner.
 set -eu
-image=${1:?Usage: sh tests/acceptance.sh IMAGE [integration|browser|sdk]}
+image=${1:?Usage: sh tests/acceptance.sh IMAGE [integration|catalog|files|browser|sdk]}
 suite=${2:-all}
 
 run() {
@@ -20,7 +20,7 @@ run() {
     fi
 }
 
-integration() {
+catalog() {
     run sh tests/lan-discovery.sh "$image"
     run sh tests/permissions.sh "$image"
     run sh tests/docker-playback.sh "$image"
@@ -30,11 +30,19 @@ integration() {
     for script in record-external-ids catalog-lifecycle portable-tools; do
         run env PACANIDO_TEST_SCRIPT="tests/$script.py" sh tests/docker-playback.sh "$image"
     done
+}
+
+files() {
     run sh tests/library-files.sh "$image"
     run sh tests/file-identity.sh "$image"
     run sh tests/https.sh "$image"
     run sh tests/plugins.sh "$image"
     run sh tests/plugin-template.sh
+}
+
+integration() {
+    catalog
+    files
 }
 
 browser() {
@@ -52,6 +60,8 @@ sdk() {
 
 case "$suite" in
     integration) integration ;;
+    catalog) catalog ;;
+    files) files ;;
     browser) browser ;;
     sdk) sdk ;;
     all) integration; browser; sdk ;;

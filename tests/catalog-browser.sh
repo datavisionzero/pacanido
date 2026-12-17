@@ -21,6 +21,7 @@ PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD
 wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
+sh tests/media-fixture.sh "$server"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
 artifacts=${PACANIDO_BROWSER_ARTIFACTS:-$work/artifacts}
 mkdir -p "$artifacts"

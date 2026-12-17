@@ -1,5 +1,11 @@
 name: Package release
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -16,6 +22,20 @@ jobs:
         if: matrix.arch == 'amd64'
         with:
           dotnet-version: '10.0.x'
+      # A new ISO week starts cold, including the OS dependency layer.
+      # Never share a BuildKit cache between the two target architectures.
+      - id: week
+        run: |
+          echo "value=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "PACANIDO_BUILD_CACHE=$RUNNER_TEMP/layers" >> "$GITHUB_ENV"
+      - id: layers
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/layers
+          key: pacanido-${{ matrix.arch }}-${{ steps.week.outputs.value }}-${{ hashFiles('Dockerfile', 'web/package-lock.json', 'src/**/packages.lock.json') }}
+          restore-keys: pacanido-${{ matrix.arch }}-${{ steps.week.outputs.value }}-
+      - if: steps.layers.outputs.cache-hit != 'true'
+        run: echo "PACANIDO_SAVE_CACHE=true" >> "$GITHUB_ENV"
       - if: matrix.arch == 'amd64'
         run: |
           if ! command -v ffprobe || ! command -v ffmpeg; then
@@ -23,7 +43,14 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
           python3 -m pip install --user --break-system-packages jsonschema
+          python3 tests/release-pipeline.py
           sh scripts/package-pilot.sh
+      - name: Check migration and restart on the nightly source
+        if: inputs.nightly && matrix.arch == 'amd64'
+        run: |
+          dotnet restore src/Pacanido --locked-mode
+          python3 tests/migration.py
+          python3 tests/catalog-extensions.py
       - if: matrix.arch == 'arm64'
         run: sh scripts/package-arm64.sh
       - if: failure()
@@ -44,8 +71,65 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+          overwrite: true
+      - name: Replace restored layers with the compact export
+        if: steps.layers.outputs.cache-hit != 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/layers-new/index.json" ]; then
+            if [ -d "$RUNNER_TEMP/layers" ]; then
+              mv "$RUNNER_TEMP/layers" "$RUNNER_TEMP/previous-layers"
+            fi
+            mv "$RUNNER_TEMP/layers-new" "$RUNNER_TEMP/layers"
+            echo "SAVE_LAYERS=true" >> "$GITHUB_ENV"
+          fi
+      - if: env.SAVE_LAYERS == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.layers.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/layers
   acceptance:
     needs: package
-    uses: ./.github/workflows/nightly.yml
-    with:
-      packaged: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        suite: [sdk, browser, catalog, files]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        if: matrix.suite != 'browser'
+        with:
+          dotnet-version: '10.0.x'
+      - if: matrix.suite == 'catalog'
+        run: python3 -m pip install --user --break-system-packages jsonschema
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: pacanido-amd64
+          path: ${{ runner.temp }}/release
+      - name: Load the verified release archive
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          sha256sum -c SHA256SUMS
+          docker load -i pacanido-image.tar.gz
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$GITHUB_WORKSPACE/src/Pacanido/Pacanido.csproj")
+          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "pacanido:$version")" = "$GITHUB_SHA"
+          docker tag "pacanido:$version" pacanido:ci
+      # Reuse Gradle dependencies even if Maven Central rate-limits the runner.
+      - id: gradle-cache
+        if: matrix.suite == 'sdk'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pacanido/gradle/caches/modules-2
+          key: gradle-${{ runner.os }}-${{ hashFiles('sdk/kotlin/**/*.gradle.kts', 'tests/gradle-mirror.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - id: tests
+        env:
+          PACANIDO_FAST_FIXTURES: ${{ inputs.nightly && '0' || '1' }}
+        run: sh tests/acceptance.sh pacanido:ci "${{ matrix.suite }}"
+      - if: always() && matrix.suite == 'sdk' && steps.tests.outcome != 'skipped' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pacanido/gradle/caches/modules-2
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
