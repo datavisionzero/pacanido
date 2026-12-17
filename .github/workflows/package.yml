@@ -95,7 +95,8 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [catalog, files, sdk, browser]
+        # Start the longer browser suite alongside both integration groups.
+        suite: [catalog, files, browser, sdk]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
