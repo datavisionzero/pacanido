@@ -234,6 +234,8 @@ NAS templates and app catalogs refer to the square icon at `https://raw.githubus
 
 ## Builds and tests
 
+To test Metashare, pacanido and the native Mac Editor together, follow the [local integration guide](tests/joint/README.md). The [verification record](tests/joint/evidence.md) lists the tested revisions, results and limits of each run.
+
 | GitHub Actions workflow | When it runs | What it does |
 | --- | --- | --- |
 | Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build, OpenAPI checks and an editor integration test with read-only media. |
