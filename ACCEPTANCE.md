@@ -1,5 +1,11 @@
 # Release acceptance
 
+## Pacanido Server 0.4.3
+
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.3) links the Test and Package release runs. 0.4.3 keeps schema 25, so an upgrade from 0.4.2 runs no migration. Back up the stopped data volume before upgrading. Rollback requires the previous image and the matching backup.
+
+Unit and integration tests cover the Contribution contract version check, added response members, actions and record types, unknown statuses and a used daily allowance during the profile download. The joint suite with a real Metashare share still pins a share on 1.0.0-draft.2 and must be re-pinned once Metashare publishes draft 3.
+
 ## Pacanido Server 0.4.2
 
 The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.2) links the Test and Package release runs. Back up the entire stopped data volume before upgrading from schema 23 to 25. Rollback requires the previous image and the matching pre-upgrade data.
