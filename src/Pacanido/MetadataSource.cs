@@ -103,7 +103,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
                 var retry = response.Headers.RetryAfter;
                 var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
                 if (contribution && response.StatusCode == HttpStatusCode.TooManyRequests) delay ??= TimeSpan.FromMinutes(1);
-                throw new SourceBusy(delay);
+                throw new SourceBusy(delay, response.StatusCode == HttpStatusCode.TooManyRequests);
             }
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(400, "source_authentication", "The service requires a valid API key.", "apiKey");

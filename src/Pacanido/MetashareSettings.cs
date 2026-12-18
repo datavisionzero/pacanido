@@ -70,7 +70,7 @@ static partial class Metashare
         var latest = await Discover(host, grant, cancel);
         if (latest.Share != discovery.Share || latest.Member != discovery.Member) throw Changed();
         if (!latest.ExportAvailable || latest.Profile != discovery.Profile || latest.Publisher != discovery.Publisher ||
-            !JsonNode.DeepEquals(latest.Types, discovery.Types)) throw Profile();
+            !JsonNode.DeepEquals(latest.Semantics(), discovery.Semantics())) throw Profile();
         return remote;
     }
 
@@ -111,6 +111,14 @@ static partial class Metashare
                     if (candidate != null && !JsonNode.DeepEquals(candidate.Definition, remote.Definition)) throw Profile("profileFile");
                     candidate = remote;
                 }
+            }
+            // Discovery reports exportAvailable whenever the key has Read. A used daily allowance
+            // shows only as 429, from discovery or from the download. Nothing has been changed yet.
+            catch (SourceBusy e) when (e.Quota)
+            {
+                var after = e.Delay is { } wait && wait > TimeSpan.Zero ? $"after {DateTimeOffset.UtcNow.Add(wait):HH:mm} UTC" : "later";
+                throw new ApiError(429, "daily_limit_reached", $"The share's daily request allowance for the server key is used up. Try again {after}. " +
+                    "The library is unchanged, and the manual profile file import remains available after the reset.");
             }
             catch (SourceBusy) { throw new ApiError(503, "source_unavailable", "Try again when the share is available."); }
         }

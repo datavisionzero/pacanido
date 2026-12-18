@@ -163,14 +163,15 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     [InlineData("own_match")]
     [InlineData("disputed")]
     [InlineData("unavailable")]
-    public async Task BackfillDeduplicatesAcrossCopiesLibrariesAndLaterGrants(string outcome)
+    [InlineData("later_status", "unavailable")]
+    public async Task BackfillDeduplicatesAcrossCopiesLibrariesAndLaterGrants(string outcome, string? shown = null)
     {
         status = outcome;
         await using var fixture = await Start();
         Add("one"); Add("two"); Add("three", "other");
         await Settings(true);
         await worker.RunOnce(default);
-        Assert.Equal(1, (int)(await Settings())["results"]![outcome]!);
+        Assert.Equal(1, (int)(await Settings())["results"]![shown ?? outcome]!);
         await Settings(true, "other");
         await worker.RunOnce(default);
         await Settings(false);

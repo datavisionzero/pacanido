@@ -1,9 +1,11 @@
 using System.Text.Json.Nodes;
 using Pacanido.Plugins;
 
-sealed class SourceBusy(TimeSpan? delay) : Exception("The source is temporarily unavailable.")
+sealed class SourceBusy(TimeSpan? delay, bool quota = false) : Exception("The source is temporarily unavailable.")
 {
     public TimeSpan? Delay => delay;
+    // HTTP 429: the key's request allowance is used up, as opposed to an unavailable service.
+    public bool Quota => quota;
 }
 
 sealed partial record MetadataSource

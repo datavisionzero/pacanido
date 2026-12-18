@@ -60,6 +60,52 @@ static partial class Metashare
         if (body.Any(p => !names.Contains(p.Key))) throw Invalid();
     }
 
+    static readonly string[] KnownTypes = ["video", "person", "studio", "category", "genre", "tag", "source"];
+
+    // Contract 1.0.0-draft.3 is the 1.0.0 candidate. From 1.0.0 on, a later 1.x only adds.
+    // Earlier drafts predate this contract and need an update of the share.
+    internal static bool SupportedContract(string? version)
+    {
+        if (version == "1.0.0-draft.3") return true;
+        var parts = version?.Split('.');
+        return parts is ["1", var minor, var patch] && Number(minor) && Number(patch);
+        static bool Number(string s) => s.Length is > 0 and <= 9 && s.All(char.IsAsciiDigit) && (s == "0" || s[0] != '0');
+    }
+
+    // Keep the record type members of contract 1.0. Members a later 1.x adds must never
+    // look like a profile change, in stored rules, reviews or confirmations.
+    static JsonArray Known(JsonArray types, bool semantics = false)
+    {
+        static JsonObject Pick(JsonNode? node, params string[] keys)
+        {
+            var result = new JsonObject();
+            if (node is JsonObject o)
+                foreach (var key in keys)
+                    if (o.TryGetPropertyValue(key, out var value)) result[key] = value?.DeepClone();
+            return result;
+        }
+        string[] members = ["name", "kind", "label", "required", "requiredBy", "maxLength", "maxItems", "target", "system", "codes", "imagePurpose"];
+        if (semantics) members = members.Except(["required", "requiredBy"]).ToArray();
+        return new(types.Select(type =>
+        {
+            var known = Pick(type, "type", "primaryField");
+            if (type?["fields"] is not JsonArray fields) return known;
+            known["fields"] = new JsonArray(fields.Select(field =>
+            {
+                var f = Pick(field, members);
+                if (f["codes"] is JsonArray codes) f["codes"] = new JsonArray(codes.Select(c => (JsonNode)Pick(c, "id", "meaning", "deprecated")).ToArray());
+                return (JsonNode)f;
+            }).ToArray());
+            return known;
+        }).ToArray());
+    }
+
+    // Detect a change by identity, revision and change token, never by the whole row.
+    // The token covers the document, identity, revision and live versions.
+    static bool SameSnapshot(JsonNode? a, JsonNode? b) =>
+        a == null || b == null ? a == null && b == null :
+        new[] { "id", "currentId", "status", "type", "revision", "changeToken" }.All(key => JsonNode.DeepEquals(a[key], b[key]));
+
     static string Kind(string? type) => type switch
     {
         "person" => "people", "category" => "categories",
@@ -102,32 +148,27 @@ static partial class Metashare
         }
 
         // Share requirements affect proposals only.
-        internal JsonArray Semantics()
-        {
-            var copy = (JsonArray)Types.DeepClone();
-            foreach (var type in copy)
-                foreach (var f in type!["fields"]!.AsArray())
-                {
-                    f!.AsObject().Remove("required");
-                    f.AsObject().Remove("requiredBy");
-                }
-            return copy;
-        }
+        internal JsonArray Semantics() => Known(Types, semantics: true);
     }
 
     static async Task<Discovery> Discover(PluginHost host, Grant grant, CancellationToken cancel)
     {
         var d = await grant.Source.ShareRead(host.Http, grant.Key, null, null, cancel);
-        if (Text(d["apiVersion"]) != "1" || Text(d["contractVersion"]) != "1.0.0-draft.2" ||
-            !Guid.TryParse(Text(d["shareId"]), out var share) || !Guid.TryParse(Text(d["memberId"]), out var member) ||
+        if (Text(d["apiVersion"]) != "1" || !SupportedContract(Text(d["contractVersion"])))
+            throw new ApiError(409, "read_unavailable",
+                "Update the share to Contribution API 1.0.0 or a later 1.x release, then review the connection again.");
+        if (!Guid.TryParse(Text(d["shareId"]), out var share) || !Guid.TryParse(Text(d["memberId"]), out var member) ||
             d["rights"] is not JsonObject rights || rights["effectivePermissions"] is not JsonArray permissions ||
             !permissions.Any(p => Text(p) == "read") || rights["actions"] is not JsonArray actions ||
             actions.OfType<JsonObject>().Where(a => Text(a["action"]) == "read_records").ToArray() is not [var action] ||
             !JsonNode.DeepEquals(action["allowed"], JsonValue.Create(true)))
-            throw new ApiError(409, "read_unavailable", "Verify draft 2 support and the server's Read permission.");
+            throw new ApiError(409, "read_unavailable", "Grant the server's key Read access to the share, then review the connection again.");
+        // A later 1.x can add record types. Leave unknown ones alone.
         if (d["profile"] is not JsonObject profile || Text(profile["id"]) is not string id ||
-            d["recordTypes"] is not JsonArray { Count: 7 } types || types.Any(t => t is not JsonObject obj || obj["fields"] is not JsonArray { Count: > 0 }) ||
-            types.Select(t => Kind(Text(t!["type"]))).Distinct().Count() != 7) throw Malformed();
+            d["recordTypes"] is not JsonArray offered || offered.Any(t => t is not JsonObject)) throw Malformed();
+        var types = Known(new JsonArray(offered.Where(t => KnownTypes.Contains(Text(t!["type"]))).Select(t => t!.DeepClone()).ToArray()));
+        if (types.Count != 7 || types.Any(t => t!["fields"] is not JsonArray { Count: > 0 }) ||
+            types.Select(t => Text(t!["type"])).Distinct().Count() != 7) throw Malformed();
         var standard = id == Profiles.Standard;
         long? revision = profile["revision"] is JsonValue v && v.TryGetValue<long>(out var rev) && rev is > 0 and <= Profiles.MaxPublisherRevision ? rev : null;
         if (!JsonNode.DeepEquals(profile["standard"], JsonValue.Create(standard)) ||
