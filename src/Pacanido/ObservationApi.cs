@@ -32,9 +32,10 @@ sealed partial record MetadataSource
         for (int i = 0; i < ids.Length; i++)
         {
             if (rows[i] is not JsonObject row || Text(row["id"]) != ids[i]) throw Invalid("Unexpected record.");
-            if (Text(row["status"]) is "merged" or "missing" || Text(row["currentId"]) != ids[i] || Text(row["type"]) != "video") continue;
-            if (Text(row["status"]) != "published"
-                || row["versions"] is not JsonArray { Count: <= 100 } versions ||
+            // Only a directly published video carries versions. Merged, missing and statuses
+            // a later 1.x adds are skipped.
+            if (Text(row["status"]) != "published" || Text(row["currentId"]) != ids[i] || Text(row["type"]) != "video") continue;
+            if (row["versions"] is not JsonArray { Count: <= 100 } versions ||
                 versions.Any(v => v is not JsonObject version || !PermanentId(Text(version["id"]), 10) || Text(version["oshash"]) == null))
                 throw Invalid("Invalid video versions.");
             result.Add(ids[i], versions);
@@ -49,8 +50,10 @@ sealed partial record MetadataSource
         var doc = await Send(http, request, key, 64 * 1024, cancel, contribution: true);
         // Position is the only correlation. A truncated response cannot acknowledge even its first item safely.
         if (doc?["items"] is not JsonArray rows || rows.Count != items.Length) throw Invalid("Incomplete observation batch.");
-        return rows.Select(row => row is JsonObject item && Text(item["status"]) is
-            "counted" or "already_counted" or "own_match" or "disputed" or "unavailable"
-            ? Text(item["status"])! : throw Invalid("Invalid observation status.")).ToArray();
+        // Every status ends delivery for its association. A status a later 1.x adds
+        // counts as unavailable, so the editor contract keeps its closed result set.
+        return rows.Select(row => row is JsonObject item && Text(item["status"]) is { } status
+            ? status is "counted" or "already_counted" or "own_match" or "disputed" ? status : "unavailable"
+            : throw Invalid("Invalid observation status.")).ToArray();
     }
 }

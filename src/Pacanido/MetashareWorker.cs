@@ -59,19 +59,22 @@ static partial class Metashare
         {
             if (item is not JsonObject row || Text(row["id"]) != ids[i]) throw Malformed();
             var status = Text(row["status"]);
-            if (status == "missing" || compare != null && status == "archived") return row;
+            // Missing, archived and any status a later 1.x adds carry no snapshot. An unknown
+            // comparison status leads to a batch read. An unknown batch status keeps local data.
+            if (!(compare == null ? status is "published" or "merged" : status is "changed" or "unchanged" or "merged"))
+            {
+                row.Remove("readProof");
+                return row;
+            }
             if (Text(row["currentId"]) is not string current || !MetadataSource.PermanentId(current, 16) ||
                 (current != ids[i]) != (status == "merged") ||
                 row["revision"] is not JsonValue v || !v.TryGetValue<long>(out var revision) || revision <= 0 ||
                 Text(row["changeToken"]) is not { Length: 43 } token || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
                 throw Malformed();
-            if (compare != null)
-            {
-                if (status is not ("changed" or "merged" or "unchanged") || Text(row["comparison"]) != "snapshot") throw Malformed();
-            }
-            else if (status is not ("published" or "merged") || row["document"] is not JsonObject ||
+            if (compare != null) return row;
+            if (row["document"] is not JsonObject ||
                 Kind(Text(row["type"])) == "videos" && row["versions"] is not JsonArray { Count: <= 100 }) throw Malformed();
-            if (compare == null) reads?.Extract(row);
+            reads?.Extract(row);
             return row;
         }).ToArray();
     }
@@ -148,7 +151,7 @@ static partial class Metashare
         foreach (var (link, check, sent) in seen.Zip(checks, comparison))
         {
             if (Text(check["status"]) is "missing" or "archived") snapshots[link] = check;
-            else if (Text(check["status"]) != "unchanged") fetch.Add(link);
+            else if (Text(check["status"]) != "unchanged" || Text(check["comparison"]) != "snapshot") fetch.Add(link);
             else if (!JsonNode.DeepEquals(check["revision"], snapshots[link]["revision"]) ||
                 !JsonNode.DeepEquals(check["changeToken"], snapshots[link]["changeToken"])) throw Malformed();
             else if (live.ReadProof && !sent.ContainsKey("readProof")) fetch.Add(link);
@@ -224,7 +227,7 @@ static partial class Metashare
                 if (!valid || !Equals(JsonFields.Integer(resolution["version"], "version"), prior?["version"]) ||
                     JsonFields.Integer(resolution["localRevision"], "localRevision") != (long)local["revision"]! ||
                     Required(resolution, "changeToken") != Text(published!["changeToken"]) ||
-                    !JsonNode.DeepEquals(Parse(prior?["published"]), published)) throw Stale();
+                    !SameSnapshot(Parse(prior?["published"]), published)) throw Stale();
                 if (link.State(db, prior, local, published) is "pending" or "otherSource") throw new ApiError(409, "pending", "Wait for the editor's decision.");
             }
             if (!valid)

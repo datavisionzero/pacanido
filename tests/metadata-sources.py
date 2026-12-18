@@ -1317,7 +1317,7 @@ def check_metashare(directory):
             types = [{"type": kind, "fields": [{"name": field, "label": label, "kind": "name"}
                                                for field, label in fields.get(kind, {"name": None}).items()]}
                      for kind in ("video", "person", "studio", "genre", "category", "source", "tag")]
-            self.reply({"apiVersion": "1", "contractVersion": "1.0.0-draft.2",
+            self.reply({"apiVersion": "1", "contractVersion": "1.0.0-draft.3",
                         "recordReadProof": True, "studioLogoArtwork": True,
                         "shareId": "524c867a-265a-48b0-8ff3-0cc8a6943fcb", "memberId": "1ce051a0-b777-4e50-a198-eeb0fcb1e78a",
                         "rights": {"effectivePermissions": ["read"], "actions": [{"action": "read_records", "allowed": True}]},

@@ -183,11 +183,11 @@ static partial class Metashare
                 return "approved";
             }
             if (row?["held"] is 1L)
-                return row["state"] is "kept" && JsonNode.DeepEquals(Parse(row["published"]), published) ? "kept" : "conflict";
+                return row["state"] is "kept" && SameSnapshot(Parse(row["published"]), published) ? "kept" : "conflict";
             if (row?["localBase"] == null) return published == null ? "unverified" : "review";
             if (!JsonNode.DeepEquals(Parse(row["localBase"]), local))
-                return JsonNode.DeepEquals(Parse(row["base"]), published) ? "local" : "conflict";
-            return JsonNode.DeepEquals(Parse(row["base"]), published) ? "current" : "incoming";
+                return SameSnapshot(Parse(row["base"]), published) ? "local" : "conflict";
+            return SameSnapshot(Parse(row["base"]), published) ? "current" : "incoming";
         }
 
         internal object Describe(SqliteConnection db)

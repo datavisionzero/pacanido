@@ -20,7 +20,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     int requests, versions;
     int downloads, batches, logoReads;
     string apiKey = "server-key";
-    bool hideSurvivor;
+    bool hideSurvivor, additions;
+    string contract = "1.0.0-draft.3";
     bool proofSupport, rejectProof, logoSupport, artworkSupport, aliases;
     JsonObject? comparison;
     string? logo;
@@ -75,16 +76,26 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
                 fields.Add(JsonNode.Parse("""{"name":"externalId1","kind":"externalId","system":"registry"}"""));
                 fields.Add(JsonNode.Parse("""{"name":"genderId","kind":"code","codes":[{"id":1,"meaning":"Example","deprecated":false}]}"""));
             }
+            if (additions)
+                foreach (var field in fields) field!["laterHint"] = requests;
             types.Add(new JsonObject { ["type"] = type, ["fields"] = fields });
         }
-        return new JsonObject
+        var result = new JsonObject
         {
-            ["apiVersion"]="1", ["contractVersion"]="1.0.0-draft.2", ["memberId"]=member, ["shareId"]=share,
+            ["apiVersion"]="1", ["contractVersion"]=contract, ["memberId"]=member, ["shareId"]=share,
             ["rights"]=JsonNode.Parse("""{"effectivePermissions":["read"],"actions":[{"action":"read_records","allowed":true}]}"""),
             ["profile"]=new JsonObject { ["id"]=publisher == 0 ? Profiles.Standard : "custom",
                 ["revision"]=publisher == 0 ? null : publisher, ["standard"]=publisher == 0 },
             ["recordTypes"]=types
         };
+        // Members, actions and record types a later 1.x may add, varying per request.
+        if (additions)
+        {
+            result["laterMember"] = new JsonObject { ["request"] = requests };
+            result["rights"]!["actions"]!.AsArray().Insert(0, JsonNode.Parse("""{"action":"later_action","allowed":true,"laterMember":1}"""));
+            types.Insert(0, JsonNode.Parse("""{"type":"later_type","fields":[{"name":"name","kind":"later_kind"}]}"""));
+        }
+        return result;
     }
 
     static HttpResponseMessage Reply(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
@@ -101,9 +112,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         if (path == Endpoint + "contributions/v1/capabilities")
         {
             var result = Capabilities();
-            if (proofSupport) result["recordReadProof"] = true;
-            if (logoSupport) result["studioLogoArtwork"] = true;
-            if (exportAvailable != null) result["profile"]!["exportAvailable"] = exportAvailable.Value;
+            result["recordReadProof"] = proofSupport;
+            result["studioLogoArtwork"] = logoSupport;
+            result["profile"]!["exportAvailable"] = exportAvailable ?? false;
             return Reply(result);
         }
         if (path == Endpoint + "v1/capabilities")
@@ -119,6 +130,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             Assert.Null(req.Content);
             downloads++;
             onDownload?.Invoke();
+            if (exportStatus == HttpStatusCode.TooManyRequests)
+                return new(exportStatus) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(90)) } };
             return exportStatus == HttpStatusCode.OK ? Reply(export!) : new(exportStatus);
         }
         if (logo != null && path == Endpoint + "v1/artwork/" + logo)
@@ -165,12 +178,13 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
                 rows.Add(new JsonObject { ["id"]=id, ["status"]="missing" });
                 continue;
             }
-            if (mode is "missing" or "archived")
+            if (mode is "missing" or "archived" or "later_status")
             {
                 rows.Add(new JsonObject { ["id"]=id, ["status"]=mode });
                 continue;
             }
             var row = new JsonObject { ["id"]=id, ["currentId"]=merged ? Survivor : id, ["revision"]=rev, ["changeToken"]=token };
+            if (additions) row["laterMember"] = requests;
             if (changes)
             {
                 Assert.Equal(43, ((string)item!["changeToken"]!).Length);
@@ -305,6 +319,98 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Single(db.Rows("SELECT * FROM shareRecords"));
         share = Guid.NewGuid().ToString();
         await Call(Root + "/preview", Setup(), 409);
+    }
+
+    [Theory]
+    [InlineData("1.0.0-draft.3", true)]
+    [InlineData("1.0.0", true)]
+    [InlineData("1.4.2", true)]
+    [InlineData("1.10.20", true)]
+    [InlineData("1.0.0-draft.2", false)]
+    [InlineData("1.0.0-draft.1", false)]
+    [InlineData("1.1.0-draft.1", false)]
+    [InlineData("2.0.0", false)]
+    [InlineData("0.9.0", false)]
+    [InlineData("1.0", false)]
+    [InlineData("1.0.0.0", false)]
+    [InlineData("1.01.0", false)]
+    [InlineData("1.0.0+build", false)]
+    [InlineData(" 1.0.0", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void ContributionContractIsComparedByVersion(string? version, bool supported) =>
+        Assert.Equal(supported, Metashare.SupportedContract(version));
+
+    [Theory]
+    [InlineData("1.0.0-draft.3", null)]
+    [InlineData("1.0.0", null)]
+    [InlineData("1.4.2", null)]
+    [InlineData("1.0.0-draft.2", "read_unavailable")]
+    [InlineData("2.0.0", "read_unavailable")]
+    [InlineData("1.x", "read_unavailable")]
+    public async Task ShareMustReportASupportedContract(string version, string? error)
+    {
+        await using var test = await Start();
+        contract = version;
+        if (error != null)
+        {
+            var refused = await Call(Root + "/preview", Setup(), 409);
+            Assert.Equal(error, (string?)refused["code"]);
+            Assert.DoesNotContain("draft", (string?)refused["message"]);
+            Assert.Equal(1, requests);
+            return;
+        }
+        await Configure();
+        await Run();
+        Assert.Equal("current", (string?)(await Detail())["state"]);
+        contract = "1.0.0-draft.2";
+        var count = batches;
+        await Run("read_unavailable");
+        Assert.Equal(count, batches);
+        Assert.Equal("Start", (string?)(await Playback())["title"]);
+    }
+
+    [Fact]
+    public async Task LaterAdditionsNeverLookLikeChanges()
+    {
+        await using var test = await Start();
+        additions = true;
+        contract = "1.4.2";
+        await Configure();
+        await Run();
+        Assert.Equal("current", (string?)(await Detail())["state"]);
+        await Run();
+        Assert.Equal(1, batches);
+        using var db = server.Test.Open();
+        db.Run("UPDATE videos SET title='Mine',revision=revision+1");
+        // Acquiring a proof reads the batch again, with other values for unknown members.
+        proofSupport = true;
+        await Run();
+        Assert.Equal(2, batches);
+        Assert.Equal("local", (string?)(await Detail())["state"]);
+        await Run();
+        Assert.Equal(2, batches);
+        Assert.Equal("ExampleReadProof2", (string?)comparison!["readProof"]);
+        Assert.Equal("Mine", (string?)(await Playback())["title"]);
+        title = "Published"; revision++;
+        await Run();
+        Assert.Equal("conflict", (string?)(await Detail())["state"]);
+    }
+
+    [Fact]
+    public async Task UnknownStatusesKeepLocalDataAndReadAgain()
+    {
+        await using var test = await Start();
+        await Configure();
+        await Run();
+        mode = "later_status";
+        await Run();
+        Assert.Equal("ambiguous", (string?)(await Detail())["state"]);
+        Assert.Equal("Start", (string?)(await Playback())["title"]);
+        mode = "";
+        title = "Published"; revision++;
+        await Run();
+        Assert.Equal("Published", (string?)(await Playback())["title"]);
     }
 
     [Fact]
@@ -808,7 +914,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     }
 
     [Fact]
-    public async Task StandardDownloadAndOlderShareFallback()
+    public async Task StandardDownloadAndFallbackWithoutTheFlag()
     {
         await using var test = await Start();
         using var db = test.Test.Open();
@@ -852,7 +958,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         exportStatus = HttpStatusCode.Forbidden;
         await Call(Root + "/preview", body, 400);
         exportStatus = HttpStatusCode.TooManyRequests;
-        await Call(Root + "/preview", body, 503);
+        var used = await Call(Root + "/preview", body, 429);
+        Assert.Equal("daily_limit_reached", (string?)used["code"]);
+        Assert.Contains("allowance", (string?)used["message"]);
         exportStatus = HttpStatusCode.OK;
         export["definition"]!["labels"]!["credits.Actor"] = "Performers";
         await Call(Root + "/preview", body, 409);
@@ -861,6 +969,38 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal("personal", (string?)(await Call())["mode"]);
         using var db = test.Test.Open();
         Assert.Empty(db.Rows("SELECT 1 FROM profiles WHERE id='custom'"));
+    }
+
+    [Fact]
+    public async Task UsedAllowanceDuringProfileDownloadLeavesTheLibraryUnchanged()
+    {
+        await using var test = await Start();
+        exportAvailable = true;
+        using var db = test.Test.Open();
+        export = new JsonObject
+        {
+            ["id"] = Profiles.Standard, ["name"] = "Standard",
+            ["definition"] = JsonNode.Parse((string)db.Rows("SELECT definition FROM profiles WHERE id=$id", ("id", Profiles.Standard)).Single()["definition"]!)
+        };
+        var body = Setup();
+        body["confirmation"] = (await Call(Root + "/preview", body))["confirmation"]!.DeepClone();
+        Assert.Equal(1, downloads);
+        // The flag stays true: it states Read access, not the remaining allowance.
+        exportStatus = HttpStatusCode.TooManyRequests;
+        var refused = await Call(Root, body, 429, HttpMethod.Put);
+        Assert.Equal("daily_limit_reached", (string?)refused["code"]);
+        Assert.Matches("Try again after \\d{2}:\\d{2} UTC", (string?)refused["message"]);
+        Assert.Equal(2, downloads);
+        Assert.Equal("personal", (string?)(await Call())["mode"]);
+        mode = "quota";
+        Assert.Equal("daily_limit_reached", (string?)(await Call(Root + "/preview", body, 429))["code"]);
+        Assert.Equal(2, downloads);
+        mode = "";
+        exportStatus = HttpStatusCode.OK;
+        await Run();
+        Assert.Equal(2, downloads);
+        await Configure();
+        Assert.Equal("metashare", (string?)(await Call())["mode"]);
     }
 
     [Fact]

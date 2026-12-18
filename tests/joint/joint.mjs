@@ -662,7 +662,7 @@ async function studioBatches(edit) {
 
 async function publish(s, items) {
   const { call } = s.admin;
-  const result = await call("proposals/preview", { items });
+  const result = await call("proposals/validate", { items });
   assert.ok(result.valid);
   const saved = await call("proposals", { items, previewToken: result.previewToken }, "POST", idem());
   assert.equal(saved.outcome, "published");

@@ -5539,7 +5539,7 @@
             "type": "string"
           },
           "profileFile": {
-            "description": "Optional official export for older shares. Omit to use the published profile download when available. A supplied definition must agree with the live export.",
+            "description": "Optional official export, for when the share does not offer the published profile download to the server key. Omit it to use the download when available. A supplied definition must agree with the live export.",
             "type": "object",
             "properties": {
               "id": {

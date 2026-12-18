@@ -46,7 +46,7 @@ export function LibraryMode({lib,api,run}){
             {current.sources.map(s=><option key={s.id} value={s.id}>{s.name} — {s.endpoint} ({s.id})</option>)}
           </select></label>
           <p>Preview uses the server key to check the share and account and download the published profile when available. You can review the changes before installing it.</p>
-          <details key={plugin}><summary>Import a file from an older share</summary>
+          <details key={plugin}><summary>Import the profile file manually</summary>
             <label>Official pacanido profile export<input type="file" accept=".json,application/json" onChange={e=>setFile(e.target.files[0])}/>
               <small>Choose the share’s JSON export for a new or revised custom profile. Standard and matching installed profiles need no file.</small></label>
           </details>
