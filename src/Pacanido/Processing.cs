@@ -2,18 +2,28 @@ using Microsoft.Data.Sqlite;
 
 static class Processing
 {
+    // Discovery, move reconciliation and cleanup must all preserve the same
+    // references to a file (aliased as f), even when it has no assigned video.
+    internal const string ProtectedFile = """
+        (f.video IS NOT NULL
+         OR EXISTS(SELECT 1 FROM progress WHERE file=f.id)
+         OR EXISTS(SELECT 1 FROM intervals WHERE file=f.id)
+         OR EXISTS(SELECT 1 FROM playback WHERE file=f.id)
+         OR EXISTS(SELECT 1 FROM trackChoices WHERE file=f.id)
+         OR EXISTS(SELECT 1 FROM sprites WHERE file=f.id)
+         OR EXISTS(SELECT 1 FROM previews WHERE sourceFile=f.id))
+        """;
+
     // A pending digest could turn an apparently unique match into an ambiguous one.
-    const string Pairs = """
-        SELECT a.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
-        JOIN files a ON a.sha256=b.sha256 AND a.size=b.size JOIN folders ad ON ad.id=a.folder AND ad.library=bd.library
-        WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT a.missing AND ad.reachable AND a.video IS NULL
-        -- A file with its own playback history is not merged away; that would lose the history.
-        AND NOT EXISTS(SELECT 1 FROM progress WHERE file=a.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=a.id)
-        AND NOT EXISTS(SELECT 1 FROM playback WHERE file=a.id)
-        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
-            AND o.size=a.size AND o.sha256=a.sha256)
-        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=ad.library AND o.id NOT IN(a.id,b.id)
-            AND o.size=a.size AND o.sha256 IS NULL AND NOT o.missing)
+    const string Pairs = $$"""
+        SELECT f.id AS currentId,b.id AS missingId FROM files b JOIN folders bd ON bd.id=b.folder
+        JOIN files f ON f.sha256=b.sha256 AND f.size=b.size JOIN folders d ON d.id=f.folder AND d.library=bd.library
+        WHERE b.missing AND b.sha256 IS NOT NULL AND bd.reachable AND NOT f.missing AND d.reachable
+        AND NOT {{ProtectedFile}}
+        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=d.library AND o.id NOT IN(f.id,b.id)
+            AND o.size=f.size AND o.sha256=f.sha256)
+        AND NOT EXISTS(SELECT 1 FROM files o JOIN folders od ON od.id=o.folder WHERE od.library=d.library AND o.id NOT IN(f.id,b.id)
+            AND o.size=f.size AND o.sha256 IS NULL AND NOT o.missing)
         """;
     public static void Reconcile(SqliteConnection db)
     {
@@ -35,7 +45,7 @@ static class Processing
     // plugin matching could give the moved file a new video before the next Reconcile pass.
     public static void ReconcileFile(SqliteConnection db, string file)
     {
-        foreach (var pair in db.Rows(Pairs + " AND a.id=$file", ("file", file)))
+        foreach (var pair in db.Rows(Pairs + " AND f.id=$file", ("file", file)))
         {
             // A merge that fails halfway must not leave the current row deleted in the caller's transaction.
             db.Run("SAVEPOINT reconcile");

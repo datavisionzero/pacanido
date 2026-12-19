@@ -99,15 +99,9 @@ static class LibraryFiles
     // that changed since then changes the fingerprint anyway. This keeps NAS lookups out of the write lock.
     static CleanupPlan Plan(SqliteConnection db, string library, CleanupPlan? verified = null)
     {
-        var rows = db.Rows("""
+        var rows = db.Rows($$"""
             SELECT f.id,f.revision,f.rel,f.missingSince,d.path,d.reachable,d.removed,d.generation,d.lastScan,d.lastSuccessfulScan,d.activeScan,
-              (f.video IS NOT NULL
-               OR EXISTS(SELECT 1 FROM progress WHERE file=f.id)
-               OR EXISTS(SELECT 1 FROM intervals WHERE file=f.id)
-               OR EXISTS(SELECT 1 FROM playback WHERE file=f.id)
-               OR EXISTS(SELECT 1 FROM trackChoices WHERE file=f.id)
-               OR EXISTS(SELECT 1 FROM sprites WHERE file=f.id)
-               OR EXISTS(SELECT 1 FROM previews WHERE sourceFile=f.id)) AS protected
+              {{Processing.ProtectedFile}} AS protected
             FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.missing ORDER BY f.id
             """, ("lib", library));
         var candidates = new List<Candidate>();

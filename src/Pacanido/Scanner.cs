@@ -34,16 +34,11 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     }
     // Keep a growing copy in one row until it acquires metadata or history. If the
     // original file has returned, let discovery revive its identity instead.
-    const string CanUpdateInPlace = """
-        files.video IS NULL AND files.oshash IS NULL AND files.sha256 IS NULL
-        AND NOT EXISTS(SELECT 1 FROM progress WHERE file=files.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM playback WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM trackChoices WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM sprites WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM previews WHERE sourceFile=files.id)
-        AND NOT EXISTS(SELECT 1 FROM fileHashes WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE file=files.id)
-        AND NOT EXISTS(SELECT 1 FROM files prior WHERE prior.folder=files.folder AND prior.rel=files.rel
+    const string CanUpdateInPlace = $$"""
+        f.oshash IS NULL AND f.sha256 IS NULL AND NOT {{Processing.ProtectedFile}}
+        AND NOT EXISTS(SELECT 1 FROM fileHashes WHERE file=f.id)
+        AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE file=f.id)
+        AND NOT EXISTS(SELECT 1 FROM files prior WHERE prior.folder=f.folder AND prior.rel=f.rel
             AND prior.missing AND prior.size=$size AND prior.modified=$modified)
         """;
     // Clears what was learned from the old content, so the changed file is analyzed again once it is stable.
@@ -228,7 +223,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 {
                     if (reserved.Contains(rel)) continue;
                     db.Run($$"""
-                        UPDATE files SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{CanUpdateInPlace}};
+                        UPDATE files AS f SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{CanUpdateInPlace}};
                         UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
                         -- A file that returns unchanged to its path keeps its identity, history and links.
                         UPDATE files SET missing=0,missingSince=NULL,seen=$scan,revision=revision+1 WHERE id=(
@@ -356,7 +351,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         if (!info.Exists || !SafePath(path) || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!)
         {
             // A file that is still growing is rechecked on its own; anything else needs the folder rescanned.
-            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files SET {Changed} WHERE id=$id AND NOT missing AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id) AND revision=$revision AND {CanUpdateInPlace}",
+            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files AS f SET {Changed} WHERE id=$id AND NOT missing AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=f.id) AND revision=$revision AND {CanUpdateInPlace}",
                 ("id", id), ("revision", row["revision"]), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
             {
                 db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));

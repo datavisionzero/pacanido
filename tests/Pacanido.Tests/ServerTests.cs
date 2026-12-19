@@ -517,8 +517,12 @@ public class GeneratedImageTests
 
 public class ReconcileTests
 {
-    [Fact]
-    public void FileWithHistoryIsNotMergedAndOthersStillAre()
+    [Theory]
+    [InlineData("INSERT INTO progress(user,file,positionMs) VALUES('u','new-a',5000)")]
+    [InlineData("INSERT INTO trackChoices(user,file,audio) VALUES('u','new-a','1')")]
+    [InlineData("INSERT INTO sprites(id,file,map) VALUES('s','new-a','[]')")]
+    [InlineData("INSERT INTO previews(id,video,format,width,height,size,sourceFile) VALUES('p','v','jpeg',1,1,1,'new-a')")]
+    public void FileWithReferencesIsNotMergedAndOthersStillAre(string reference)
     {
         using var test = new TestStore();
         using var db = test.Open();
@@ -530,10 +534,10 @@ public class ReconcileTests
             INSERT INTO files(id,folder,rel,size,modified,observed,sha256,missing,video) VALUES
               ('old-a','d','old-a.mp4',10,1,1,'aaa',1,'v'),('new-a','d','new-a.mp4',10,2,2,'aaa',0,NULL),
               ('old-b','d','old-b.mp4',20,1,1,'bbb',1,'w'),('new-b','d','new-b.mp4',20,2,2,'bbb',0,NULL);
-            INSERT INTO progress(user,file,positionMs) VALUES('u','new-a',5000);
             """);
+        db.Run(reference);
         Processing.Reconcile(db);
-        // The unassigned file with its own progress stays; the other pair is merged into the old identity.
+        // The referenced file stays; the other pair is merged into the old identity.
         Assert.Equal(new[] { "new-a", "old-a", "old-b" }, db.Rows("SELECT id FROM files ORDER BY id").Select(r => (string)r["id"]!));
         Assert.Equal("new-b.mp4", db.Rows("SELECT rel FROM files WHERE id='old-b' AND NOT missing")[0]["rel"]);
     }
