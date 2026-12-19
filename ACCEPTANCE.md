@@ -1,5 +1,11 @@
 # Release acceptance
 
+## Pacanido Server 0.4.4
+
+The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.4) links the Test and Package release runs. Upgrades from 0.4.2 and 0.4.3 keep schema 25. Startup adds an index for missing files. Back up the stopped data volume and configuration before upgrading. For rollback, restore the backup with the previous image.
+
+Regression tests cover files that return after a partial copy, playback and image references during moves, plugin hashes calculated during a file change, and files removed before their first scan. Metashare tests cover proof refreshes, rate limits, incomplete responses, deleted targets and permission checks before sending observations. The [joint suite](tests/joint/README.md) passed on the server fixes at `8a318df` with Swift Editor 0.1.20 and Metashare `5f09478` (Contribution API 1.0.0-draft.3).
+
 ## Pacanido Server 0.4.3
 
 The [release report](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.3) links the Test and Package release runs. 0.4.3 keeps schema 25, so an upgrade from 0.4.2 runs no migration. Back up the stopped data volume before upgrading. Rollback requires the previous image and the matching backup.

@@ -14,6 +14,25 @@ import release
 
 @patch.dict(os.environ, GITHUB_REPOSITORY="example/pacanido", GITHUB_SERVER_URL="https://github.com")
 class ReleaseTests(unittest.TestCase):
+    def test_version_bump_preserves_past_release_notes(self):
+        script = Path("scripts/set-version.sh").resolve()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {
+                "src/Pacanido/Pacanido.csproj": "<Version>0.4.3</Version>\n",
+                "docs/nas.md": "Use 0.4.3\n",
+                "docs/releases/v0.4.3.md": "See v0.4.3 and pacanido:0.4.3\n",
+            }
+            for name, contents in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(contents)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["sh", script, "0.4.4"], cwd=root, check=True, capture_output=True)
+            for name, contents in files.items():
+                expected = contents if name.startswith("docs/releases/") else contents.replace("0.4.3", "0.4.4")
+                self.assertEqual((root / name).read_text(), expected)
+
     def setUp(self):
         self.run_info = dict(id=19, path=".github/workflows/nightly.yml", head_branch="main",
                              event="schedule", head_sha="abc", head_repository={"full_name": "example/pacanido"},

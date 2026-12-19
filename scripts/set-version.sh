@@ -2,7 +2,7 @@
 # Replace the server release version in the files that carry it: project file, Compose files,
 # release scripts, test harness image tags, the Kotlin device workflow and documentation.
 # The running server reads its version from the project file. Plugin manifests and the plugin
-# catalog, SDK and package versions, unit test data and ACCEPTANCE.md are left alone.
+# catalog, SDK and package versions, unit test data, past release notes and ACCEPTANCE.md are left alone.
 # Usage: sh scripts/set-version.sh 0.1.0-rc.11
 set -eu
 new=${1:?Usage: sh scripts/set-version.sh NEW_VERSION}
@@ -12,7 +12,8 @@ old=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Pacanido/Pacanido.csproj
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 git ls-files -- src/Pacanido/Pacanido.csproj README.md sdk/README.md 'docs/*.md' 'compose*.yaml' \
-    scripts/package-pilot.sh scripts/package-arm64.sh 'tests/*.sh' .github/workflows/kotlin-sdk.yml |
+    scripts/package-pilot.sh scripts/package-arm64.sh 'tests/*.sh' .github/workflows/kotlin-sdk.yml \
+    ':(exclude)docs/releases/**' |
 while IFS= read -r file; do
     # Match the version as a whole token: 0.1.0-rc.1 must not match inside 0.1.0-rc.10 or 10.1.0-rc.1.
     awk -v old="$old" -v new="$new" -v file="$file" '
