@@ -72,6 +72,10 @@ static partial class Metashare
                 Text(row["changeToken"]) is not { Length: 43 } token || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
                 throw Malformed();
             if (compare != null) return row;
+            // A future record type cannot be mapped locally. Keep this link for a
+            // later read without rejecting the other records or retaining its proof.
+            if (Text(row["type"]) is { Length: > 0 } type && !KnownTypes.Contains(type))
+                return new JsonObject { ["id"] = ids[i], ["status"] = "unknown_type" };
             if (row["document"] is not JsonObject ||
                 Kind(Text(row["type"])) == "videos" && row["versions"] is not JsonArray { Count: <= 100 }) throw Malformed();
             reads?.Extract(row);

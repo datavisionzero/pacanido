@@ -195,7 +195,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             else
             {
                 row["status"]=merged ? "merged" : "published";
-                row["type"]=person ? "person" : "video";
+                row["type"]=person ? mode == "later_type" ? "later_type" : "person" : "video";
                 var doc = person ? new JsonObject { ["name"]=name } : new JsonObject { ["title"]=title };
                 if (Children.TryGetValue(id, out var other))
                 {
@@ -440,6 +440,29 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var due = (long)status["nextCheck"]!;
         Assert.True(due >= Scanner.Now + 595);
         Assert.Equal(shared ? due : next, db.Rows("SELECT due FROM metashare WHERE library='other'").Single()["due"]);
+    }
+
+    [Fact]
+    public async Task AnUnknownPublishedTypeDoesNotBlockTheRestOfThePage()
+    {
+        await using var test = await Start();
+        using var db = test.Test.Open();
+        db.Run("""INSERT INTO records VALUES('p','lib','people','{"name":"Anna"}',1)""");
+        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Person, "p");
+        await Configure();
+        await Run();
+        mode = "later_type";
+        title = "Published"; revision++;
+        name = "New name"; personRevision++;
+        await Run();
+        var person = Root + "/records/people/p?generation=" + generation;
+        var detail = await Call(person);
+        Assert.Equal("ambiguous", (string?)detail["state"]);
+        Assert.Equal("Anna", (string?)detail["local"]!["fields"]!["name"]);
+        Assert.Equal(title, (string?)(await Playback())["title"]);
+        mode = "";
+        await Run();
+        Assert.Equal(name, (string?)(await Call(person))["local"]!["fields"]!["name"]);
     }
 
     [Fact]

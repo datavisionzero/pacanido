@@ -17,6 +17,8 @@ Use this optional setting only for a Metashare connection identified by the admi
 {"enabled":true,"endpoint":"https://meta.example/shares/north/api/"}
 ```
 
+The share must report Contribution API `1.0.0-draft.3`, `1.0.0` or a later `1.x` release. The server checks the contract, effective Read and Confirm permissions and the allowed `observe_matches` action during activation and again before delivery. A downgrade to an unsupported contract stops observations and clears the queue. After the operator updates the share, enable observations again.
+
 To stop, send `PUT` with `{"enabled":false}`. This discards pending items and cancels active delivery. A request already received by Metashare may have taken effect. Turning off Remote lookup or disabling the source clears consent. Repeating an enabled setting leaves the current queue intact.
 
 Both methods return HTTP 200 with the local status. Always check `enabled` and `permission` after requesting activation. For example, after a batch the status might be

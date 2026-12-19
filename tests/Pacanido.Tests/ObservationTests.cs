@@ -15,6 +15,8 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     string member = Guid.NewGuid().ToString();
     readonly string share = Guid.NewGuid().ToString();
     string mode = "", status = "counted", version = Version;
+    string contract = "1.0.0-draft.3";
+    string[] permissions = ["read", "confirm"];
     readonly List<string> operations = [];
     int probes, lookups;
     Action? onRecords;
@@ -40,8 +42,8 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
                 ++probes;
                 Assert.Equal(HttpMethod.Get, req.Method);
                 if (mode == "old") return Reply(new { rights = new { actions = Array.Empty<object>() } });
-                return Reply(new { shareId = share, memberId = member,
-                    rights = new { actions = new[] { new { action = "observe_matches", allowed = mode != "deny" } } } });
+                return Reply(new { apiVersion = "1", contractVersion = contract, shareId = share, memberId = member,
+                    rights = new { effectivePermissions = permissions, actions = new[] { new { action = "observe_matches", allowed = mode != "deny" } } } });
             case "v1/lookup":
                 ++lookups;
                 Assert.Equal("""{"hashes":{"oshash":"0123456789abcdef"}}""", body);
@@ -369,6 +371,29 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         await worker.RunOnce(default);
         Assert.Single(operations);
         Assert.Equal(owner, db.Rows("SELECT owner FROM videos").Single()["owner"]);
+    }
+
+    [Fact]
+    public async Task DiscoveryMustAllowTheContractAndBothPermissionsBeforeSending()
+    {
+        await using var fixture = await Start();
+        Add("one");
+        contract = "1.0.0-draft.2";
+        Assert.Equal("unsupported", (string?)(await Settings(true))["permission"]);
+        contract = "1.2.0";
+        permissions = ["read"];
+        Assert.Equal("denied", (string?)(await Settings(true))["permission"]);
+        permissions = ["confirm"];
+        Assert.Equal("denied", (string?)(await Settings(true))["permission"]);
+        permissions = ["read", "confirm"];
+        Assert.True((bool)(await Settings(true))["enabled"]!);
+        onRecords = () => contract = "2.0.0";
+        await worker.RunOnce(default);
+        Assert.Empty(operations);
+        var state = await Settings();
+        Assert.False((bool)state["enabled"]!);
+        Assert.Equal("unsupported", (string?)state["permission"]);
+        Assert.Equal(0, (int)state["pending"]!);
     }
 
     [Fact]

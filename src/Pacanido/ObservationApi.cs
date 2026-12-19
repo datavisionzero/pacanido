@@ -10,12 +10,14 @@ sealed partial record MetadataSource
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, "contributions/v1/capabilities"));
         var doc = await Send(http, request, key, 1024 * 1024, cancel, contribution: true);
-        if (doc?["rights"] is not JsonObject rights || rights["actions"] is not JsonArray actions ||
+        if (doc == null || Text(doc["apiVersion"]) != "1" || !Metashare.SupportedContract(Text(doc["contractVersion"])) ||
+            doc["rights"] is not JsonObject rights || rights["actions"] is not JsonArray actions ||
             actions.OfType<JsonObject>().Where(a => Text(a["action"]) == "observe_matches").ToArray() is not [var action] ||
             !Guid.TryParse(Text(doc["shareId"]), out var share) || !Guid.TryParse(Text(doc["memberId"]), out var member))
             throw new ApiError(400, "unsupported", "This service does not advertise match observations.");
         if (action["allowed"] is not JsonValue allowed || !allowed.TryGetValue<bool>(out var yes) || !yes ||
-            rights["effectivePermissions"] is JsonArray permissions && !permissions.Any(p => Text(p) == "read"))
+            rights["effectivePermissions"] is not JsonArray permissions ||
+            !permissions.Any(p => Text(p) == "read") || !permissions.Any(p => Text(p) == "confirm"))
             throw new ApiError(403, "denied", "The source needs Read and Confirm.");
         return Access.Digest($"{share:D}/{member:D}");
     }
