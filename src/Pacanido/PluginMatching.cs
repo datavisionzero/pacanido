@@ -540,14 +540,14 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         AND (f.oshash IS NOT NULL OR f.hashError IS NOT NULL) AND (NOT l.sha256 OR f.sha256 IS NOT NULL OR f.shaError IS NOT NULL)
         """;
 
-    async Task<bool> HashFiles(LoadedPlugin plugin, CancellationToken stop)
+    internal async Task<bool> HashFiles(LoadedPlugin plugin, CancellationToken stop)
     {
         var work = false;
         foreach (var algorithm in plugin.Hashes)
         {
             List<Dictionary<string, object?>> files;
             using (var db = host.Store.Open())
-                files = db.Rows("SELECT f.id " + Ready + " AND NOT EXISTS(SELECT 1 FROM fileHashes h WHERE h.file=f.id AND h.algorithm=$algorithm) LIMIT 4",
+                files = db.Rows("SELECT f.id,f.revision " + Ready + " AND NOT EXISTS(SELECT 1 FROM fileHashes h WHERE h.file=f.id AND h.algorithm=$algorithm) LIMIT 4",
                     ("plugin", plugin.Id), ("algorithm", algorithm.Name));
             foreach (var row in files)
             {
@@ -566,8 +566,12 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested) { error = Short(e); }
                 using var write = host.Store.Open();
-                write.Run("INSERT OR REPLACE INTO fileHashes(file,algorithm,value,error) SELECT $file,$algorithm,$value,$error WHERE EXISTS(SELECT 1 FROM files WHERE id=$file)",
-                    ("file", id), ("algorithm", algorithm.Name), ("value", value), ("error", error));
+                // Discovery can replace an unreferenced file while the plugin is reading it.
+                write.Run("""
+                    INSERT OR IGNORE INTO fileHashes(file,algorithm,value,error)
+                    SELECT id,$algorithm,$value,$error FROM files WHERE id=$file AND revision=$revision AND NOT missing
+                    AND NOT EXISTS(SELECT 1 FROM editorPaths WHERE file=$file)
+                    """, ("file", id), ("revision", row["revision"]), ("algorithm", algorithm.Name), ("value", value), ("error", error));
             }
         }
         return work;
