@@ -120,6 +120,7 @@ sealed class Database
                 missing INTEGER NOT NULL DEFAULT 0, analysis TEXT, analysisError TEXT, oshash TEXT, hashError TEXT,
                 sha256 TEXT, video TEXT REFERENCES videos, label TEXT, revision INTEGER NOT NULL DEFAULT 1, missingSince INTEGER,shaError TEXT);
             CREATE UNIQUE INDEX IF NOT EXISTS current_path ON files(folder,rel) WHERE missing=0;
+            CREATE INDEX IF NOT EXISTS missing_path ON files(folder,rel,size,modified,missingSince DESC) WHERE missing;
             CREATE TABLE IF NOT EXISTS editorOperations(
                 id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,
                 payload TEXT NOT NULL, expires INTEGER NOT NULL);

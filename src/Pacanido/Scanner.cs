@@ -32,13 +32,19 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         Deferred[file] = Now + DeferSeconds;
         return true;
     }
-    // A file row that nothing refers to yet: no video, no hash and no playback history. When such a file
-    // changes, for example while it is still being copied, the row is updated in place. Replacing it would
-    // leave a missing row behind for every change.
-    internal const string Unreferenced = """
+    // Keep a growing copy in one row until it acquires metadata or history. If the
+    // original file has returned, let discovery revive its identity instead.
+    const string CanUpdateInPlace = """
         files.video IS NULL AND files.oshash IS NULL AND files.sha256 IS NULL
         AND NOT EXISTS(SELECT 1 FROM progress WHERE file=files.id) AND NOT EXISTS(SELECT 1 FROM intervals WHERE file=files.id)
         AND NOT EXISTS(SELECT 1 FROM playback WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM trackChoices WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM sprites WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM previews WHERE sourceFile=files.id)
+        AND NOT EXISTS(SELECT 1 FROM fileHashes WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE file=files.id)
+        AND NOT EXISTS(SELECT 1 FROM files prior WHERE prior.folder=files.folder AND prior.rel=files.rel
+            AND prior.missing AND prior.size=$size AND prior.modified=$modified)
         """;
     // Clears what was learned from the old content, so the changed file is analyzed again once it is stable.
     const string Changed = "size=$size,modified=$modified,observed=$now,analysis=NULL,analysisError=NULL,hashError=NULL,shaError=NULL,revision=revision+1";
@@ -222,7 +228,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 {
                     if (reserved.Contains(rel)) continue;
                     db.Run($$"""
-                        UPDATE files SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{Unreferenced}};
+                        UPDATE files SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{CanUpdateInPlace}};
                         UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
                         -- A file that returns unchanged to its path keeps its identity, history and links.
                         UPDATE files SET missing=0,missingSince=NULL,seen=$scan,revision=revision+1 WHERE id=(
@@ -258,7 +264,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             if (!Current()) return true;
             db.Run("""
                 UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=CASE WHEN $partial THEN lastSuccessfulScan ELSE $now END,activeScan=NULL WHERE id=$folder;
-                UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen<>$scan AND NOT missing
+                UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen IS NOT $scan AND NOT missing
                 AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id)
                 AND NOT EXISTS(SELECT 1 FROM json_each($skipped) s WHERE substr(files.rel,1,length(s.value)+1)=s.value || $separator)
                 """, ("now", Now), ("folder", folder), ("scan", scan), ("partial", skipped.Count > 0), ("skipped", skippedJson),
@@ -350,7 +356,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         if (!info.Exists || !SafePath(path) || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!)
         {
             // A file that is still growing is rechecked on its own; anything else needs the folder rescanned.
-            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files SET {Changed} WHERE id=$id AND NOT missing AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id) AND revision=$revision AND {Unreferenced}",
+            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files SET {Changed} WHERE id=$id AND NOT missing AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id) AND revision=$revision AND {CanUpdateInPlace}",
                 ("id", id), ("revision", row["revision"]), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
             {
                 db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
