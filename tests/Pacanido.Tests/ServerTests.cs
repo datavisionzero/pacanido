@@ -6,7 +6,17 @@ using Xunit;
 // A server database in a temporary directory, removed after the test.
 sealed class TestStore : IDisposable
 {
-    public readonly string Directory = Path.Combine(Path.GetTempPath(), "pacanido-test-" + Guid.NewGuid().ToString("N"));
+    // macOS puts its temporary directory below /var, a link to /private/var.
+    // Use the physical fixture path so media checks still reject links in the test tree.
+    static readonly string TemporaryRoot = PhysicalPath(new DirectoryInfo(Path.GetTempPath()));
+    static string PhysicalPath(DirectoryInfo directory)
+    {
+        if (directory.Parent is not { } parent) return directory.FullName;
+        var path = Path.Combine(PhysicalPath(parent), directory.Name);
+        return System.IO.Directory.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+    }
+
+    public readonly string Directory = Path.Combine(TemporaryRoot, "pacanido-test-" + Guid.NewGuid().ToString("N"));
     public readonly Database Store;
     public TestStore() => Store = new Database(Directory);
     public SqliteConnection Open() => Store.Open();
