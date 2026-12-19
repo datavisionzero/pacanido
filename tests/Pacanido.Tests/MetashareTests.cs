@@ -108,6 +108,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.StartsWith(Endpoint, path);
         if (mode == "denied") return new(HttpStatusCode.Forbidden);
         if (mode == "offline") throw new HttpRequestException("private");
+        if (mode == "maintenance") return new(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(600)) } };
         if (mode == "quota") return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(600)) } };
         if (path == Endpoint + "contributions/v1/capabilities")
         {
@@ -395,6 +396,50 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         title = "Published"; revision++;
         await Run();
         Assert.Equal("conflict", (string?)(await Detail())["state"]);
+    }
+
+    [Fact]
+    public async Task ProofBackfillPreservesAnOpenReviewAcrossResponseExtensions()
+    {
+        await using var test = await Start();
+        additions = true;
+        title = "Published";
+        await Configure();
+        await Run();
+        var review = await Detail();
+        Assert.Equal("review", (string?)review["state"]);
+        proofSupport = true;
+        await Run();
+        Assert.Equal(2, batches);
+        Assert.Equal((long)review["version"]!, (long)(await Detail())["version"]!);
+        await Run();
+        Assert.Equal("ExampleReadProof2", (string?)comparison!["readProof"]);
+        await Call(Record + "/resolve", new { generation, action="acceptPublished", version=(long)review["version"]!,
+            localRevision=(long)review["local"]!["revision"]!, changeToken=(string)review["published"]!["changeToken"]! });
+        Assert.Equal(title, (string?)(await Playback())["title"]);
+    }
+
+    [Theory]
+    [InlineData("maintenance", "source_unavailable", false)]
+    [InlineData("quota", "rate_limited", true)]
+    public async Task OnlyQuotaResponsesDelayOtherLibraries(string failure, string expected, bool shared)
+    {
+        await using var test = await Start();
+        await Configure();
+        using var db = test.Test.Open();
+        var next = Scanner.Now + 120;
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('other','Other');
+            INSERT INTO metashare(library,plugin,share,member,endpoint,generation,profile,revision,rules,due)
+                SELECT 'other',plugin,share,member,endpoint,'other',profile,revision,rules,$next FROM metashare WHERE library='lib'
+            """, ("next", next));
+        mode = failure;
+        await Metashare.RunOnce(host, default);
+        var status = await Call();
+        Assert.Equal(expected, (string?)status["error"]);
+        var due = (long)status["nextCheck"]!;
+        Assert.True(due >= Scanner.Now + 595);
+        Assert.Equal(shared ? due : next, db.Rows("SELECT due FROM metashare WHERE library='other'").Single()["due"]);
     }
 
     [Fact]

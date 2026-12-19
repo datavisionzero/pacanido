@@ -78,6 +78,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
                 Assert.Equal(Expected, body);
                 operations.Add(Assert.Single(req.Headers.GetValues("Idempotency-Key")));
                 if (mode == "lost") throw new HttpRequestException("private-detail");
+                if (mode == "maintenance") return new(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(300)) } };
                 if (mode == "partial") return Reply(new { items = Array.Empty<object>() });
                 if (mode == "quota") return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(300)) } };
                 return Reply(new { items = new[] { new { status } } });
@@ -205,6 +206,26 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal(2, operations.Count);
         Assert.Equal(operations[0], operations[1]);
         Assert.Equal(0, (int)(await Settings())["pending"]!);
+    }
+
+    [Theory]
+    [InlineData("maintenance", "unreachable", false)]
+    [InlineData("quota", "rate_limited", true)]
+    public async Task OnlyQuotaResponsesDelayOtherGrants(string failure, string expected, bool shared)
+    {
+        await using var fixture = await Start();
+        Add("one");
+        Add("two", "other");
+        await Settings(true);
+        await Settings(true, "other");
+        mode = failure;
+        await worker.RunOnce(default);
+        var state = await Settings();
+        Assert.Equal(expected, (string?)state["error"]);
+        var due = (long)state["retryAt"]!;
+        Assert.True(due >= Scanner.Now + 295);
+        using var db = server.Test.Open();
+        Assert.Equal(shared ? due : 0L, db.Rows("SELECT due FROM observationGrants WHERE library='other'").Single()["due"]);
     }
 
     [Theory]

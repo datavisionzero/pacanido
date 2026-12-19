@@ -146,7 +146,7 @@ static partial class Metashare
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(403, "source_authentication", "Artwork access denied.");
             if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
-                throw new SourceBusy(response.Headers.RetryAfter?.Delta);
+                throw SourceBusy.FromResponse(response, contribution: true);
             if (response.StatusCode == HttpStatusCode.NotModified && cached != null) return cached;
             if (response.StatusCode != HttpStatusCode.OK) throw Dependency();
             var bytes = await PluginAdmin.ReadLimited(response, PluginMatching.MaxAssetSize, cancel) ?? throw Dependency();

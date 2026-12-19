@@ -35,7 +35,7 @@ static partial class Metashare
             {
                 var code = e switch
                 {
-                    SourceBusy { Delay: not null } => "rate_limited",
+                    SourceBusy { Quota: true } => "rate_limited",
                     SourceBusy or OperationCanceledException or HttpRequestException => "source_unavailable",
                     ApiError error => error.Code, _ => "invalid_source"
                 };
@@ -178,12 +178,18 @@ static partial class Metashare
         {
             Guard();
             var prior = observed[link];
-            var published = snapshots.GetValueOrDefault(link);
+            var received = snapshots.GetValueOrDefault(link);
+            var published = received;
             var status = Text(published?["status"]);
             if (status == "published" && Text(published?["id"]) != link.Remote) status = "merged";
             var valid = published != null && status is "published" or "merged" && Kind(Text(published["type"])) == link.Kind;
-            if (valid && status == "published" && Parse(prior?["published"]) is JsonObject previous &&
-                (long)previous["revision"]! > (long)published!["revision"]!) valid = false;
+            if (valid && status == "published" && Parse(prior?["published"]) is JsonObject previous)
+            {
+                if ((long)previous["revision"]! > (long)published!["revision"]!) valid = false;
+                // A proof refresh can change extra response members or key order. Preserve
+                // the reviewed snapshot and its version, but confirm the newly received proof.
+                else if (SameSnapshot(previous, published)) published = previous;
+            }
             if (valid) live.CheckFields(published!);
             var state = valid ? link.State(db, prior, link.Local(db), published) : "ambiguous";
             var backfill = valid && link.NeedsImport(prior, published!, live.Logos);
@@ -274,7 +280,7 @@ static partial class Metashare
                 else if (prior?["base"] == null && state is "unverified" or "review" && graph.Equivalent(db, local, published!))
                     current.Save(db, "current", published, local);
                 else current.Save(db, state == "unverified" ? "review" : state, published);
-                reads.Confirm(db, current, published!);
+                reads.Confirm(db, current, received!);
             }
             tx.Commit();
             if (!failed) graph.Complete();

@@ -99,12 +99,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
             if (contribution && (int)response.StatusCode >= 500 ||
                 (lookup || sync || contribution) && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
                     or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
-            {
-                var retry = response.Headers.RetryAfter;
-                var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
-                if (contribution && response.StatusCode == HttpStatusCode.TooManyRequests) delay ??= TimeSpan.FromMinutes(1);
-                throw new SourceBusy(delay, response.StatusCode == HttpStatusCode.TooManyRequests);
-            }
+                throw SourceBusy.FromResponse(response, contribution);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(400, "source_authentication", "The service requires a valid API key.", "apiKey");
             if (response.StatusCode != HttpStatusCode.OK)

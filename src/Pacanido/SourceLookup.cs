@@ -6,6 +6,15 @@ sealed class SourceBusy(TimeSpan? delay, bool quota = false) : Exception("The so
     public TimeSpan? Delay => delay;
     // HTTP 429: the key's request allowance is used up, as opposed to an unavailable service.
     public bool Quota => quota;
+
+    public static SourceBusy FromResponse(HttpResponseMessage response, bool contribution)
+    {
+        var retry = response.Headers.RetryAfter;
+        var wait = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow;
+        var limited = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests;
+        if (limited && contribution) wait ??= TimeSpan.FromMinutes(1);
+        return new(wait, limited);
+    }
 }
 
 sealed partial record MetadataSource

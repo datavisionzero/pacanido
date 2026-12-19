@@ -67,7 +67,7 @@ sealed partial class MatchObservations
             await Process(db, grant, work.Token);
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested) { }
-        catch (SourceBusy busy) { Retry(db, grant, busy.Delay == null ? "unreachable" : "rate_limited", busy.Delay); }
+        catch (SourceBusy busy) { Retry(db, grant, busy.Quota ? "rate_limited" : "unreachable", busy.Delay); }
         catch (ApiError e)
         {
             var reason = PermissionError(e);
