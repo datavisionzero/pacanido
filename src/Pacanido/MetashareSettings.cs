@@ -6,6 +6,13 @@ static partial class Metashare
 {
     const string Root = "/admin/libraries/{library}/metashare";
 
+    // History can outlive a local deletion or merge. Pending submissions can
+    // also predate their first source link, so check the local target itself.
+    const string LiveTarget = """
+        EXISTS(SELECT 1 FROM videos WHERE s.kind='videos' AND id=s.target AND library=s.library
+            UNION ALL SELECT 1 FROM records WHERE kind=s.kind AND id=s.target AND library=s.library)
+        """;
+
     static Row? Binding(SqliteConnection db, string library) =>
         db.Rows("SELECT * FROM metashare WHERE library=$lib", ("lib", library)).FirstOrDefault();
 
@@ -24,8 +31,9 @@ static partial class Metashare
                 FROM metadataSources s JOIN plugins p ON p.id=s.plugin
                 LEFT JOIN libraryPlugins lp ON lp.library=$lib AND lp.plugin=p.id WHERE p.enabled ORDER BY p.id
                 """, ("lib", library)),
-            states = db.Rows("""
-                SELECT state,count(*) AS count FROM shareRecords WHERE library=$lib AND plugin=$plugin GROUP BY state
+            states = db.Rows($$"""
+                SELECT state,count(*) AS count FROM shareRecords s
+                WHERE library=$lib AND plugin=$plugin AND {{LiveTarget}} GROUP BY state
                 """, ("lib", library), ("plugin", b?["plugin"]))
         };
     }
@@ -130,13 +138,13 @@ static partial class Metashare
         var before = AdminCatalog.Profile(db, library);
         var plugin = grant?.Plugin.Id;
         var args = new (string, object?)[] { ("lib", library), ("plugin", plugin), ("old", previous?["plugin"]) };
-        var impact = db.Rows("""
+        var impact = db.Rows($$"""
             SELECT (SELECT count(*) FROM videos WHERE library=$lib) videos,
                 (SELECT count(*) FROM records WHERE library=$lib) records,
                 (SELECT count(*) FROM sourceLinks WHERE library=$lib AND plugin=$plugin) linked,
                 (SELECT max(seq) FROM changes WHERE library=$lib) catalogRevision,
-                (SELECT count(*) FROM shareRecords WHERE library=$lib AND plugin=$old AND state<>'current') unresolved,
-                (SELECT count(*) FROM shareDecisions WHERE library=$lib AND plugin=$old AND status='pending') pending,
+                (SELECT count(*) FROM shareRecords s WHERE library=$lib AND plugin=$old AND state<>'current' AND {{LiveTarget}}) unresolved,
+                (SELECT count(*) FROM shareDecisions s WHERE library=$lib AND plugin=$old AND status='pending' AND {{LiveTarget}}) pending,
                 (SELECT count(*) FROM observationGrants WHERE library=$lib AND identity IS NOT NULL) observationGrants
             """, args).Single();
         List<Row> affected = [];

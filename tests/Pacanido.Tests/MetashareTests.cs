@@ -448,6 +448,37 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     }
 
     [Fact]
+    public async Task DeletedTargetsAreNotCountedAsOutstandingWork()
+    {
+        await using var test = await Start();
+        using var db = test.Test.Open();
+        db.Run("""INSERT INTO records VALUES('p','lib','people','{"name":"Anna"}',1)""");
+        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Person, "p");
+        await Configure();
+        await Run();
+        foreach (var target in new[] { "videos/v", "people/p" })
+            await Call(Root + "/records/" + target + "/decision", new
+            {
+                generation, shareId = share, memberId = Guid.NewGuid(), operation = Guid.NewGuid(),
+                status = "pending", localRevision = 1
+            });
+        await Run();
+
+        async Task Check(int expected)
+        {
+            var impact = (await Call(Root + "/preview", new { mode = "personal" }))["review"]!["impact"]!;
+            Assert.Equal(expected, (int)impact["pending"]!);
+            Assert.Equal(expected, (int)impact["unresolved"]!);
+            Assert.Equal(expected, (await Call())["states"]!.AsArray().Sum(row => (int)row!["count"]!));
+        }
+        await Check(2);
+        VideoLifecycle.Remove(db, "v");
+        await Check(1);
+        Metadata.Remove(db, "lib", "p");
+        await Check(0);
+    }
+
+    [Fact]
     public async Task AnUnknownPublishedTypeDoesNotBlockTheRestOfThePage()
     {
         await using var test = await Start();
@@ -839,6 +870,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var operation = Guid.NewGuid();
         var editor = Guid.NewGuid();
         await Call(Record + "/decision", new { generation, memberId=editor, shareId=share, operation, status="pending", localRevision=1 });
+        var preview = await Call(Root + "/preview", new { mode = "personal" });
+        Assert.Equal(1, (int)preview["review"]!["impact"]!["pending"]!);
         proofSupport = true;
         title = "Published after corrections";
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/admin/libraries/lib/references/{plugin.Id}/links")

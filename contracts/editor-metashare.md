@@ -23,7 +23,7 @@ Example status excerpt for an active library
 }
 ```
 
-The full response includes the profile definition, `sources` with connection IDs and endpoints, and the last discovered `recordTypes`. A null `nextCheck` on an active library means an administrator must review the connection. State counts reflect the last persisted checks. Read the record for live local revisions and decisions.
+The full response includes the profile definition, `sources` with connection IDs and endpoints, and the last discovered `recordTypes`. A null `nextCheck` on an active library means an administrator must review the connection. State counts reflect the last persisted checks for targets still in the local catalog. The switch preview also excludes deleted targets and counts pending submissions even before their first publication link. Read the record for live local revisions and decisions.
 
 ## Review and commit mode and profile
 
