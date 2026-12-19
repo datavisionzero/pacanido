@@ -17,3 +17,13 @@ wait_ready() {
         sleep 1
     done
 }
+
+# run_db_fixture CONTAINER IMAGE WORK SCRIPT
+# The live SQLite database and its WAL must be accessed from the same kernel.
+# A host-side Python process cannot share SQLite locks with a Docker VM on macOS.
+run_db_fixture() {
+    docker run --rm --user "$(id -u):$(id -g)" --network "container:$1" \
+        -v "$3/data:/data" -v "$3/media:/media" -v "$PWD/$4:/fixture.py:ro" \
+        -e PACANIDO_TEST_PASSWORD -e PACANIDO_TEST_DATA=/data -e PACANIDO_TEST_MEDIA=/media \
+        -e PACANIDO_BASE_URL=http://127.0.0.1:8080 --entrypoint python3 "$2" /fixture.py
+}

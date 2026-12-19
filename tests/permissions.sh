@@ -15,9 +15,10 @@ trap cleanup EXIT
 mkdir "$work/data" "$work/media"
 chmod 755 "$work" "$work/data" "$work/media"
 
-# A host data folder that another user owns: the server stops with a clear message.
+# Use a root-owned Linux directory even on Docker hosts that remap bind mount owners.
+# A one-shot command also fails promptly if the permission check ever regresses.
 status=0
-docker run --rm --user 4321:4321 -v "$work/data:/data" "$image" >"$work/out.txt" 2>&1 || status=$?
+docker run --rm --user 4321:4321 --tmpfs /data:mode=0755 "$image" create-admin operator >"$work/out.txt" 2>&1 || status=$?
 test "$status" -eq 78 || { cat "$work/out.txt" >&2; echo "Expected exit code 78, got $status" >&2; exit 1; }
 grep -q 'The server runs as UID 4321, GID 4321. Set PUID and PGID' "$work/out.txt" || { cat "$work/out.txt" >&2; exit 1; }
 

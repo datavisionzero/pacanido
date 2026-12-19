@@ -26,4 +26,4 @@ server=$(docker run --rm -d -p 127.0.0.1::8080 -v "$work/data:/data" -v "$work/m
 PACANIDO_BASE_URL=http://$(docker port "$server" 8080/tcp)
 export PACANIDO_BASE_URL
 wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
-python3 tests/library-files.py
+run_db_fixture "$server" "$image" "$work" tests/library-files.py
