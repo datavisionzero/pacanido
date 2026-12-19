@@ -33,7 +33,8 @@ sealed partial record MetadataSource
         var result = new Dictionary<string, JsonArray>();
         for (int i = 0; i < ids.Length; i++)
         {
-            if (rows[i] is not JsonObject row || Text(row["id"]) != ids[i]) throw Invalid("Unexpected record.");
+            if (rows[i] is not JsonObject row || Text(row["id"]) != ids[i] || string.IsNullOrWhiteSpace(Text(row["status"])))
+                throw Invalid("Unexpected record.");
             // Only a directly published video carries versions. Merged, missing and statuses
             // a later 1.x adds are skipped.
             if (Text(row["status"]) != "published" || Text(row["currentId"]) != ids[i] || Text(row["type"]) != "video") continue;
@@ -54,8 +55,11 @@ sealed partial record MetadataSource
         if (doc?["items"] is not JsonArray rows || rows.Count != items.Length) throw Invalid("Incomplete observation batch.");
         // Every status ends delivery for its association. A status a later 1.x adds
         // counts as unavailable, so the editor contract keeps its closed result set.
-        return rows.Select(row => row is JsonObject item && Text(item["status"]) is { } status
-            ? status is "counted" or "already_counted" or "own_match" or "disputed" ? status : "unavailable"
-            : throw Invalid("Invalid observation status.")).ToArray();
+        return rows.Select(row =>
+        {
+            var status = row is JsonObject item ? Text(item["status"]) : null;
+            if (string.IsNullOrWhiteSpace(status)) throw Invalid("Invalid observation status.");
+            return status is "counted" or "already_counted" or "own_match" or "disputed" ? status : "unavailable";
+        }).ToArray();
     }
 }

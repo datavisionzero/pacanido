@@ -61,6 +61,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
             case "contributions/v1/records/batch":
                 Assert.Equal("""{"items":["exvideo000000001"]}""", body);
                 onRecords?.Invoke();
+                if (mode == "incomplete_record") return Reply(new { items = new[] { new { id = Video } } });
                 if (mode == "pause")
                 {
                     resolving.SetResult();
@@ -82,6 +83,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
                 if (mode == "lost") throw new HttpRequestException("private-detail");
                 if (mode == "maintenance") return new(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(300)) } };
                 if (mode == "partial") return Reply(new { items = Array.Empty<object>() });
+                if (mode == "empty_status") return Reply(new { items = new[] { new { status = " " } } });
                 if (mode == "quota") return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(300)) } };
                 return Reply(new { items = new[] { new { status } } });
             default: throw new InvalidOperationException("Unexpected request");
@@ -188,6 +190,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     [InlineData("lost")]
     [InlineData("quota")]
     [InlineData("partial")]
+    [InlineData("empty_status")]
     public async Task LostOrIncompleteResponseReusesReceiptAfterRestart(string failure)
     {
         await using var fixture = await Start();
@@ -207,6 +210,24 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         await restarted.RunOnce(default);
         Assert.Equal(2, operations.Count);
         Assert.Equal(operations[0], operations[1]);
+        Assert.Equal(0, (int)(await Settings())["pending"]!);
+    }
+
+    [Fact]
+    public async Task MissingRecordStatusDoesNotConsumeTheQueuedObservation()
+    {
+        await using var fixture = await Start();
+        Add("one");
+        await Settings(true);
+        mode = "incomplete_record";
+        await worker.RunOnce(default);
+        Assert.Empty(operations);
+        Assert.Equal(1, (int)(await Settings())["pending"]!);
+        using var db = server.Test.Open();
+        db.Run("UPDATE observationGrants SET due=0");
+        mode = "";
+        await worker.RunOnce(default);
+        Assert.Single(operations);
         Assert.Equal(0, (int)(await Settings())["pending"]!);
     }
 

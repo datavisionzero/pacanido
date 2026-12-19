@@ -174,6 +174,11 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             var rev = person ? personRevision : revision;
             var token = new string((char)('a' + rev + (person ? 0 : versions)), 43);
             var merged = id == Video && mode == "merge";
+            if (mode == "incomplete_record")
+            {
+                rows.Add(new JsonObject { ["id"]=id });
+                continue;
+            }
             if (hideSurvivor && id == Survivor)
             {
                 rows.Add(new JsonObject { ["id"]=id, ["status"]="missing" });
@@ -463,6 +468,24 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         mode = "";
         await Run();
         Assert.Equal(name, (string?)(await Call(person))["local"]!["fields"]!["name"]);
+    }
+
+    [Fact]
+    public async Task MissingRecordStatusDoesNotReplaceTheReviewedSnapshot()
+    {
+        await using var test = await Start();
+        await Configure();
+        await Run();
+        var prior = await Detail();
+        mode = "incomplete_record";
+        await Run("invalid_source");
+        var detail = await Detail();
+        Assert.Equal((long)prior["version"]!, (long)detail["version"]!);
+        Assert.Equal((string?)prior["state"], (string?)detail["state"]);
+        mode = "";
+        title = "Published"; revision++;
+        await Run();
+        Assert.Equal(title, (string?)(await Playback())["title"]);
     }
 
     [Fact]

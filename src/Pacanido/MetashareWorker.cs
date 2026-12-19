@@ -59,6 +59,7 @@ static partial class Metashare
         {
             if (item is not JsonObject row || Text(row["id"]) != ids[i]) throw Malformed();
             var status = Text(row["status"]);
+            if (string.IsNullOrWhiteSpace(status)) throw Malformed();
             // Missing, archived and any status a later 1.x adds carry no snapshot. An unknown
             // comparison status leads to a batch read. An unknown batch status keeps local data.
             if (!(compare == null ? status is "published" or "merged" : status is "changed" or "unchanged" or "merged"))
