@@ -844,6 +844,7 @@ def check_metashare(directory, scheduled=False):
     hidden = {}
     proofs = {}
     calls = []
+    batches = []
     exports = []
 
     class Share(Service):
@@ -899,6 +900,8 @@ def check_metashare(directory, scheduled=False):
                 observations.append(body)
                 return self.reply({"items": [{"status": "counted"}]})
             assert self.path in ("/api/contributions/v1/records/batch", "/api/contributions/v1/records/changes")
+            if self.path.endswith("/batch"):
+                batches.append(body["items"])
             results = []
             for item in body["items"]:
                 changes = self.path.endswith("/changes")
@@ -946,6 +949,13 @@ def check_metashare(directory, scheduled=False):
                 wait(lambda: len(by_title()) == 3)
                 initial = by_title()
                 assert all(v["generated"] and v["matchConfidence"] is None for v in initial.values()), initial
+                # Withdrawal releases the file before the matcher builds a new placeholder.
+                # Count, generated flags and the returned ID must come from the same response.
+                def restored_placeholder():
+                    rows = by_title()
+                    if rows.keys() == initial.keys() and all(v["generated"] for v in rows.values()):
+                        return rows["signal-320"]["id"]
+
                 target = initial["signal-320"]["id"]
                 assert db.execute("SELECT oshash FROM files WHERE rel='small.mp4'").fetchone() == (None,)
                 cursor = call(media_root + "/snapshot")["cursor"]
@@ -981,11 +991,11 @@ def check_metashare(directory, scheduled=False):
                     wait(lambda: observations, timeout=45)
                     assert by_title()["Harbor"]["id"] == target
                     assert by_title()["Harbor"]["matchConfidence"] == "probable"
+                    assert "/api/v1/video" not in calls and batches == [[video]], batches
                     print(f"Published metadata adopted and observed {time.time() - due:.1f} seconds after the job was due.", flush=True)
                     confidence = None
                     due = next_sync()
-                    wait(lambda: len(by_title()) == 3 and all(v["generated"] for v in by_title().values()), timeout=20)
-                    returned = by_title()["signal-320"]["id"]
+                    returned = wait(restored_placeholder, timeout=20)
                     feedback = call(media_root + "/videos/" + returned + "/feedback")
                     assert feedback["favorite"] and feedback["rating"] == 4, feedback
                     assert len(observations) == 1 and not any("lookup" in path for path in calls), calls
@@ -1011,7 +1021,8 @@ def check_metashare(directory, scheduled=False):
                 changes = call(media_root + "/changes?cursor=" + str(cursor))["items"]
                 states = [item["data"]["matchConfidence"] for item in changes if item["kind"] == "videos" and item["id"] == target]
                 assert "probable" in states and states[-1] == "exact", states
-                assert calls.count("/api/v1/video") == 1
+                assert "/api/v1/video" not in calls
+                assert batches == [[video]], batches
                 revisions[video] += 1
                 # Advance only the test clock for this job. No manual sync endpoint.
                 db.execute("UPDATE metashare SET due=0")
@@ -1056,18 +1067,19 @@ def check_metashare(directory, scheduled=False):
                 version = dict(version, id="exver00002")
                 advance()
                 wait(lambda: "Harbor" in by_title() and len(observations) == 2)
-                moved = by_title()["Harbor"]
+                after_move = by_title()
+                moved = after_move["Harbor"]
                 assert moved["id"] != target and moved["matchConfidence"] == "exact", moved
-                assert len(by_title()) == 3 and "Bay" not in by_title()
-                assert calls.count("/api/v1/video") == 2
+                assert len(after_move) == 3 and "Bay" not in after_move
+                assert "/api/v1/video" not in calls
+                assert [batch for batch in batches if video in batch] == [[video]], batches
                 assert [entry["items"][0]["videoId"] for entry in observations] == [replaced, video]
                 feedback = call(media_root + "/videos/" + moved["id"] + "/feedback")
                 assert feedback["favorite"] and feedback["rating"] == 4, feedback
                 assert not call(media_root + "/videos/" + target + "/feedback")["favorite"]
                 confidence = None
                 advance()
-                wait(lambda: len(by_title()) == 3 and all(v["generated"] for v in by_title().values()))
-                returned = by_title()["signal-320"]["id"]
+                returned = wait(restored_placeholder)
                 assert returned not in (target, moved["id"]) and playback()["title"] == "Bay"
                 feedback = call(media_root + "/videos/" + returned + "/feedback")
                 assert feedback["favorite"] and feedback["rating"] == 4, feedback

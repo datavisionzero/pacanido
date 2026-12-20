@@ -528,7 +528,7 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
                         OR (v.owner IN(SELECT provider FROM plugins) AND coalesce((SELECT o.priority FROM libraryPlugins o JOIN plugins p ON p.id=o.plugin
                             WHERE o.library=l.id AND p.provider=v.owner),$last+1)>lp.priority)))))
                 ORDER BY f.observed,f.id LIMIT $limit
-                """, ("ready", remote == null || remote.RetryAt <= Scanner.Now), ("limit", remote == null ? 5 : Math.Max(20, remote.Limit)), ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))),
+                """, ("ready", remote == null || remote.RetryAt <= Scanner.Now), ("limit", remote == null ? 5 : Math.Max(Metashare.PageSize, remote.Limit)), ("provider", plugin.ProviderId), ("plugin", plugin.Id), ("hashes", JsonSerializer.Serialize(plugin.Hashes.Select(h => h.Name))),
                 ("builtin", plugin.Builtin), ("minimum", Scanner.MinimumOsHashSize), ("last", FileNames.LastPriority));
         }
         if (remote != null && files.Count > 0)
@@ -558,7 +558,12 @@ sealed class PluginRunner(PluginHost host, ILogger<PluginRunner> log) : Backgrou
         var profile = (string)rows[0]["profile"]!;
         if (host.Find(plugin.Id) != plugin || !host.Enabled(plugin.Id)) return;
         var scope = new SourceMatching(library, plugin.Id, (string)rows[0]["matchMode"]!, (string)rows[0]["matchGeneration"]!);
-        using (var db = host.Store.Open()) if (!scope.Current(db)) return;
+        using (var db = host.Store.Open())
+        {
+            if (!scope.Current(db)) return;
+            if (scope.Mode == "index" && Metashare.Follows(db, library, plugin.Id))
+                scope = scope with { Batch = new Metashare.IndexBatch() };
+        }
         var requests = new List<MetadataSource.LookupFile>();
         foreach (var row in rows.Where(row => (string)row["library"]! == library).Take(matcher.BatchSize(scope)))
         {

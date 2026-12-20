@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>pacanido-discovery</Name>
-  <Repository>ghcr.io/datavisionzero/pacanido:0.4</Repository>
+  <Repository>ghcr.io/datavisionzero/pacanido:0.5</Repository>
   <Registry>https://github.com/datavisionzero/pacanido/pkgs/container/pacanido</Registry>
   <Network>host</Network>
   <MyIP/>

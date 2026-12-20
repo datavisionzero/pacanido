@@ -258,13 +258,15 @@ A service can support local comparison independently of `hashLookup`. Offer `syn
 {"id":"signal","versions":[{"id":"320","hashes":{"oshash":"e1cd9aff5da0dca5"},"confidence":"exact"}]}
 ```
 
-For a unique local match the client sends `POST v1/video` with the video ID alone.
+For a single selective fetch after a unique local match, the client sends `POST v1/video` with the video ID alone.
 
 ```json
 {"id":"signal"}
 ```
 
 Return HTTP 200 and a single complete `SyncVideo` document up to 8 MiB, or HTTP 404 for an unknown ID. Reject extra request fields with HTTP 400. A changed video ID, version set or hash set invalidates the result until the index is updated. The client never retries a local miss as remote lookup.
+
+A library explicitly bound to Metashare can instead read up to 50 distinct matched video IDs through the separate Contribution API's `records/batch` operation. The server verifies the published version IDs and OSHashes against the index before applying a match. It keeps the snapshot for the worker that follows related records and artwork. A Metadata Source alone needs only the operation above.
 
 For offline use, advertise `sync` with `videos` in `syncCollections`. Include the people, credits and other associations needed for import in each video document. Matching and import use the last published copy without contacting the source. Optional covers and portraits must be synchronized separately with their respective collections. No artwork is fetched during an index match or offline import.
 
@@ -308,7 +310,7 @@ The protocol is versioned independently of the server. Draft revisions carry a p
 
 All drafts use `"apiVersion": "1"` in discovery.
 
-- **1.0.0-draft.9 · unreleased** adds an optional `confidence` to each version of a [`hashIndex` item](#local-matching-and-selective-fetch). pacanido applies every match, marks a probable one and compares applied matches with each completed publication. Services that publish only exact versions need no changes. Older servers reject an index item that carries the member.
+- **1.0.0-draft.9 · pacanido 0.5.0** adds an optional `confidence` to each version of a [`hashIndex` item](#local-matching-and-selective-fetch). pacanido applies every match, marks a probable one and compares applied matches with each completed publication. Services that publish only exact versions need no changes. Older servers reject an index item that carries the member.
 - **1.0.0-draft.8 · pacanido 0.1.0-rc.29** adds an opt-in [release date filter](#filter-videos-by-release-date) for `videos` in `catalog` and `search`. A service advertises it with `"filters": {"videos": ["publishedOn"]}` and then accepts `filters` with `publishedFrom` and `publishedTo`. Services without the entry receive unchanged requests and need no changes.
 - **1.0.0-draft.7 · pacanido 0.1.0-rc.28** lets `catalog`, `search` and `sync` return [videos without a file version](#videos-without-a-file-version), with an empty `versions` array. Hash lookup and local matching are unchanged. Services that publish only videos with versions need no changes. Older servers reject a page that contains such a video.
 - **1.0.0-draft.6 · pacanido 0.1.0-rc.27** relates `profileRevisions` and a document's `profileRevision` to the [publisher revision](#profile-revisions) of the installed profile file. Profiles without one are compared by their local revision as before. Services that require no minimum revisions need no changes.

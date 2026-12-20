@@ -379,6 +379,7 @@ static class Sidecars
                 SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
                 """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
         }
+        scope?.Batch?.Stage(db, videoLocal, videoId);
         PluginMatching.Applied(db, plugin.Id, videoId, assigned, confidence);
         if (sourcePlugin != null)
             foreach (var file in assigned)
