@@ -6,7 +6,7 @@
 x-http-port: &http-port "${PACANIDO_HTTP_PORT:-8080}"
 services:
   pacanido:
-    image: ghcr.io/datavisionzero/pacanido:0.4.4
+    image: ghcr.io/datavisionzero/pacanido:0.5.0
     # Also brings the server back after a restart from the console, for example to load plugins.
     restart: unless-stopped
     # The user and group the server runs as. Use the owner of your NAS folders, for example 1026:100
@@ -33,7 +33,7 @@ services:
   # so this small helper runs there instead of the server. It detects the LAN address and uses
   # the host name as the server label. Set PACANIDO_DISCOVERY=off to disable it.
   discovery:
-    image: ghcr.io/datavisionzero/pacanido:0.4.4
+    image: ghcr.io/datavisionzero/pacanido:0.5.0
     entrypoint: ["python3", "-u", "/app/advertise.py"]
     network_mode: host
     restart: unless-stopped
