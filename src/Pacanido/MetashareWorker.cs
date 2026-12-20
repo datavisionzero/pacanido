@@ -23,11 +23,11 @@ sealed class MetashareWorker(PluginHost host, ILogger<MetashareWorker> logger) :
 
 static partial class Metashare
 {
-    // Links that have never been compared with the share. A match creates one, and the
-    // worker adopts its record before it continues with the regular pass.
+    // Newly linked records get priority. An index match has already read its published snapshot.
+    // The worker still has to adopt the graph and artwork before it becomes current.
     const string Fresh = """
         NOT EXISTS(SELECT 1 FROM shareRecords s
-            WHERE s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.video,l.record))
+            WHERE s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.video,l.record) AND s.state<>'incoming')
         """;
     const string Ready = "(m.due<=$now OR (m.due IS NOT NULL AND m.error IS NULL AND EXISTS(SELECT 1 FROM sourceLinks l " +
         "WHERE l.library=m.library AND l.plugin=m.plugin AND " + Fresh + ")))";
@@ -131,7 +131,7 @@ static partial class Metashare
     internal static void Forget(object? generation) => discovered.TryRemove(generation as string ?? "", out _);
 
     // Records per request, the most the share accepts.
-    const int PageSize = 50;
+    internal const int PageSize = 50;
     // A full pass costs one request per page. The pause between passes keeps a day of passes
     // without changes within this many requests, and never drops below a quarter of an hour.
     const int DailyPassRequests = 2400;
@@ -192,7 +192,7 @@ static partial class Metashare
                 continue;
             if (Parse(observed[link]?["published"]) is JsonObject last)
             {
-                seen.Add(link);
+                if (observed[link]?["state"] as string != "incoming") seen.Add(link);
                 snapshots[link] = last;
             }
             else fetch.Add(link);

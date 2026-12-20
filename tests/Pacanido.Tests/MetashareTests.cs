@@ -234,7 +234,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
                         doc["imageIds"]=new JsonArray(Picture);
                         doc["coverImageId"]=Picture;
                     }
-                    row["versions"]=versions == 0 ? new JsonArray() : JsonNode.Parse("""[{"id":"exver00001","oshash":"0123456789abcdef","confidence":"exact","confirmations":2}]""");
+                    row["versions"]=indexedVersions.TryGetValue(id, out var files) ? files.DeepClone() : versions == 0 ? new JsonArray() : JsonNode.Parse("""[{"id":"exver00001","oshash":"0123456789abcdef","confidence":"exact","confirmations":2}]""");
                 }
                 if (proofSupport && !merged) row["readProof"] = "ExampleReadProof" + batches;
                 if (aliases && (string?)row["type"] == "video") doc["alternativeTitles"] = new JsonArray("Harbor");
@@ -1164,6 +1164,129 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal(2L, (long)(await Call())["profile"]!["revision"]!);
         Assert.Contains("Venice", (string)db.Rows("SELECT data FROM videos WHERE id='v2'").Single()["data"]!);
         await Call("/admin/libraries/lib/profile", new { profileId=Profiles.Standard }, 409, HttpMethod.Put);
+    }
+
+    readonly Dictionary<string, JsonArray> indexedVersions = [];
+    static string IndexedId(int i) => $"exvideo{i + 1000:D9}";
+    static string IndexedHash(int i) => $"a{i:x15}";
+
+    async Task<LoadedPlugin> BoundIndex(int count)
+    {
+        proofSupport = true;
+        var source = host.AddSource(new(new Uri(Endpoint),
+            new("1", "Share", "bearer", ["*"], ["hashLookup", "sync", "videoFetch"], ["oshash"], SyncCollections: ["hashIndex"])),
+            "Index", "server-key", ["lib"], "off");
+        await Configure(new() { ["plugin"] = source.Id, ["endpoint"] = Endpoint });
+        using var db = server.Test.Open();
+        db.Run("""
+            INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
+            UPDATE sourceSync SET completedAt=1,state='idle' WHERE plugin=$plugin
+            """, ("plugin", source.Id));
+        for (var i = 1; i <= count; i++)
+        {
+            var id = IndexedId(i);
+            var hash = IndexedHash(i);
+            extras.Add(id);
+            indexedVersions[id] = new JsonArray(new JsonObject { ["id"]="exver00001", ["oshash"]=hash, ["label"]="Festival", ["confidence"]="exact" });
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { id, versions = new[] { new { id="exver00001", hashes=new { oshash=hash }, confidence="probable" } } });
+            db.Run("""
+                INSERT INTO files(id,folder,rel,size,modified,observed,oshash,analysisError)
+                VALUES($id,'d',$id||'.mp4',150000,1,$i,$hash,'fixture');
+                INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) SELECT $i,id,0,$id,1 FROM sourceSync WHERE plugin=$plugin;
+                INSERT INTO sourceHashes VALUES($i,'exver00001','oshash',$hash);
+                INSERT INTO sourcePayloads(record,payload) VALUES($i,$payload)
+                """, ("plugin", source.Id), ("i", i), ("id", id), ("hash", hash), ("payload", payload));
+        }
+        return source;
+    }
+
+    [Fact]
+    public async Task IndexImportReadsFiftyIdsAtOnceAndTheWorkerAdoptsTheSameSnapshotsWithTheirProofs()
+    {
+        await using var test = await Start();
+        var indexed = await BoundIndex(51);
+        using var db = test.Test.Open();
+        var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
+        Assert.True(await runner.MatchFiles(indexed, default));
+        Assert.Equal((1, 50), (batches, largest));
+        Assert.True(await runner.MatchFiles(indexed, default));
+        Assert.False(await runner.MatchFiles(indexed, default));
+        Assert.Equal(2, batches);
+        Assert.Equal(51, db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied' AND confidence='probable'").Count);
+        Assert.Equal(51, db.Rows("SELECT 1 FROM files WHERE label='Festival'").Count);
+        Assert.Equal(51, db.Rows("""
+            SELECT 1 FROM shareRecords WHERE state='incoming' AND readProof IS NOT NULL AND proofScope IS NOT NULL
+            AND json_extract(published,'$.readProof') IS NULL
+            """).Count);
+        // Drop in-memory discovery as a restart would. The first records are durable.
+        Metashare.Forget(generation);
+        Assert.True(await Metashare.RunOnce(host, default));
+        Assert.False(await Metashare.RunOnce(host, default));
+        Assert.Equal(51, db.Rows("SELECT 1 FROM shareRecords WHERE state='current' AND appliedRevision IS NOT NULL AND readProof IS NOT NULL").Count);
+        Assert.Equal(2, batches);
+        Assert.Null(comparison);
+        // The regular pass still checks for changes with the proof from the matching request.
+        await Run();
+        Assert.NotNull(comparison!["readProof"]);
+        Assert.Equal(2, batches);
+    }
+
+    [Fact]
+    public async Task IndexImportRejectsAStaleVersionSetAndRedirectWithoutLosingOtherHitsOrSendingMisses()
+    {
+        await using var test = await Start();
+        var indexed = await BoundIndex(4);
+        using var db = test.Test.Open();
+        indexedVersions[IndexedId(1)][0]!["oshash"] = IndexedHash(100);
+        indexedVersions[IndexedId(2)].Add(new JsonObject { ["id"]="exver00002", ["oshash"]=IndexedHash(101) });
+        merges[IndexedId(3)] = Survivor;
+        db.Run("""
+            INSERT INTO files(id,folder,rel,size,modified,observed,oshash,analysisError) VALUES('miss','d','miss.mp4',150000,1,1,$hash,'fixture')
+            """, ("hash", IndexedHash(102)));
+        Assert.True(await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(indexed, default));
+        Assert.Equal((1, 4), (batches, largest));
+        Assert.Equal(3, db.Rows("SELECT 1 FROM pluginMatches WHERE state='failed' AND error LIKE '%Refresh the hash index%'").Count);
+        Assert.Equal("miss", db.Rows("SELECT file FROM pluginMatches WHERE state='none'").Single()["file"]);
+        Assert.Equal(IndexedId(4), db.Rows("SELECT file FROM pluginMatches WHERE state='applied'").Single()["file"]);
+        Assert.Equal(IndexedId(4), db.Rows("SELECT remote FROM shareRecords").Single()["remote"]);
+    }
+
+    [Fact]
+    public async Task ASharedIdNeedsOneReadAndMalformedVersionsDoNotBlockOtherVideos()
+    {
+        await using var test = await Start();
+        var indexed = await BoundIndex(3);
+        using var db = test.Test.Open();
+        db.Run("""
+            INSERT INTO files(id,folder,rel,size,modified,observed,oshash,analysisError)
+            VALUES('copy','d','copy.mp4',150000,1,1,$hash,'fixture')
+            """, ("hash", IndexedHash(1)));
+        indexedVersions[IndexedId(2)].Add(indexedVersions[IndexedId(2)][0]!.DeepClone());
+        indexedVersions[IndexedId(3)][0] = "invalid";
+        Assert.True(await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(indexed, default));
+        Assert.Equal((1, 3), (batches, largest));
+        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='failed'").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied'").Count);
+        Assert.Equal(IndexedId(1), db.Rows("SELECT remote FROM shareRecords").Single()["remote"]);
+    }
+
+    [Fact]
+    public async Task AnIndexPublicationDuringABatchDiscardsTheOldAnswers()
+    {
+        await using var test = await Start();
+        var indexed = await BoundIndex(2);
+        using var db = test.Test.Open();
+        onBatch = () => SourceMatching.Reset(db, "lib", indexed.Id);
+        var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
+        Assert.True(await runner.MatchFiles(indexed, default));
+        Assert.Equal(1, batches);
+        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches"));
+        Assert.Empty(db.Rows("SELECT 1 FROM shareRecords"));
+        onBatch = null;
+        Assert.True(await runner.MatchFiles(indexed, default));
+        Assert.Equal(2, db.Rows("SELECT 1 FROM shareRecords WHERE state='incoming'").Count);
+        await Configure(Unbind());
+        Assert.Empty(db.Rows("SELECT 1 FROM shareRecords WHERE state='incoming'"));
     }
 
     [Fact]

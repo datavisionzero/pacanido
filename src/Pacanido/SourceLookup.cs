@@ -30,7 +30,7 @@ sealed partial record MetadataSource
         public long RetryAt => Interlocked.Read(ref resume);
         public int Limit => source.Capabilities.HasBatch ? source.Capabilities.MaxBatchSize!.Value : 1;
 
-        internal int BatchSize(SourceMatching? scope) => scope?.Mode switch { "offline" => 20, "index" => 1, _ => Limit };
+        internal int BatchSize(SourceMatching? scope) => scope?.Mode switch { "offline" => 20, "index" => scope.Batch == null ? 1 : Metashare.PageSize, _ => Limit };
 
         Dictionary<string, string> Hashes(IReadOnlyDictionary<string, string> hashes) => hashes
             .Where(h => (h.Key is "oshash" or "sha256") && source.Capabilities.HasLookup && source.Capabilities.HashAlgorithms!.Contains(h.Key)).ToDictionary();
@@ -73,7 +73,9 @@ sealed partial record MetadataSource
             TimeSpan? delay = null;
             try
             {
-                if (local)
+                if (scope?.Batch != null)
+                    await scope.Batch.Match(host, scope, requests, answers, cancel);
+                else if (local)
                 {
                     foreach (var item in items)
                     {

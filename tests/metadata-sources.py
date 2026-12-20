@@ -844,6 +844,7 @@ def check_metashare(directory, scheduled=False):
     hidden = {}
     proofs = {}
     calls = []
+    batches = []
     exports = []
 
     class Share(Service):
@@ -899,6 +900,8 @@ def check_metashare(directory, scheduled=False):
                 observations.append(body)
                 return self.reply({"items": [{"status": "counted"}]})
             assert self.path in ("/api/contributions/v1/records/batch", "/api/contributions/v1/records/changes")
+            if self.path.endswith("/batch"):
+                batches.append(body["items"])
             results = []
             for item in body["items"]:
                 changes = self.path.endswith("/changes")
@@ -981,6 +984,7 @@ def check_metashare(directory, scheduled=False):
                     wait(lambda: observations, timeout=45)
                     assert by_title()["Harbor"]["id"] == target
                     assert by_title()["Harbor"]["matchConfidence"] == "probable"
+                    assert "/api/v1/video" not in calls and batches == [[video]], batches
                     print(f"Published metadata adopted and observed {time.time() - due:.1f} seconds after the job was due.", flush=True)
                     confidence = None
                     due = next_sync()
@@ -1011,7 +1015,8 @@ def check_metashare(directory, scheduled=False):
                 changes = call(media_root + "/changes?cursor=" + str(cursor))["items"]
                 states = [item["data"]["matchConfidence"] for item in changes if item["kind"] == "videos" and item["id"] == target]
                 assert "probable" in states and states[-1] == "exact", states
-                assert calls.count("/api/v1/video") == 1
+                assert "/api/v1/video" not in calls
+                assert batches == [[video]], batches
                 revisions[video] += 1
                 # Advance only the test clock for this job. No manual sync endpoint.
                 db.execute("UPDATE metashare SET due=0")
@@ -1059,7 +1064,8 @@ def check_metashare(directory, scheduled=False):
                 moved = by_title()["Harbor"]
                 assert moved["id"] != target and moved["matchConfidence"] == "exact", moved
                 assert len(by_title()) == 3 and "Bay" not in by_title()
-                assert calls.count("/api/v1/video") == 2
+                assert "/api/v1/video" not in calls
+                assert [batch for batch in batches if video in batch] == [[video]], batches
                 assert [entry["items"][0]["videoId"] for entry in observations] == [replaced, video]
                 feedback = call(media_root + "/videos/" + moved["id"] + "/feedback")
                 assert feedback["favorite"] and feedback["rating"] == 4, feedback

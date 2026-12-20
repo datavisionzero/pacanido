@@ -159,6 +159,8 @@ static partial class Metashare
                 SELECT 1 FROM sourceSync WHERE library=$lib AND plugin=$plugin AND collection='hashIndex'
                     AND intervalMinutes>0 AND state<>'paused'
                 """, args).Count == 0));
+        // An unprocessed index read belongs to the reviewed binding. Re-read it after a change of binding.
+        db.Run("DELETE FROM shareRecords WHERE library=$lib AND state='incoming'", args);
         if (discovery is { } d && grant != null)
         {
             var endpoint = grant.Source.Endpoint.AbsoluteUri;

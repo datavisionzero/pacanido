@@ -6,6 +6,8 @@ using Pacanido.Plugins;
 // index invalidates in-flight work.
 sealed record SourceMatching(string Library, string Plugin, string Mode, string Generation)
 {
+    internal Metashare.IndexBatch? Batch { get; init; }
+
     internal static void Reset(SqliteConnection db, string library, string plugin)
     {
         db.Run("""

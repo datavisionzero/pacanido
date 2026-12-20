@@ -65,14 +65,14 @@ Configure how names become titles under **Libraries → your library → Metadat
 
 How soon a newly published file is recognized depends on how the library finds its files in the share.
 
-**Remote lookup, today.** Metashare 0.1.0-rc.3 and development revision `a4554e6` expose hash lookup. The server cannot read an index from either version. The server asks once for each file, in batches. A hash that the share learns afterwards is not noticed on its own. You can repeat the lookup in two ways.
+**Remote lookup.** Metashare 0.1.0-rc.3 and development revision `a4554e6` expose hash lookup. The server cannot read an index from either version. The server asks once for each file, in batches. A hash that the share learns afterwards is not noticed on its own. You can repeat the lookup in two ways.
 
 - **Check unmatched files again** on the connection's **Overview** asks at once about every file of this source without a match, with a failed lookup or with an outranked match.
 - **Check files without a match again** on the connection sets a recheck every week or every month. It starts with never.
 
 Both cost one request per batch of files, see [the request allowance](#the-request-allowance).
 
-**Local hash index, once the share offers it.** A share can publish its index of hashes through the Metadata Source API (`sync` with `hashIndex`, and `videoFetch`). When the connected share advertises both at the time of binding, the server chooses the index instead of remote lookup. It reads the index immediately and every 15 minutes by default, compares hashes on the server and fetches a video by its ID only for a match. The share learns no hash that it has not published itself. The schedule can be changed under **Metadata sources → the connection → Libraries → Local reference catalog**, from every five minutes to weekly or manual.
+**Local hash index.** A share can publish its index of hashes through the Metadata Source API (`sync` with `hashIndex`, and `videoFetch`). When the connected share advertises both at the time of binding, the server chooses the index instead of remote lookup. It reads the index immediately and every 15 minutes by default, compares hashes on the server and reads up to 50 distinct matched video IDs at a time through `records/batch`. It checks every published version ID and OSHash against the index. The background worker reuses the same response for the initial import, including its read proof when available. The share learns no hash that it has not published itself. The schedule can be changed under **Metadata sources → the connection → Libraries → Local reference catalog**, from every five minutes to weekly or manual.
 
 With the index, each completed update is also compared with the matches already applied. A file whose hash the share has moved to another video moves with it, and a file whose hash the share has withdrawn returns to its placeholder. A report on the share that removes a wrong hash therefore corrects every bound server without any action there.
 
@@ -100,9 +100,9 @@ Use the following estimates when choosing a schedule.
 
 | Work | Requests |
 | --- | --- |
-| Local hash index | One request per page, including empty updates. A 15-minute interval costs at least 96 requests a day per library. Each new matching video also needs a fetch by ID. |
+| Local hash index | One request per page, including empty updates. A 15-minute interval costs at least 96 requests a day per library. No request for a local miss. |
 | Remote lookup | One per batch of files. The batch size is the share's, up to 100. A first scan of 10,000 files costs about 100 requests. A recheck costs the same for the files without a match. |
-| Reading a matched video | One read of up to 50 new records, plus one for the records they refer to, plus one download per cover, portrait and logo. |
+| Reading a matched video | One read per batch of up to 50 IDs. An initial import of 200 distinct matches in four full batches costs four requests. Related records need further batches and each cover, portrait and logo needs a download. |
 | Following changes | One comparison per 50 linked records in each pass, one read for the records that changed, and one capabilities request per pass. Videos, people, studios and the other records each count as a linked record. |
 | Binding and profile | A few requests for the preview and the confirmation, and one download when the profile changes. |
 | Observations | A few requests per batch of up to 50 files. |
