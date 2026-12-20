@@ -57,13 +57,14 @@ static class Processing
     {
         var args = new (string, object?)[] { ("current", pair["currentId"]), ("old", pair["missingId"]) };
         var found = db.Rows("SELECT * FROM files WHERE id=$current AND NOT missing AND video IS NULL", args).FirstOrDefault();
-        if (found == null || db.Rows("SELECT 1 FROM editorPaths WHERE file IN($current,$old)", args).Count != 0) return;
+        if (found == null) return;
         db.Run("DELETE FROM files WHERE id=$current", args);
         db.Run("""
             UPDATE files SET folder=$folder,rel=$rel,modified=$modified,observed=$observed,seen=$seen,missing=0,
             missingSince=NULL,revision=revision+1 WHERE id=$id
             """, ("id", pair["missingId"]), ("folder", found["folder"]), ("rel", found["rel"]), ("modified", found["modified"]),
             ("observed", found["observed"]), ("seen", found["seen"]));
+        SourceMatching.Returned(db, (string)pair["missingId"]!);
         db.Run("UPDATE folders SET lastScan=NULL WHERE id=$folder", ("folder", found["folder"]));
     }
     public static void Map(WebApplication app, Database store)

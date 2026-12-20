@@ -29,10 +29,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: docker build -t pacanido:ci .
       - run: python3 -m pip install --user --break-system-packages jsonschema openapi-spec-validator
-      - run: python3 -m openapi_spec_validator contracts/editor-v1.json
       - run: python3 -m openapi_spec_validator contracts/metadata-source-v1.json
+      - run: python3 -m openapi_spec_validator contracts/openapi-v1.json
       - run: python3 tests/metadata-source-contract.py
       - name: Published API contract
         run: sh tests/openapi.sh pacanido:ci "$RUNNER_TEMP/openapi-v1.json"
-      - name: Editor contract and file identity
-        run: sh tests/editor.sh pacanido:ci

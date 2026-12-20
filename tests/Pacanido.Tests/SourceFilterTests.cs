@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
-// Release date filters of video searches: live forwarding, validation and the local copy.
+// Release date filters of video searches: live forwarding, validation and the synchronized copy.
 public class SourceFilterTests
 {
     const string Discovery = """
@@ -126,89 +126,12 @@ public class SourceFilterTests
     }
 
     [Fact]
-    public async Task ReferencesReportFiltersAndSearchTheLocalCopyByDate()
+    public void SynchronizedVideosIndexOnlyValidReleaseDates()
     {
-        var requests = 0;
-        var client = new Client(_ =>
-        {
-            ++requests;
-            return new(HttpStatusCode.OK) { Content = new StringContent("{\"items\":[" + Video("live", "2026-02-28") + "]}") };
-        });
-        await using var server = await EndpointServer.Start(SourceReview.Map,
-            (services, store) => services.AddSingleton(new PluginHost(store, NullLoggerFactory.Instance, client)));
-        using var db = server.Seed();
-        var host = server.App.Services.GetRequiredService<PluginHost>();
-        var dated = host.AddSource(await Discover(), "Dated", null, ["lib"], false);
-        var plain = host.AddSource(await Discover(Discovery.Replace(",\"filters\":{\"videos\":[\"publishedOn\"]}", "")), "Plain", null, ["lib"], false);
-        var root = "/admin/libraries/lib/references";
-
-        var connections = (await (await server.Send(HttpMethod.Get, root, EndpointServer.AdminToken)).Content.ReadFromJsonAsync<JsonArray>())!;
-        JsonNode Filters(string id) => connections.Single(c => (string?)c!["id"] == id)!["filters"]!;
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
-            {"local":{"videos":["publishedOn"]},"search":{"videos":["publishedOn"]},"browse":{"videos":["publishedOn"]}}
-            """), Filters(dated.Id)));
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"local":{"videos":["publishedOn"]},"search":{},"browse":{}}"""), Filters(plain.Id)));
-
-        // Synchronized records index their release date. Invalid dates are never found by a filter.
-        var job = 1;
-        db.Run("INSERT INTO sourceSync(id,library,plugin,collection,images,intervalHours,state,completedAt) VALUES($job,'lib',$id,'videos',0,0,'idle',1)",
-            ("job", job), ("id", plain.Id));
         var records = new[] { ("a", "2026-02-28"), ("b", "2026-02-28"), ("c", "2026-03-01"), ("d", null), ("e", "2026-02-30") };
         var page = MetadataSource.ParsePage(JsonNode.Parse("{\"mode\":\"snapshot\",\"items\":[" + string.Join(",", records.Select(r => Video("Title " + r.Item1, r.Item2)))
             + "],\"deleted\":[],\"checkpoint\":\"r1\"}")!.AsObject(), "videos", "p", true, null, 10);
         Assert.Equal(["2026-02-28", "2026-02-28", "2026-03-01", null, null], page.Records.Select(r => r.PublishedOn));
-        foreach (var record in page.Records)
-        {
-            var row = db.Rows("INSERT INTO sourceRecords(job,pending,remoteId,name,bytes,publishedOn) VALUES($job,0,$key,$name,1,$published) RETURNING id",
-                ("job", job), ("key", record.Id), ("name", record.Name), ("published", record.PublishedOn))[0];
-            db.Run("INSERT INTO sourcePayloads(record,payload) VALUES($id,$payload)", ("id", row["id"]), ("payload", record.Payload));
-        }
-
-        async Task<(HttpStatusCode Status, JsonObject Body)> Search(string plugin, object body, bool live = false)
-        {
-            var response = await server.Send(HttpMethod.Post, root + "/" + plugin + "?live=" + (live ? "true" : "false"), EndpointServer.AdminToken, body);
-            return (response.StatusCode, (await response.Content.ReadFromJsonAsync<JsonObject>())!);
-        }
-        string[] Ids(JsonObject body) => body["items"]!.AsArray().Select(i => (string)i!["id"]!).ToArray();
-
-        var day = new { publishedFrom = "2026-02-28", publishedTo = "2026-02-28" };
-        var (status, body) = await Search(plain.Id, new { collection = "videos", filters = day, limit = 1 });
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(["Title a"], Ids(body));
-        (_, body) = await Search(plain.Id, new { collection = "videos", filters = day, limit = 1, cursor = (string)body["nextCursor"]! });
-        Assert.Equal(["Title b"], Ids(body));
-        Assert.Null(body["nextCursor"]);
-        (_, body) = await Search(plain.Id, new { collection = "videos", query = "title", filters = new { publishedFrom = "2026-03-01" } });
-        Assert.Equal(["Title c"], Ids(body));
-        (_, body) = await Search(plain.Id, new { collection = "videos", filters = new { publishedTo = "2026-12-31" } });
-        Assert.Equal(["Title a", "Title b", "Title c"], Ids(body));
-        (_, body) = await Search(plain.Id, new { collection = "videos" });
-        Assert.Equal(5, Ids(body).Length);
-        db.Run("""
-            UPDATE sourcePayloads SET payload=json_set(payload,'$.video.alternativeTitles',json_array('Harbor','Harbor II'))
-            WHERE json_extract(payload,'$.video.id')='Title a'
-            """);
-        (status, body) = await Search(plain.Id, new { collection = "videos", query = "HARBOR" });
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(["Title a"], Ids(body));
-        Assert.Equal(2, body["items"]![0]!["fields"]!["alternativeTitles"]!.AsArray().Count);
-        db.Run("UPDATE sourcePayloads SET payload=json_remove(payload,'$.video.alternativeTitles')");
-        (_, body) = await Search(plain.Id, new { collection = "videos", query = "harbor" });
-        Assert.Empty(Ids(body));
-
-        (status, body) = await Search(plain.Id, new { collection = "videos", filters = new { publishedFrom = "2026-03-01", publishedTo = "2026-02-28" } });
-        Assert.Equal((HttpStatusCode.BadRequest, "invalid_field"), (status, (string?)body["code"]));
-        (status, body) = await Search(plain.Id, new { collection = "people", filters = day });
-        Assert.Equal((HttpStatusCode.BadRequest, "invalid_field"), (status, (string?)body["code"]));
-
-        // Live: an unadvertised filter is refused, an advertised one is forwarded.
-        (status, body) = await Search(plain.Id, new { collection = "videos", query = "Title", filters = day }, live: true);
-        Assert.Equal((HttpStatusCode.BadRequest, "unsupported_filter"), (status, (string?)body["code"]));
-        Assert.Equal(0, requests);
-        (status, body) = await Search(dated.Id, new { collection = "videos", filters = day }, live: true);
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(["live"], Ids(body));
-        Assert.Equal(1, requests);
     }
 
     [Fact]
@@ -223,7 +146,7 @@ public class SourceFilterTests
                 INSERT INTO plugins(id,provider) VALUES('src','prov');
                 INSERT INTO metadataSources VALUES('src','{}');
                 INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','src',1);
-                INSERT INTO sourceSync(id,library,plugin,collection,images,intervalHours,state) VALUES(1,'lib','src','videos',0,0,'idle'),(2,'lib','src','people',0,0,'idle');
+                INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state) VALUES(1,'lib','src','videos',0,0,'idle'),(2,'lib','src','people',0,0,'idle');
                 INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'a',1),(2,1,0,'b',1),(3,1,1,'c',1),(4,2,0,'d',1),(5,1,0,'e',1);
                 """);
             db.Run("INSERT INTO sourcePayloads(record,payload) VALUES(1,$a),(2,$b),(3,$c),(4,$d),(5,$e)",

@@ -2,12 +2,64 @@ using Microsoft.OpenApi;
 
 static class PublicContract
 {
+    public const int Major = 3;
     static OpenApiSchema AlternativesSchema() => new()
     {
         Type = JsonSchemaType.Array, MaxItems = 50,
         Description = "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming.",
         Items = new OpenApiSchema { Type = JsonSchemaType.String, MinLength = 1 }
     };
+
+    static OpenApiSchema Marked(Dictionary<string, IOpenApiSchema> fields, params string[] required)
+    {
+        fields["generated"] = new OpenApiSchema { Type = JsonSchemaType.Boolean, Description = "True while the video is a placeholder generated from the file name." };
+        fields["matchConfidence"] = new OpenApiSchema
+        {
+            Type = JsonSchemaType.String | JsonSchemaType.Null,
+            Enum = ["exact", "probable", null!],
+            Description = "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
+        };
+        return new OpenApiSchema
+        {
+            Type = JsonSchemaType.Object, Properties = fields,
+            Required = new HashSet<string>(required) { "generated", "matchConfidence" }
+        };
+    }
+
+    static OpenApiSchema MediaList(string kind)
+    {
+        const JsonSchemaType text = JsonSchemaType.String, number = JsonSchemaType.Integer, flag = JsonSchemaType.Boolean;
+        var fields = kind switch
+        {
+            "libraries" => new Dictionary<string, IOpenApiSchema>
+            {
+                ["id"] = new OpenApiSchema { Type = text }, ["name"] = new OpenApiSchema { Type = text },
+                ["profileId"] = new OpenApiSchema { Type = text }, ["hasShare"] = new OpenApiSchema { Type = flag }
+            },
+            "directories" => new Dictionary<string, IOpenApiSchema>
+            {
+                ["path"] = new OpenApiSchema { Type = text }, ["name"] = new OpenApiSchema { Type = text },
+                ["videoCount"] = new OpenApiSchema { Type = number }, ["directVideoCount"] = new OpenApiSchema { Type = number },
+                ["hasSubdirectories"] = new OpenApiSchema { Type = flag }
+            },
+            _ => new Dictionary<string, IOpenApiSchema>
+            {
+                ["id"] = new OpenApiSchema { Type = text }, ["directory"] = new OpenApiSchema { Type = text },
+                ["versionLabel"] = new OpenApiSchema { Type = text | JsonSchemaType.Null },
+                ["availability"] = new OpenApiSchema { Type = text, Enum = ["available", "missing", "folderUnavailable", "analysisUnavailable"] },
+                ["positionMs"] = new OpenApiSchema { Type = number }, ["durationMs"] = new OpenApiSchema { Type = number | JsonSchemaType.Null }
+            }
+        };
+        var row = kind == "versions" ? Marked(fields, fields.Keys.ToArray())
+            : new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields, Required = fields.Keys.ToHashSet() };
+        var items = new OpenApiSchema { Type = JsonSchemaType.Array, Items = row };
+        if (kind != "directories") return items;
+        return new OpenApiSchema
+        {
+            Type = JsonSchemaType.Object, Required = new HashSet<string> { "path", "items" },
+            Properties = new Dictionary<string, IOpenApiSchema> { ["path"] = new OpenApiSchema { Type = text }, ["items"] = items }
+        };
+    }
 
     static OpenApiSchema CatalogSchema(bool video)
     {
@@ -18,12 +70,65 @@ static class PublicContract
             [video ? "title" : "name"] = new OpenApiSchema { Type = JsonSchemaType.String },
             [video ? "alternativeTitles" : "alternativeNames"] = AlternativesSchema()
         };
-        if (!video) fields["logoId"] = new OpenApiSchema
+        if (video) return Marked(fields, "id", "title", "revision");
+        fields["logoId"] = new OpenApiSchema
         {
             Type = JsonSchemaType.String | JsonSchemaType.Null,
             Description = "Studio logo. Use the library preview route with this local image ID."
         };
         return new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields };
+    }
+
+    // A compact provider inventory deliberately omits names, paths and match markers.
+    // Full snapshots and journal entries use the same video and file projections.
+    static void SyncSchemas(OpenApiDocument doc)
+    {
+        const JsonSchemaType text = JsonSchemaType.String, number = JsonSchemaType.Integer,
+            flag = JsonSchemaType.Boolean, nullable = JsonSchemaType.Null;
+        var file = new Dictionary<string, IOpenApiSchema>
+        {
+            ["id"] = new OpenApiSchema { Type = text },
+            ["videoId"] = new OpenApiSchema { Type = text | nullable },
+            ["revision"] = new OpenApiSchema { Type = number },
+            ["sizeBytes"] = new OpenApiSchema { Type = number },
+            ["oshash"] = new OpenApiSchema { Type = text | nullable },
+            ["availability"] = new OpenApiSchema { Type = text },
+            ["fileMissing"] = new OpenApiSchema { Type = flag },
+            ["folderReachable"] = new OpenApiSchema { Type = flag }
+        };
+        var compact = new OpenApiSchema
+        {
+            Type = JsonSchemaType.Object, Properties = new Dictionary<string, IOpenApiSchema>(file),
+            Required = file.Keys.ToHashSet(), AdditionalPropertiesAllowed = false
+        };
+        file["relativePath"] = new OpenApiSchema { Type = text };
+        file["folderId"] = new OpenApiSchema { Type = text };
+        var full = Marked(file, file.Keys.ToArray());
+        OpenApiSchema Entry(OpenApiSchema kind, OpenApiSchema data, bool deleted = false) => new()
+        {
+            Type = JsonSchemaType.Object,
+            Required = new HashSet<string> { "id", "kind", "deleted", "data" },
+            Properties = new Dictionary<string, IOpenApiSchema>
+            {
+                ["id"] = new OpenApiSchema { Type = text }, ["kind"] = kind,
+                ["deleted"] = new OpenApiSchema { Type = flag, Enum = [deleted] }, ["data"] = data
+            }
+        };
+        doc.Components!.Schemas ??= new Dictionary<string, IOpenApiSchema>();
+        doc.Components.Schemas["SyncItem"] = new OpenApiSchema
+        {
+            OneOf = [
+                Entry(new() { Type = text, Enum = ["videos"] }, CatalogSchema(true)),
+                Entry(new() { Type = text, Enum = ["files"] }, full),
+                Entry(new() { Type = text, Enum = ["people","studios","sources","categories","genres","tags","profile"] },
+                    new() { Type = JsonSchemaType.Object }),
+                Entry(new() { Type = text }, new() { Type = nullable }, true)
+            ]
+        };
+        doc.Components.Schemas["ProviderSyncItem"] = new OpenApiSchema
+        {
+            OneOf = [new OpenApiSchemaReference("SyncItem", doc), Entry(new() { Type = text, Enum = ["files"] }, compact)]
+        };
     }
 
     static OpenApiSchema VideoListSchema()
@@ -39,7 +144,7 @@ static class PublicContract
             ["availableVersions"] = new OpenApiSchema { Type = number },
             ["lastPlayback"] = new OpenApiSchema { Type = number | nullable },
             ["playCount"] = new OpenApiSchema { Type = number },
-            ["releaseYear"] = new OpenApiSchema { Type = number | nullable, Description = "Year of publishedOn." }
+            ["releaseYear"] = new OpenApiSchema { Type = number | nullable, Description = "Year of publishedOn." },
         };
         foreach (var kind in Browse.RecordKinds)
             fields[kind] = new OpenApiSchema
@@ -68,7 +173,7 @@ static class PublicContract
         return new OpenApiSchema
         {
             Type = JsonSchemaType.Array,
-            Items = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = fields, Required = required }
+            Items = Marked(fields, required.ToArray())
         };
     }
 
@@ -84,13 +189,14 @@ static class PublicContract
             options.AddDocumentTransformer((doc, _, _) =>
             {
                 doc.Info.Title = "pacanido metadata and media API";
-                doc.Info.Version = "2.0.1";
+                doc.Info.Version = $"{Major}.0.0";
                 doc.Components ??= new OpenApiComponents();
                 doc.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
-                    ["providerKey"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "Named API key issued in the admin console for a script or agent that reads and writes metadata." },
+                    ["providerKey"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "API key for reading the catalog and inventory. With image upload access it can also supply generated sprite sheets." },
                     ["userSession"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", Description = "Revocable session from local or device sign-in." }
                 };
+                SyncSchemas(doc);
                 foreach (var (path, item) in doc.Paths)
                 {
                     if (path.EndsWith("/records/{kind}/{id}") || path.EndsWith("/videos/{id}"))
@@ -158,6 +264,23 @@ static class PublicContract
                             }
                         };
                     }
+                    if (path is "/api/media/libraries" or "/api/media/libraries/{library}/directories" or "/api/media/libraries/{library}/videos/{id}/versions")
+                    {
+                        item.Operations![HttpMethod.Get].Responses!["200"] = new OpenApiResponse
+                        {
+                            Description = "OK",
+                            Content = new Dictionary<string, OpenApiMediaType>
+                            {
+                                ["application/json"] = new() { Schema = MediaList(path[(path.LastIndexOf('/') + 1)..]) }
+                            }
+                        };
+                    }
+                    if (path == "/api/media/libraries/{library}/directories")
+                        item.Operations![HttpMethod.Get].Description = "The directories directly below parent that hold videos, as {path, items:[{path, name, videoCount, directVideoCount, hasSubdirectories}]}. Omit parent for the top level. A directory groups the files of a library by where they are stored below the library folders. It has no record, and it covers every video, matched or not. Pass path as directory to the video list.";
+                    if (path == "/api/media/libraries")
+                        item.Operations![HttpMethod.Get].Description = "The libraries of the signed-in viewer. hasShare tells whether the library takes its metadata from a share. Without one its videos are placeholders or come from other sources, and the directory view is the natural start.";
+                    if (path == "/api/media/libraries/{library}/videos/{id}/versions")
+                        item.Operations![HttpMethod.Get].Description = "The file versions of a video. generated marks a placeholder. matchConfidence is exact, probable or null for the match that assigned the file, and directory is the file's directory below its library folder.";
                     if (path == "/api/media/libraries/{library}/preferences")
                         foreach (var operation in item.Operations!.Values)
                             operation.Description = "Personal videoCardSecondaryField for this library. Use null to disable, or studios, genres, categories, tags, releaseYear, publishedOn, recordedOn, customString1-5, customInteger1-5 or customBoolean1-5.";
@@ -165,7 +288,7 @@ static class PublicContract
                     if (path == "/api/media/libraries/{library}/videos" && item.Operations!.TryGetValue(HttpMethod.Get, out var videos))
                     {
                         videos.Responses!["200"].Content!["application/json"].Schema = VideoListSchema();
-                        videos.Description = "Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). See contracts/README.md.";
+                        videos.Description = "Lists the videos that have a present file. Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). generated marks a placeholder made from the file name, and matchConfidence is exact, probable or null. See contracts/README.md.";
                         videos.Parameters ??= [];
                         OpenApiSchema Text(params string[] values) => new() { Type = JsonSchemaType.String, Enum = values.Length == 0 ? null : values.Select(v => (System.Text.Json.Nodes.JsonNode)v).ToList() };
                         OpenApiSchema Many(OpenApiSchema item) => new() { Type = JsonSchemaType.Array, Items = item };
@@ -185,6 +308,8 @@ static class PublicContract
                             ("personId", "Credited person record ID; combined with role, both must match the same credit.", Many(Text())),
                             ("role", "Credit role.", Many(Text())),
                             ("playable", "true requires an available version.", new() { Type = JsonSchemaType.Boolean }),
+                            ("directory", "Directory of a file below its library folder, with forward slashes, as listed by the directories route. The empty value names the top level.", Many(Text())),
+                            ("includeSubdirectories", "true also matches every directory below directory.", new() { Type = JsonSchemaType.Boolean }),
                             ("watched", "The signed-in viewer's watched state.", new() { Type = JsonSchemaType.Boolean }),
                             ("favorite", "The signed-in viewer's favorite state.", Many(new() { Type = JsonSchemaType.Boolean })),
                             ("rating", "The signed-in viewer's rating, 0-5, or null for unrated.", Many(Text("0", "1", "2", "3", "4", "5", "null"))),
@@ -202,41 +327,27 @@ static class PublicContract
                     if (path == "/api/provider/libraries")
                     {
                         var operation = item.Operations![HttpMethod.Get];
-                        operation.Description = "Lists only libraries granted to this provider, with stable UUID id, name and writable. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.";
+                        operation.Description = "Lists only libraries granted to this provider, with stable UUID id, name and writable. writable grants generated image uploads. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.";
                         operation.Responses!["401"] = new OpenApiResponse { Description = "Provider authentication required or key invalid/revoked." };
                     }
                     if (path.EndsWith("/scan-status"))
                         item.Operations![HttpMethod.Get].Description = "Library scan and processing summary without file names or paths. Timestamps are Unix seconds. lastSuccessfulScan is the oldest successful scan of active folders, or null until all have succeeded. File availability counts are disjoint; hash counts include missing and offline files. See contracts/README.md for field semantics.";
-                    if (path.StartsWith("/api/provider/") && (path.EndsWith("/snapshot") || path.EndsWith("/changes")))
-                        item.Operations![HttpMethod.Get].Description = "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.";
-                    // Ownership: every video belongs to one plugin or API key. Others change it only with a takeover;
-                    // a locked video changes only when the request states the lock.
-                    const string ownership = " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).";
-                    if (path == "/api/provider/libraries/{library}/files/{id}/removal" || path.StartsWith("/api/provider/libraries/{library}/videos/{id}") || path.StartsWith("/api/provider/libraries/{library}/videos/{video}"))
-                        foreach (var (method, operation) in item.Operations!)
+                    if (path.EndsWith("/snapshot") || path.EndsWith("/changes"))
+                    {
+                        var operation = item.Operations![HttpMethod.Get];
+                        var media = operation.Responses!["200"].Content!["application/json"];
+                        var schema = (OpenApiSchema)media.Schema!;
+                        schema.Properties!["items"] = new OpenApiSchema
                         {
-                            if (method == HttpMethod.Get) continue;
-                            operation.Description = (operation.Description ?? "").Trim() + ownership;
-                            // Body-less writes state the lock in the query string; the generator cannot see it.
-                            if (method == HttpMethod.Delete || path.Contains("/associations/") || path.EndsWith("/previews"))
-                            {
-                                operation.Parameters ??= [];
-                                operation.Parameters.Add(new OpenApiParameter { Name = "locked", In = ParameterLocation.Query, Description = "true keeps or sets the lock, false removes it. Required to change a locked video.", Schema = new OpenApiSchema { Type = JsonSchemaType.Boolean } });
-                            }
-                        }
-                    if (path == "/api/provider/libraries/{library}/files/{id}/removal")
-                        item.Operations![HttpMethod.Delete].Description = "Remove a confirmed missing version with its file ETag. An assigned version requires its video's owner. Supply locked=true to retain a lock or locked=false to remove it. The video survives and its revision advances.";
-                    if (path == "/api/provider/libraries/{library}/videos/{id}" && item.Operations!.TryGetValue(HttpMethod.Patch, out var patch))
-                        patch.Description = "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock." + ownership;
-                    if (path == "/api/provider/libraries/{library}/imports" && item.Operations!.TryGetValue(HttpMethod.Post, out var import))
-                        import.Description = "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.";
+                            Type = JsonSchemaType.Array,
+                            Items = new OpenApiSchemaReference(path.StartsWith("/api/provider/") ? "ProviderSyncItem" : "SyncItem", doc)
+                        };
+                        operation.Description = "Full video and file items include generated and matchConfidence. Deletions have null data.";
+                    }
+                    if (path.StartsWith("/api/provider/") && (path.EndsWith("/snapshot") || path.EndsWith("/changes")))
+                        item.Operations![HttpMethod.Get].Description += " Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.";
                     if (path.EndsWith("/libraries/{library}/profile"))
                         item.Operations![HttpMethod.Get].Description = "The library's profile from the profile catalog: profileId, name, description, revision, publisherRevision and definition (labels, externalIds and codes). revision is this server's own counter and changes with every visible change, including a new publisherRevision; publisherRevision is the publisher's number from the profile file, or null for profiles without one. Every library has one; the administrator selects it in the admin console. Library members can read custom video field names in definition.labels using keys such as videos.customString1.";
-                    if (path.EndsWith("/records/{kind}") || path.EndsWith("/records/{kind}/{id}") ||
-                        path.EndsWith("/videos") || path.EndsWith("/videos/{id}"))
-                        foreach (var (method, operation) in item.Operations!)
-                            if (method == HttpMethod.Post || method == HttpMethod.Patch)
-                                operation.Description = ((operation.Description ?? "") + " Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.").Trim();
                     if (path == "/api/media/libraries/{library}/previews/{id}")
                         item.Operations![HttpMethod.Get].Description = "Read a local preview, portrait or studio logo with this library’s viewer grant.";
                     var scheme = path.StartsWith("/api/provider/") ? "providerKey" : path.StartsWith("/api/media/") || path is "/api/logout" or "/api/device/inspect" or "/api/device/confirm" or "/api/device/phone-code" ? "userSession" : null;

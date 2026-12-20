@@ -43,28 +43,37 @@ public class FileNameTests
     [Fact]
     public void Templates()
     {
-        var studio = Describe("Channel One/Extras/Clip.mp4", new FileNames.Options("studioTitle", ExtraFolders: "tags"));
-        Assert.Equal("Channel One", studio.Studio);
-        Assert.Equal("Clip", studio.Title);
-        Assert.Equal(new[] { "Extras" }, studio.Tags);
         var folder = Describe("Summer Holiday/clip-01.1080p.mp4", new FileNames.Options("folderTitle"));
         Assert.Equal("Summer Holiday", folder.Title);
         Assert.Equal("1080p", folder.VersionLabel);
-        var categories = Describe("Sports/Training/Warm up.mp4", new FileNames.Options("categories"));
-        Assert.Equal(new[] { "Sports", "Training" }, categories.Categories);
         var dated = Describe("Parties/2020-12-31.mp4", new FileNames.Options("dateTitle"));
         Assert.Equal(("Parties", "2020-12-31"), (dated.Title, dated.RecordedOn));
         // A path without the expected folders still gets a title.
-        Assert.Equal("Clip", Describe("Clip.mp4", new FileNames.Options("studioTitle")).Title);
+        Assert.Equal("Clip", Describe("Clip.mp4", new FileNames.Options("folderTitle")).Title);
+    }
+
+    [Fact]
+    public void FoldersNeverBecomeRecords()
+    {
+        // Templates that wrote studios, categories and tags are gone. A saved one falls back to the file name.
+        var saved = FileNames.Options.From(JsonNode.Parse("""{"template":"studioTitle","extraFolders":"tags"}""")!.AsObject());
+        Assert.Equal("fileName", saved.Template);
+        Assert.Equal("Clip", Describe("Channel One/Extras/Clip.mp4", saved).Title);
+        Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"template":"studioTitle"}""")!.AsObject()));
+        Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"extraFolders":"tags"}""")!.AsObject()));
+        Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"template":"custom","pattern":"{studio}/{title}"}""")!.AsObject()));
+        var file = new Pacanido.Plugins.MediaFileInfo("f", "Clip.mp4", "Channel One/Extras", 1, null, null, null, new Dictionary<string, string>(), "/media/Channel One/Extras/Clip.mp4");
+        var doc = FileNames.Document(Describe("Channel One/Extras/Clip.mp4"), file);
+        Assert.Equal(new[] { "schemaVersion", "video", "associatedIds", "versions" }, doc.Select(p => p.Key));
+        Assert.Empty(doc["associatedIds"]!.AsArray());
     }
 
     [Fact]
     public void CustomPattern()
     {
-        var options = new FileNames.Options("custom", "{studio}/**/{date} {title}", ExtraFolders: "tags");
+        var options = new FileNames.Options("custom", "{ignore}/**/{date} {title}");
         var entry = Describe("Studio A/2021/Set 4/2021-03-04 Scene.mp4", options);
-        Assert.Equal(("Studio A", "Scene", "2021-03-04"), (entry.Studio, entry.Title, entry.RecordedOn));
-        Assert.Equal(new[] { "2021", "Set 4" }, entry.Tags);
+        Assert.Equal(("Scene", "2021-03-04"), (entry.Title, entry.RecordedOn));
         // A path that does not fit keeps the file name as title.
         Assert.Equal("Loose file", Describe("Loose file.mp4", options).Title);
         Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"template":"custom","pattern":"{unknown}"}""")!.AsObject()));
@@ -74,83 +83,107 @@ public class FileNameTests
     [Fact]
     public void FolderSettingsOverrideTheLibrary()
     {
-        var settings = FileNames.Validate(JsonNode.Parse("""{"template":"studioTitle","folders":{"f2":{"template":"folderTitle"}}}""")!.AsObject());
-        Assert.Equal("studioTitle", FileNames.Options.From(settings, "f1").Template);
+        var settings = FileNames.Validate(JsonNode.Parse("""{"template":"dateTitle","folders":{"f2":{"template":"folderTitle"}}}""")!.AsObject());
+        Assert.Equal("dateTitle", FileNames.Options.From(settings, "f1").Template);
         Assert.Equal("folderTitle", FileNames.Options.From(settings, "f2").Template);
     }
 }
 
 public class OwnershipTests
 {
+    static LoadedPlugin Plugin(SqliteConnection db, string id, long? priority)
+    {
+        var builtin = id == FileNames.Id;
+        var manifest = builtin ? FileNames.Manifest : PluginManifest.Parse("{\"id\":\"" + id + "\",\"name\":\"" + id.Split('.')[^1] + "\",\"version\":\"1.0.0\",\"pluginApi\":2,\"assembly\":\"Test.dll\"}");
+        var plugin = new LoadedPlugin(manifest, "") { Builtin = builtin };
+        plugin.ProviderId = PluginHost.Register(db, manifest);
+        if (priority != null)
+            db.Run("INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib',$id,$priority)", ("id", id), ("priority", priority));
+        return plugin;
+    }
+
+    [Fact]
+    public void ASourceTakesAVideoOnlyFromASourceItOutranks()
+    {
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("""
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            INSERT INTO providers(id,name,token) VALUES('key','Import key','k');
+            """);
+        var first = Plugin(db, "org.example.first", 1);
+        var second = Plugin(db, "org.example.second", 2);
+        var peer = Plugin(db, "org.example.peer", 2);
+        var absent = Plugin(db, "org.example.absent", null);
+        var names = Plugin(db, FileNames.Id, FileNames.LastPriority);
+        foreach (var (id, owner) in new[] { ("first", first.ProviderId), ("second", second.ProviderId), ("peer", peer.ProviderId), ("absent", absent.ProviderId),
+            ("names", names.ProviderId), ("key", "key"), ("nobody", null) })
+            db.Run("INSERT INTO videos(id,library,title,createdAt,owner) VALUES($id,'lib',$id,'2026-01-01',$owner)", ("id", id), ("owner", owner));
+        string? Refusal(LoadedPlugin plugin, string video) => PluginMatching.Refusal(db, plugin, "lib", video);
+
+        // Its own video, a video nobody owns, and the video of a source that ranks below it or left the library.
+        foreach (var video in new[] { "second", "nobody", "names", "absent" }) Assert.Null(Refusal(second, video));
+        Assert.Null(Refusal(first, "second"));
+        // The same or a higher rank keeps the video, and so does an API key.
+        Assert.Contains("first, which has the same or a higher priority", Refusal(second, "first"));
+        Assert.Contains("same or a higher priority", Refusal(second, "peer"));
+        Assert.Contains("API key Import key", Refusal(second, "key"));
+        // The file name plugin ranks last and never replaces a video, not even one without an owner.
+        Assert.Null(Refusal(names, "names"));
+        foreach (var video in new[] { "first", "key", "nobody", "absent" }) Assert.NotNull(Refusal(names, video));
+    }
+
     static async Task<(EndpointServer Server, SqliteConnection Db)> Start()
     {
-        var server = await EndpointServer.Start((app, store) => { VideoMetadata.Map(app, store); Catalog.Map(app, store); Ownership.Map(app, store); Profiles.Map(app, store); });
+        var server = await EndpointServer.Start((app, store) => { VideoMetadata.Map(app, store); Catalog.Map(app, store); Sidecars.Map(app, store); Profiles.Map(app, store); });
         var db = server.Seed();
         db.Run("""
-            INSERT INTO providers(id,name,token) VALUES('other','Other',$other);
+            INSERT INTO providers(id,name,token) VALUES('other','Plugin: Other',$other);
             INSERT INTO providerAccess VALUES('other','lib',1);
-            INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v','lib','Title','2026-01-01','prov');
+            INSERT INTO plugins(id,provider,name) VALUES('org.example.other','other','Other');
+            INSERT INTO videos(id,library,title,createdAt,owner,data) VALUES('v','lib','Title','2026-01-01','prov','{"description":"Theirs"}');
             """, ("other", Access.Digest("other-secret")));
         return (server, db);
     }
 
-    static async Task<HttpResponseMessage> Patch(EndpointServer server, string token, object body)
+    static object Plan(bool takeover) => new
     {
-        using var db = server.Test.Open();
-        var revision = db.Rows("SELECT revision FROM videos WHERE id='v'")[0]["revision"];
-        return await server.Send(HttpMethod.Patch, "/api/provider/libraries/lib/videos/v", token, body, "\"" + revision + "\"");
-    }
+        document = new { schemaVersion = "1", profileId = "p", profileRevision = 1, video = new { id = "local", title = "Mine" }, versions = Array.Empty<object>() },
+        bindings = new { local = new { id = "v", revision = 1, action = "update" } },
+        takeover
+    };
 
     [Fact]
-    public async Task OnlyTheOwnerWritesUnlessItTakesOver()
+    public async Task EvenAPluginKeyHasNoImportRoute()
     {
         var (server, db) = await Start();
         await using var _ = server;
         using var __ = db;
-        Assert.Equal(HttpStatusCode.NoContent, (await Patch(server, EndpointServer.ProviderToken, new { title = "Mine" })).StatusCode);
-        var refused = await Patch(server, "other-secret", new { title = "Theirs" });
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        Assert.Equal("not_owner", (string?)(await refused.Content.ReadFromJsonAsync<JsonObject>())!["code"]);
-        Assert.Equal(HttpStatusCode.NoContent, (await Patch(server, "other-secret", new { title = "Theirs", takeover = true })).StatusCode);
-        Assert.Equal("other", db.Rows("SELECT owner FROM videos WHERE id='v'")[0]["owner"]);
-        var video = await (await server.Send(HttpMethod.Get, "/api/provider/libraries/lib/videos/v", "other-secret")).Content.ReadFromJsonAsync<JsonObject>();
-        Assert.Equal("key", (string?)video!["owner"]?["kind"]);
-        Assert.Equal("Other", (string?)video["owner"]?["name"]);
-        Assert.False((bool)video["locked"]!);
+        foreach (var route in new[] { "imports", "staged" })
+            Assert.Equal(HttpStatusCode.NotFound, (await server.Send(HttpMethod.Post,
+                "/api/provider/libraries/lib/" + route, "other-secret", Plan(true))).StatusCode);
+        Assert.Single(db.Rows("SELECT 1 FROM videos WHERE id='v' AND owner='prov' AND title='Title'"));
     }
 
     [Fact]
-    public async Task LockedVideoNeedsAnExplicitStatement()
+    public async Task AnApiKeyCannotImportOrChangeAVideo()
     {
         var (server, db) = await Start();
         await using var _ = server;
         using var __ = db;
-        Assert.Equal(HttpStatusCode.NoContent, (await Patch(server, EndpointServer.ProviderToken, new { title = "Corrected", locked = true })).StatusCode);
-        var refused = await Patch(server, EndpointServer.ProviderToken, new { title = "Again" });
-        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-        Assert.Equal("video_locked", (string?)(await refused.Content.ReadFromJsonAsync<JsonObject>())!["code"]);
-        // Even a takeover needs the statement.
-        Assert.Equal(HttpStatusCode.Conflict, (await Patch(server, "other-secret", new { title = "Theirs", takeover = true })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await Patch(server, EndpointServer.ProviderToken, new { title = "Again", locked = true })).StatusCode);
-        Assert.Equal(1L, db.Rows("SELECT locked FROM videos WHERE id='v'")[0]["locked"]);
-        Assert.Equal(HttpStatusCode.NoContent, (await Patch(server, EndpointServer.ProviderToken, new { title = "Free", locked = false })).StatusCode);
-        Assert.Equal(0L, db.Rows("SELECT locked FROM videos WHERE id='v'")[0]["locked"]);
-        // The administrator locks and unlocks as well.
-        Assert.Equal(HttpStatusCode.NoContent, (await server.Send(HttpMethod.Put, "/admin/libraries/lib/videos/v/lock", EndpointServer.AdminToken, new { locked = true })).StatusCode);
-        Assert.Equal(1L, db.Rows("SELECT locked FROM videos WHERE id='v'")[0]["locked"]);
-    }
-
-    [Fact]
-    public async Task ProfileIdIsNoLongerAccepted()
-    {
-        var (server, db) = await Start();
-        await using var _ = server;
-        using var __ = db;
-        var response = await server.Send(HttpMethod.Post, "/api/provider/libraries/lib/videos", EndpointServer.ProviderToken, new { title = "New", providerProfileId = "p" });
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var created = await server.Send(HttpMethod.Post, "/api/provider/libraries/lib/videos", EndpointServer.ProviderToken, new { title = "New" });
-        var id = (string?)(await created.Content.ReadFromJsonAsync<JsonObject>())!["id"];
-        Assert.Equal("prov", db.Rows("SELECT owner FROM videos WHERE id=$id", ("id", id))[0]["owner"]);
+        // The import is the path of plugins. An API key gets the answer of a route that does not exist.
+        foreach (var takeover in new[] { false, true })
+            Assert.Equal(HttpStatusCode.NotFound, (await server.Send(HttpMethod.Post, "/api/provider/libraries/lib/imports", EndpointServer.ProviderToken, Plan(takeover))).StatusCode);
+        foreach (var (method, path) in new[] { ("PATCH", "videos/v"), ("DELETE", "videos/v"), ("POST", "videos"), ("POST", "videos/v/merge"), ("PUT", "videos/v/lock") })
+        {
+            var response = await server.Send(new HttpMethod(method), "/api/provider/libraries/lib/" + path, EndpointServer.ProviderToken, method == "DELETE" ? null : new { title = "Changed" }, "\"1\"");
+            Assert.Contains(response.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
+        }
+        Assert.Single(db.Rows("SELECT 1 FROM videos WHERE id='v' AND title='Title' AND revision=1 AND owner='prov'"));
+        // Reading stays. An API key that owns a video from before is still named as its owner.
+        var video = await (await server.Send(HttpMethod.Get, "/api/provider/libraries/lib/videos/v", EndpointServer.ProviderToken)).Content.ReadFromJsonAsync<JsonObject>();
+        Assert.Equal(("key", "Provider"), ((string?)video!["owner"]?["kind"], (string?)video["owner"]?["name"]));
+        Assert.Equal((false, null), ((bool)video["generated"]!, (string?)video["matchConfidence"]));
     }
 }
 

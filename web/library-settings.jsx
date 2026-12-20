@@ -52,7 +52,7 @@ export function ScanSettings({api,run,lib}){
   </Section>;
 }
 
-export function GeneralSettings({api,run,lib}){
+export function GeneralSettings({api,run,lib,busy}){
   return <>
     <Section title="Library">
       <form onSubmit={onSubmit(data=>run(()=>api('libraries/'+lib.id+'/processing','PATCH',{name:data.get('name')}),'Name saved.'))}>
@@ -60,7 +60,7 @@ export function GeneralSettings({api,run,lib}){
       </form>
       <dl className="facts library-id"><div><dt>Library ID</dt><dd><code>{lib.id}</code></dd></div></dl>
     </Section>
-    <LibraryMode key={lib.id} lib={lib} api={api} run={run}/>
+    <LibraryMode key={lib.id} lib={lib} api={api} run={run} busy={busy}/>
     <Section danger title="Delete library" hint={'Removes the library and its '+lib.videoCount+' catalog videos. Original media files stay on disk.'}>
       <div><Button danger icon="trash" label="Delete library…" onClick={async()=>{
         if(await ask({title:'Delete '+lib.name+'?',body:'Removes the library with its '+lib.discovered+' files and '+lib.videoCount+' catalog videos. Original media files stay on disk.',confirm:'Delete library',danger:true}))

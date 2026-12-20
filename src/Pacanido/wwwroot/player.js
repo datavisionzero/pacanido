@@ -1,6 +1,7 @@
 import {createCards} from './player-cards.js';
 import {createDetails} from './player-details.js';
 import {createDirectories} from './player-directories.js';
+import {createFolders} from './player-folders.js';
 import {createSaved} from './player-saved.js';
 
 const el = id => document.getElementById(id);
@@ -142,7 +143,7 @@ async function openCatalog() {
   el('profile-name').textContent=username;
   el('player-nav').hidden=false;
   document.querySelector('dialog.editor').close();
-  (el('sections').hidden ? el('profile-button') : document.querySelector('[data-page="browse"]')).focus({preventScroll:true});
+  (el('sections').hidden ? el('profile-button') : document.querySelector('[data-page="'+page+'"]')).focus({preventScroll:true});
 }
 async function enterPlayer(credentials) {
   const demoButton=el('demo-login'), submit=el('login').querySelector('button');
@@ -328,12 +329,18 @@ async function withPlayerLock(work){
   }
 }
 let page='browse', selectedVideoPath, selectedVideoId, returnTo, recordsReady, fromShelf;
+// Whether the selected library takes its metadata from a share. Without one it opens in the folder view,
+// until the viewer chooses Discover or Folders. That choice is kept in this browser for each library.
+let libraryShared=true;
+const startViews=['browse','folders'];
+function viewKey(){return JSON.stringify(['pacanido.view',serverId,username,el('libraries').value]);}
 let progress=new Map();
 const report=message=>{status.textContent=message;};
 const shared={api,prefix,navigate,image,report};
 const cards=createCards({...shared,stored,quick,play:playVideo,progress:id=>progress.get(id)});
 const saved=createSaved({...shared,host:el('saved'),openVideo:playVideo,tile:cards.tile});
 const directories=createDirectories({...shared,host:el('directories')});
+const folders=createFolders({...shared,host:el('folders'),tile:cards.tile});
 const detailsView=createDetails({...shared,video,playlists:saved.add,records:()=>recordsReady});
 detailsView.settings(el('playback-settings'));
 el('open-settings').onclick=()=>{
@@ -348,13 +355,20 @@ function display(section) {
   el('browse').hidden=section!=='browse';
   el('saved').hidden=section!=='saved';
   el('directories').hidden=!['studios','people'].includes(section);
+  el('folders').hidden=section!=='folders';
   el('sections').hidden=watch || !el('libraries').value;
   document.querySelectorAll('[data-page]').forEach(button=>{
     button.setAttribute('aria-pressed',String(button.dataset.page===section));
   });
 }
 
-async function switchPage(section, shelf) {
+// Load the current view again, with as many videos as were shown.
+function reload(shown=offset) {
+  return page==='saved'?saved.open():page==='folders'?folders.open():list(false,shown);
+}
+
+// The target is the shelf of My library or the folder to open.
+async function switchPage(section, target) {
   clearTimeout(searchTimer);
   const previous=page;
   page=section;
@@ -364,15 +378,20 @@ async function switchPage(section, shelf) {
     clearGrid();
   }
   if(previous==='studios'||previous==='people')directories.clear();
-  if(section==='saved')await saved.open(shelf);
+  if(section==='saved')await saved.open(target);
   else if(section==='browse')await list();
+  else if(section==='folders')await folders.open(target);
   else await directories.open(section);
 }
 for(const button of document.querySelectorAll('[data-page]')){
   button.onclick=action(()=>{
     if(button.dataset.page==='browse')clearFilters();
+    if(startViews.includes(button.dataset.page)){
+      try { localStorage.setItem(viewKey(),button.dataset.page); } catch { /* storage unavailable */ }
+    }
     window.scrollTo(0,0);
-    return switchPage(button.dataset.page);
+    // Choosing Folders again returns to the top level.
+    return switchPage(button.dataset.page,button.dataset.page==='folders'&&page==='folders'?'':undefined);
   });
 }
 const resumeItems=el('resume-items'), resumeToggle=el('resume-toggle');
@@ -451,11 +470,10 @@ el('back').onclick=action(async()=>{
   await withPlayerLock(async()=>{
     await leaveVideo();
     await refreshProgress().catch(error=>report(error.message));
-    if(page==='saved')await saved.open();
-    else await list(false,shown);
+    await reload(shown);
   });
   const host=el(page);
-  const source=page==='saved'?host:fromShelf?resumeItems:grid;
+  const source=page!=='browse'?host:fromShelf?resumeItems:grid;
   const selected=Array.from(source.querySelectorAll('button[data-video-id]')).find(button=>button.dataset.videoId===selectedVideoId&&!button.disabled);
   (selected || (page==='browse'?filters.elements.search:host.querySelector('button:enabled:not([hidden]),input')))?.focus();
 });
@@ -546,8 +564,7 @@ async function quick(row,position){
       try{
         await work();
         dialog.close();
-        if(page==='saved')await saved.open();
-        else await list(false,offset);
+        await reload();
       }catch(error){alert.textContent=error.message;}
       finally{dialog.inert=false;}
     };
@@ -666,7 +683,9 @@ async function changeLibrary(){
   clearFilters();
   saved.clear();
   directories.clear();
-  page='browse';
+  folders.clear();
+  const chosen=stored(viewKey());
+  page=!el('libraries').value?'browse':startViews.includes(chosen)?chosen:libraryShared?'browse':'folders';
   display(page);
   cards.load();
   recordsReady=el('libraries').value?loadFacets(prefix(),generation).catch(error=>{
@@ -674,11 +693,14 @@ async function changeLibrary(){
     return new Map();
   }):Promise.resolve(new Map());
   await refreshProgress().catch(error=>{if(generation===libraryGeneration)report(error.message);});
-  if(generation===libraryGeneration && page==='browse')await list();
+  if(generation!==libraryGeneration)return;
+  if(page==='browse')await list();
+  else if(page==='folders')await folders.open('');
 }
 const libraryButton=el('libraries'), libraryDialog=el('library-dialog');
 function setLibrary(row){
   libraryButton.value=row?.id??'';
+  libraryShared=row?.hasShare!==false;
   libraryButton.disabled=!row;
   el('library-name').textContent=row?.name??'No libraries available';
   libraryButton.title=row?'Switch library: '+row.name:'No libraries available';

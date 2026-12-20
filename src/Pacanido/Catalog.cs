@@ -11,10 +11,17 @@ static class Catalog
         {
             using var db = store.Open();
             var user = Access.User(ctx, db);
+            // A library with a share takes its metadata from there. Without one it shows placeholders or other sources.
+            const string shared = "EXISTS(SELECT 1 FROM metashare m WHERE m.library=id) AS hasShare";
+            List<Dictionary<string, object?>> Flags(List<Dictionary<string, object?>> rows)
+            {
+                foreach (var row in rows) row["hasShare"] = row["hasShare"] is not 0L;
+                return rows;
+            }
             if (ctx.Request.Query["include"] == "libraryStats")
-                return db.Page(ctx, """
-                    SELECT l.id,l.name,l.profile AS profileId,
-                        (SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,recent.lastPlayback
+                return Flags(db.Page(ctx, $$"""
+                    SELECT l.id,l.name,l.profile AS profileId,EXISTS(SELECT 1 FROM metashare m WHERE m.library=l.id) AS hasShare,
+                        (SELECT count(*) FROM videos v WHERE v.library=l.id AND {{Browse.Listed}}) AS videoCount,recent.lastPlayback
                     FROM libraries l JOIN userAccess a ON a.library=l.id
                     LEFT JOIN (
                         SELECT v.library,max(p.actionAt) AS lastPlayback
@@ -22,8 +29,8 @@ static class Catalog
                         WHERE p.user=$user AND p.actionAt>0 GROUP BY v.library
                     ) recent ON recent.library=l.id
                     WHERE a.user=$user ORDER BY l.name
-                    """, ("user", user));
-            return db.Page(ctx, "SELECT id,name,profile AS profileId FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", user));
+                    """, ("user", user)));
+            return Flags(db.Page(ctx, "SELECT id,name,profile AS profileId," + shared + " FROM libraries JOIN userAccess ON library=id WHERE user=$user ORDER BY name", ("user", user)));
         });
         app.MapGet(provider + "/files", (HttpContext ctx, string library, string? oshash, string? sha256, bool? assigned, string? readyHash, int? offset, int? limit, string? availability, long? missingSince) =>
         {
@@ -60,41 +67,17 @@ static class Catalog
             }
             return rows;
         });
-        app.MapPost(provider + "/videos", (HttpContext ctx, string library, JsonObject body, bool? validateOnly) =>
-        {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            var owner = Access.Library(ctx, db, library, true, true);
-            var key = ctx.Request.Headers["Idempotency-Key"].ToString();
-            if (key != "" && validateOnly != true && db.Rows("SELECT * FROM retries WHERE provider=$owner AND library=$lib AND operation='video' AND key=$key AND expires>$now", ("owner", owner), ("lib", library), ("key", key), ("now", Scanner.Now)).FirstOrDefault() is { } previous)
-            {
-                if (!JsonNode.DeepEquals(JsonNode.Parse((string)previous["payload"]!), body)) throw new ApiError(409, "key_reused", "The key identifies different content.");
-                return new { id = (string?)previous["result"] };
-            }
-            var fields = VideoMetadata.Validate(db, library, body, new JsonObject());
-            var locked = JsonFields.Boolean(body["locked"], "locked") ?? false;
-            var id = Guid.NewGuid().ToString();
-            // The creating provider owns the new video.
-            db.Run("INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,$owner,$locked)", ("id", id), ("lib", library),
-                ("title", (string?)fields["title"]), ("now", DateTimeOffset.UtcNow.ToString("O")), ("data", fields.ToJsonString()), ("owner", owner), ("locked", locked));
-            foreach (var file in body["files"]?.Deserialize<FileAssignment[]>(JsonSerializerOptions.Web) ?? [])
-                if (db.Run("""
-                    UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$file AND revision=$revision
-                    AND video IS NULL AND folder IN(SELECT id FROM folders WHERE library=$lib)
-                    """, ("video", id), ("label", file.VersionLabel), ("file", file.Id), ("revision", file.Revision), ("lib", library)) != 1)
-                    throw new ApiError(409, "assignment_conflict", "Refresh the file inventory and retry.", "files");
-            if (validateOnly != true)
-            {
-                if (key != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'video',$key,$body,$id,$expires)", ("owner", owner), ("lib", library), ("key", key), ("body", body.ToJsonString()), ("id", id), ("expires", Scanner.Now + 86400));
-                tx.Commit();
-            }
-            return new { id = validateOnly == true ? null : id };
-        });
         app.MapGet(media + "/videos", (HttpContext ctx, string library) =>
         {
             using var db = store.Open();
             var user = Access.Library(ctx, db, library);
             return Browse.Videos(ctx, db, library, user);
+        });
+        app.MapGet(media + "/directories", (HttpContext ctx, string library, string? parent) =>
+        {
+            using var db = store.Open();
+            Access.Library(ctx, db, library);
+            return Browse.Directories(db, library, parent);
         });
         app.MapGet(media + "/videos/{id}/versions", (HttpContext ctx, string library, string id) =>
         {
@@ -102,15 +85,21 @@ static class Catalog
             var user = Access.Library(ctx, db, library);
             var versions = db.Page(ctx, """
                 SELECT f.id,f.label AS versionLabel,f.analysis,
+                """ + Sync.FileConfidence("f") + """
+                 AS matchConfidence,directory(f.rel) AS directory,
+                """ + FileNames.Generated + """
+                 AS generated,
                 CASE WHEN NOT d.reachable THEN 'folderUnavailable' WHEN f.missing THEN 'missing' WHEN f.analysis IS NULL THEN 'analysisUnavailable' ELSE 'available' END AS availability,
                 coalesce(p.positionMs,0) AS positionMs,json_extract(f.analysis,'$.durationMs') AS durationMs
-                FROM files f JOIN folders d ON f.folder=d.id LEFT JOIN progress p ON p.file=f.id AND p.user=$user
+                FROM files f JOIN videos v ON v.id=f.video JOIN folders d ON f.folder=d.id LEFT JOIN progress p ON p.file=f.id AND p.user=$user
                 WHERE d.library=$lib AND f.video=$video ORDER BY f.id
                 """, ("lib", library), ("video", id), ("user", user));
             foreach (var v in versions)
+            {
+                v["generated"] = v["generated"] is not 0L;
                 if (v["analysis"] is string data) v["analysis"] = JsonSerializer.Deserialize<JsonElement>(data);
+            }
             return versions;
         });
     }
 }
-record FileAssignment(string Id, int Revision, string? VersionLabel);

@@ -76,8 +76,7 @@ class ReleaseTests(unittest.TestCase):
     def test_corrupt_or_incomplete_manifests(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
-            for name in ("openapi-v1.json", "editor-v1.json"):
-                (path / name).write_bytes((Path("contracts") / name).read_bytes())
+            (path / "openapi-v1.json").write_bytes((Path("contracts") / "openapi-v1.json").read_bytes())
             for name in (*release.ARCHIVES.values(), "pacanido-developer-kit.tar.gz",
                          "Pacanido.Plugins.Abstractions.1.nupkg", "org.pacanido.hash-lookup-1.zip"):
                 (path / name).write_bytes(b"fixture")
@@ -85,7 +84,11 @@ class ReleaseTests(unittest.TestCase):
                 manifest = "SHA256SUMS.arm64" if item.name == release.ARCHIVES["arm64"] else "SHA256SUMS"
                 with (path / manifest).open("a") as out:
                     print(release.sha256(item), item.name, sep="  ", file=out)
-            self.assertEqual(len(release.verify_files(path)), 9)
+            self.assertEqual(set(release.verify_files(path)), {
+                *release.ARCHIVES.values(), "pacanido-developer-kit.tar.gz", "openapi-v1.json",
+                "Pacanido.Plugins.Abstractions.1.nupkg", "org.pacanido.hash-lookup-1.zip",
+                "SHA256SUMS", "SHA256SUMS.arm64",
+            })
             (path / release.ARCHIVES["amd64"]).write_bytes(b"tampered")
             with self.assertRaises(SystemExit):
                 release.verify_files(path)

@@ -70,7 +70,7 @@ public class MetadataSourceTests
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
         using var db = store.Open();
         db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
-        var source = host.AddSource(await Discover(), "Public", null, ["lib"], false);
+        var source = host.AddSource(await Discover(), "Public", null, ["lib"]);
         var matcher = Assert.Single(source.Matchers);
         var file = new MediaFileInfo("id", "private.mp4", null, 123, null, null, null, Hashes, "/private");
         Assert.Null(await matcher.MatchAsync(new("lib", Profiles.Standard, file), default));
@@ -90,10 +90,10 @@ public class MetadataSourceTests
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new Exception("Unexpected network request")));
         using (var db = store.Open())
             db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
-        var remote = host.AddSource(await Discover(), "Lookup", null, ["lib"], false);
+        var remote = host.AddSource(await Discover(), "Lookup", null, ["lib"]);
         var reference = host.AddSource(await Discover("""
             {"apiVersion":"1","name":"Archive","authentication":"none","capabilities":["sync"],"syncCollections":["videos"],"profiles":["*"]}
-            """), "Archive", null, ["lib"], false);
+            """), "Archive", null, ["lib"]);
         using (var db = store.Open())
             db.Run("""
                 ALTER TABLE libraryPlugins DROP COLUMN matchMode;
@@ -101,8 +101,8 @@ public class MetadataSourceTests
                 PRAGMA user_version=18
                 """);
         using var upgraded = new Database(store.Directory).Open();
-        Assert.True(SourceMatching.From("lib", remote.Id, new JsonObject()).Current(upgraded));
-        Assert.False(SourceMatching.From("lib", reference.Id, new JsonObject()).Current(upgraded));
+        Assert.True(new SourceMatching("lib", remote.Id, "remote", "").Current(upgraded));
+        Assert.False(new SourceMatching("lib", reference.Id, "remote", "").Current(upgraded));
         Assert.Equal("off", upgraded.Rows("SELECT matchMode FROM libraryPlugins WHERE plugin=$id", ("id", reference.Id)).Single()["matchMode"]);
     }
 
@@ -119,13 +119,13 @@ public class MetadataSourceTests
         using var db = store.Open();
         db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new Exception("Unexpected network request")));
-        var plugin = host.AddSource(source, "Archive", null, ["lib"], false);
+        var plugin = host.AddSource(source, "Archive", null, ["lib"]);
         Assert.Single(plugin.Matchers);
         Assert.Equal("off", db.Rows("SELECT matchMode FROM libraryPlugins").Single()["matchMode"]);
         Assert.Throws<ApiError>(() => PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "remote"));
         PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "offline");
         db.Run("""
-            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalHours,state,completedAt)
+            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt)
                 VALUES(1,'lib',$plugin,'videos',0,0,'idle',1);
             INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'a',1),(2,1,1,'b',1);
             INSERT INTO sourceHashes VALUES(1,'one','oshash','0123456789abcdef'),(2,'two','oshash','0123456789abcdef');
@@ -155,7 +155,7 @@ public class MetadataSourceTests
     }
 
     [Fact]
-    public async Task RemotePathsLocksAndAssetsAreIgnored()
+    public async Task RemotePathsAndAssetsAreIgnored()
     {
         var payload = JsonNode.Parse(Match)!.AsObject();
         payload["locked"] = false;
@@ -163,7 +163,6 @@ public class MetadataSourceTests
         payload["document"]!["versions"]![0]!["fileName"] = "another.mp4";
         var match = (await Discover()).ParseMatch(payload, Hashes, Profiles.Standard);
         Assert.Equal(MatchConfidence.Probable, match.Confidence);
-        Assert.Null(match.Locked);
         Assert.Empty(match.Assets);
         Assert.Null(match.Document["versions"]![0]!["fileName"]);
     }
@@ -190,7 +189,7 @@ public class MetadataSourceTests
         var source = await Discover(Discovery.Replace("*", "org.example.other"));
         using var db = store.Open();
         db.Run("INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard')");
-        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(source, "Demo", null, ["lib"], false)).Code);
+        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(source, "Demo", null, ["lib"])).Code);
         Assert.Empty(host.Plugins);
         Assert.Empty(db.Rows("SELECT * FROM providers"));
         Assert.Empty(db.Rows("SELECT * FROM metadataSources"));
@@ -205,7 +204,7 @@ public class MetadataSourceTests
             .Replace("\"hashAlgorithms\":[\"oshash\"]", "\"collections\":[\"people\"]"));
         using var store = new TestStore();
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
-        var plugin = host.AddSource(source, "Reference", null, [], false);
+        var plugin = host.AddSource(source, "Reference", null, []);
         Assert.Empty(plugin.Matchers);
         host.RemoveSource(plugin.Id);
     }
@@ -220,12 +219,12 @@ public class MetadataSourceTests
             .Replace("\"profiles\"", "\"profileRevisions\":{\"org.pacanido.standard\":2},\"profiles\"");
         var client = new Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(next) });
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
-        var original = host.AddSource(await Discover(), "Public", null, ["l"], false);
-        var error = await Assert.ThrowsAsync<ApiError>(() => host.RefreshSource(original.Id, null, null, default));
+        var original = host.AddSource(await Discover(), "Public", null, ["l"]);
+        var error = await Assert.ThrowsAsync<ApiError>(() => host.RefreshSource(original.Id, null, default));
         Assert.Equal("profile_unsupported", error.Code);
         Assert.Same(original, host.Find(original.Id));
         db.Run("UPDATE profiles SET revision=2 WHERE id='org.pacanido.standard'");
-        await host.RefreshSource(original.Id, null, null, default);
+        await host.RefreshSource(original.Id, null, default);
         Assert.Equal(original.ProviderId, host.Find(original.Id)!.ProviderId);
         host.RemoveSource(original.Id);
     }
@@ -246,8 +245,8 @@ public class MetadataSourceTests
         Assert.Contains("revision 3 is installed", newer.ProfileProblem(db, "org.example.archive"));
 
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
-        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(newer, "Newer", null, ["l"], false)).Code);
-        var plugin = host.AddSource(current, "Archive", null, ["l"], false);
+        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => host.AddSource(newer, "Newer", null, ["l"])).Code);
+        var plugin = host.AddSource(current, "Archive", null, ["l"]);
         host.RemoveSource(plugin.Id);
     }
 
@@ -261,7 +260,7 @@ public class MetadataSourceTests
             """{"results":[{"id":2,"status":"missing"},{"id":1,"status":"retry"},{"id":2,"status":"error"},{"id":3,"status":"match","match":{}},{"id":0,"status":"match","match":"""
             + Match + "},{\"id\":5,\"status\":\"missing\"}]}") });
         var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
-        var plugin = host.AddSource(source, "Public", null, [], false);
+        var plugin = host.AddSource(source, "Public", null, []);
         var matcher = Assert.IsType<MetadataSource.Matcher>(Assert.Single(plugin.Matchers));
         var files = Enumerable.Range(0, 6).Select(i => new MetadataSource.LookupFile(i.ToString(), Profiles.Standard, null, Hashes)).ToArray();
         var answers = await matcher.Lookup(files, default);
@@ -292,78 +291,5 @@ public class MetadataSourceTests
         foreach (var token in new[] { "../cover", "https://cdn.example/image", "file:///image", "%2e%2e", "cover" })
             Assert.Null(await source.Artwork(host, "source", token, 100, default));
         Assert.Equal(1, calls);
-    }
-
-    [Fact]
-    public async Task SwitchChecksProfileHashesAndSuggestionsAndChangesOnlyOneLibrary()
-    {
-        using var store = new TestStore();
-        using var db = store.Open();
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
-        var old = new LoadedPlugin(new PluginManifest("example.matcher", "Installed", "1.0.0", "test.dll", 1), "");
-        db.Run("""
-            INSERT INTO libraries(id,name,profile) VALUES('a','First','org.pacanido.standard'),('b','Second','org.pacanido.standard');
-            INSERT INTO folders(id,library,path) VALUES('d','a','/media/a'),('e','b','/media/b');
-            INSERT INTO videos(id,library,title,createdAt) VALUES('v','a','Original',''),('w','b','Other','');
-            INSERT INTO files(id,folder,rel,size,modified,observed,video) VALUES('f','d','a.mp4',1,1,1,'v'),('g','e','b.mp4',1,1,1,'w');
-            """);
-        foreach (var lib in new[] { "a", "b" }) PluginAdmin.EnableForLibrary(db, old, lib, true);
-        db.Run("""
-            UPDATE libraryPlugins SET priority=5,settings='{"option":true}' WHERE plugin=$old;
-            INSERT INTO handovers VALUES('v',$old,'pending',1),('w',$old,'pending',1);
-            INSERT INTO pluginMatches(plugin,file,state,at) VALUES($old,'f','suggested',1),($old,'g','suggested',1);
-            """, ("old", old.Id));
-        var change = new LibrarySourceSwitch("a", old, false);
-        LoadedPlugin Switch(MetadataSource source) => host.AddSource(source, "New", null, [], false, change);
-        var incompatible = await Discover(Discovery.Replace("\"*\"", "\"another.profile\""));
-        var shaOnly = await Discover(Discovery.Replace("oshash", "sha256"));
-        var lookup = await Discover();
-        Assert.Equal("profile_unsupported", Assert.Throws<ApiError>(() => Switch(incompatible)).Code);
-        Assert.Equal("hash_unsupported", Assert.Throws<ApiError>(() => Switch(shaOnly)).Code);
-        Assert.Equal("open_suggestions", Assert.Throws<ApiError>(() => Switch(lookup)).Code);
-        Assert.Empty(host.Plugins);
-        Assert.Empty(db.Rows("SELECT * FROM metadataSources"));
-        Assert.Equal(2, db.Rows("SELECT * FROM libraryPlugins WHERE plugin=$old", ("old", old.Id)).Count);
-        db.Run("UPDATE pluginMatches SET state='dismissed' WHERE file='f'");
-        var next = Switch(lookup);
-        Assert.Single(db.Rows("SELECT 1 FROM libraryPlugins WHERE library='a' AND plugin=$id AND priority=5 AND matchMode='remote'", ("id", next.Id)));
-        Assert.Single(db.Rows("SELECT 1 FROM libraryPlugins WHERE library='b' AND plugin=$old AND priority=5 AND json_extract(settings,'$.option')", ("old", old.Id)));
-        Assert.Single(db.Rows("SELECT 1 FROM handovers WHERE video='v' AND plugin=$id AND state='pending'", ("id", next.Id)));
-        Assert.Single(db.Rows("SELECT 1 FROM handovers WHERE video='w' AND plugin=$old", ("old", old.Id)));
-        Assert.Single(db.Rows("SELECT 1 FROM pluginMatches WHERE file='g' AND state='suggested' AND plugin=$old", ("old", old.Id)));
-        Assert.Single(db.Rows("SELECT 1 FROM plugins WHERE id=$id AND NOT autoApply", ("id", next.Id)));
-    }
-
-    [Fact]
-    public async Task MigrationPreservesVideosLocksAndPriorityAndRejectsCustomTemplates()
-    {
-        using var store = new TestStore();
-        using var db = store.Open();
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
-        var legacy = new LoadedPlugin(new PluginManifest(LegacyLookup.Id, "Legacy", "1.0.0", "test.dll", 1), "");
-        db.Run("INSERT INTO libraries(id,name,profile) VALUES('l','Library','org.pacanido.standard')");
-        PluginAdmin.EnableForLibrary(db, legacy, "l", true);
-        void Set(string url) => db.Run("UPDATE plugins SET settings=$json WHERE id=$old",
-            ("json", new JsonObject { ["urlTemplate"] = url, ["apiKey"] = "old-secret" }.ToJsonString()), ("old", legacy.Id));
-        Set("https://example.test/custom/{fileName}");
-        Assert.Null(LegacyLookup.Read(db));
-        Set("https://example.test/services/lookup/{oshash}");
-        var plan = LegacyLookup.Read(db)!;
-        Assert.Equal("https://example.test/services/", plan.Endpoint);
-        db.Run("""
-            UPDATE libraryPlugins SET priority=9 WHERE plugin=$old;
-            INSERT INTO videos(id,library,title,createdAt,locked,owner) SELECT 'v','l','Manual title','',1,provider FROM plugins WHERE id=$old
-            """, ("old", legacy.Id));
-        var source = (await Discover()).Restrict(plan.Algorithm);
-        var next = host.AddSource(source, "New", null, [], false, plan);
-        Assert.Null(MetadataSource.Key(host, next.Id));
-        Assert.False(host.Enabled(legacy.Id));
-        Assert.Equal(9L, Assert.Single(db.Rows("SELECT priority FROM libraryPlugins WHERE plugin=$id", ("id", next.Id)))["priority"]);
-        Assert.Single(db.Rows("SELECT 1 FROM videos WHERE id='v' AND owner=$owner AND locked AND title='Manual title'", ("owner", next.ProviderId)));
-        Assert.Single(db.Rows("SELECT 1 FROM providerAccess WHERE library='l' AND provider=$owner", ("owner", next.ProviderId)));
-        Assert.Throws<ApiError>(() => host.AddSource(source, "Duplicate", null, [], false, plan));
-        Assert.Single(host.Plugins);
-        Assert.Single(db.Rows("SELECT * FROM metadataSources"));
-        host.RemoveSource(next.Id);
     }
 }

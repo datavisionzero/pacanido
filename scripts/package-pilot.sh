@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 git archive "$revision" | tar -xf - -C "$source"
 git archive --format=tar.gz -o "$output/pacanido-developer-kit.tar.gz" "$revision" -- \
-    LICENSE README.md ACCEPTANCE.md VISION.md ROADMAP.md PLUGINS.md docs design/bildfenster Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples plugins tests scripts deploy src web
+    LICENSE README.md ACCEPTANCE.md VISION.md ROADMAP.md PLUGINS.md metashare-first-server.md docs design/bildfenster Dockerfile .dockerignore compose.yaml compose.https.yaml contracts samples sdk examples plugins tests scripts deploy src web
 echo "$revision" > "$output/revision.txt"
 cd "$source"
 dotnet test tests/Pacanido.Tests > "$output/unit-test.log"
@@ -63,4 +63,4 @@ sh tests/openapi.sh "$image" "$output/openapi-v1.json"
 docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}' > "$output/image.txt"
 docker save "$image" -o "$output/pacanido-image.tar"
 gzip -f "$output/pacanido-image.tar"
-(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json editor-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)
+(cd "$output" && sha256sum pacanido-image.tar.gz pacanido-developer-kit.tar.gz openapi-v1.json org.pacanido.hash-lookup-*.zip Pacanido.Plugins.Abstractions.*.nupkg > SHA256SUMS)

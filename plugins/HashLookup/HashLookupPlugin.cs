@@ -130,8 +130,6 @@ public sealed partial class HashLookupMatcher(IPluginContext context, IHttpClien
         {
             Document = document,
             Assets = assets,
-            ProfileDefinition = envelope ? body["profile"]?.DeepClone() as JsonObject : null,
-            Note = envelope ? (string?)body["note"] : null,
             Confidence = confidence == "exact" ? MatchConfidence.Exact : confidence == "probable" || probableByDefault ? MatchConfidence.Probable : MatchConfidence.Exact
         };
     }

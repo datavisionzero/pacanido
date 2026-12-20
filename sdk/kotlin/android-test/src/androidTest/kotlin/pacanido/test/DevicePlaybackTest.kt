@@ -7,6 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import pacanido.ApiError
 import pacanido.Client
+import pacanido.MatchConfidence
 
 class DevicePlaybackTest {
     private fun JsonElement.string(key: String) = jsonObject.getValue(key).jsonPrimitive.content
@@ -15,11 +16,14 @@ class DevicePlaybackTest {
         val args = InstrumentationRegistry.getArguments()
         val base = URI(args.getString("baseUrl")!!)
         val client = Client(base, args.getString("deviceToken")!!)
-        val library = client.requestSuspending("GET", "/api/media/libraries").jsonArray.single().string("id")
+        val library = client.libraries().single().id
         assertEquals(args.getString("library"), library)
         val root = "/api/media/libraries/$library"
-        val video = client.requestSuspending("GET", "$root/videos").jsonArray.single().string("id")
-        val file = client.requestSuspending("GET", "$root/videos/$video/versions").jsonArray.first().string("id")
+        val folder = client.directories(library)
+        val video = client.videos(library, directory = folder.path).single()
+        assertFalse(video.generated)
+        assertEquals(MatchConfidence.EXACT, video.matchConfidence)
+        val file = client.versions(library, video.id).first().id
         val playback = client.requestSuspending("POST", "$root/files/$file/play")
         assertTrue(playback.string("url").isNotBlank())
         val stream = base.resolve(playback.string("url")).toURL().openConnection()

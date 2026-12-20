@@ -8,8 +8,8 @@ import {Provider,NewProvider} from './provider.jsx';
 import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-settings.jsx';
 import {Processing,Server,Demo,systemSections,systemRedirects,processingLabel} from './system.jsx';
 import {Setup,AccessList,Overview,librarySections,libraryRedirects} from './library.jsx';
-import {Catalog,CatalogNav,suggestionsChanged} from './catalog.jsx';
-import {Plugins,pluginSections,sourceTabs,suggestionsHash} from './plugins.jsx';
+import {Catalog,CatalogNav} from './catalog.jsx';
+import {Plugins,pluginSections,sourceTabs} from './plugins.jsx';
 import {ProfileCatalog} from './profiles.jsx';
 import {LibraryPlugins} from './library-plugins.jsx';
 
@@ -72,9 +72,8 @@ function resolve(route,state){
   if(page==='plugins'){
     if(state.readOnly)return none;
     if(!id)return {page,tab:'sources',valid:true,view:'page'};
-    // Former sections: installed sources and plugins share one list, suggestions live in the catalog, profiles under System.
-    const moved={installed:'#plugins',packages:'#plugins',profiles:'#system/profiles',
-      suggestions:suggestionsHash((state.libraries.find(l=>l.id===catalogLibrary)||state.libraries[0])?.id)}[id];
+    // Former sections: installed sources and plugins share one list, profiles live under System.
+    const moved={installed:'#plugins',packages:'#plugins',profiles:'#system/profiles'}[id];
     if(moved)return child?none:{page,valid:true,redirect:moved};
     if(id==='catalog')return child?none:{page,tab:'catalog',valid:true,view:'page'};
     if(child&&!Object.hasOwn(sourceTabs,child))return none;
@@ -165,16 +164,6 @@ function Console(){
   const view=state?resolve(route,state):{page:'libraries'};
   const {page,id,entity,tab}=view;
   useEffect(()=>{if(view.redirect)location.replace(view.redirect);},[view.redirect]);
-  // Open suggestions across all libraries, shown on the Catalog item. Updated on navigation and after each decision.
-  const [openSuggestions,setOpenSuggestions]=useState(0),signedIn=!!state&&!state.readOnly;
-  useEffect(()=>{
-    if(!signedIn){setOpenSuggestions(0);return;}
-    let live=true;
-    const load=()=>api('plugins').then(data=>{if(live)setOpenSuggestions(data.suggestions||0);}).catch(()=>{});
-    load();
-    window.addEventListener(suggestionsChanged,load);
-    return ()=>{live=false;window.removeEventListener(suggestionsChanged,load);};
-  },[route,signedIn]);
   // The Catalog menu item opens the library last shown, in the catalog or under Libraries.
   if((page==='catalog'||page==='libraries')&&entity)catalogLibrary=id;
   useEffect(()=>{
@@ -316,10 +305,7 @@ function Console(){
       {inCatalog&&!showMain?<CatalogNav lib={id} path={view.catalogPath} onMain={()=>switchNavigation(true)}/>:
       <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
         key==='catalog'&&inCatalog?<button key={key} className="quiet" type="button" aria-current="location" onClick={()=>switchNavigation(false)}><Icon name={key}/>{label}</button>:
-        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}
-          aria-describedby={key==='catalog'&&openSuggestions>0?'open-suggestions':undefined}><Icon name={key}/>{label}
-          {key==='catalog'&&openSuggestions>0&&<><span className="suggestion-count" aria-hidden="true">{openSuggestions}</span>
-            <span id="open-suggestions" hidden>{openSuggestions===1?'1 open suggestion':openSuggestions+' open suggestions'}</span></>}</a>)}</nav>}
+        <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>}
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>
     </div></aside>
     <main ref={main} tabIndex="-1" className={page==='catalog'?'wide':undefined}>{state.readOnly&&<p className="callout">Demo · Read-only administration</p>}{view.redirect?null:!view.valid?<div className="empty-page"><h1>Page not found</h1><p>This item may have been removed. <a href={'#'+(pages[page]?page:'libraries')}>Back to {pages[page]||'Libraries'}</a></p></div>:

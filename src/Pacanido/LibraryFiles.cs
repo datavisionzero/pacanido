@@ -33,12 +33,14 @@ static class LibraryFiles
     sealed class FileChecks
     {
         readonly Dictionary<string, Presence> paths = new(StringComparer.Ordinal);
+        readonly Dictionary<string, (long Size, long Modified)?> replacements = new(StringComparer.Ordinal);
         readonly Dictionary<string, bool> roots = new(StringComparer.Ordinal);
         bool frozen;
         public FileChecks Frozen()
         {
             var copy = new FileChecks { frozen = true };
             foreach (var (key, value) in paths) copy.paths[key] = value;
+            foreach (var (key, value) in replacements) copy.replacements[key] = value;
             foreach (var (key, value) in roots) copy.roots[key] = value;
             return copy;
         }
@@ -60,6 +62,30 @@ static class LibraryFiles
             if (path == null || !Root(root)) return Presence.Blocked;
             return Visit(path, Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
         }
+        // A different file can now occupy the missing version's path. Only trust a replacement
+        // already recorded by the scanner, still on disk with the same size and timestamp.
+        public bool ConfirmedMissing(Dictionary<string, object?> row)
+        {
+            var root = (string)row["path"]!;
+            var relative = (string)row["rel"]!;
+            var presence = Check(root, relative);
+            if (presence == Presence.Missing) return row["replacement"] == null;
+            if (presence != Presence.Present || row["replacement"] == null) return false;
+            var path = Within(root, relative)!;
+            if (!replacements.TryGetValue(path, out var observed))
+            {
+                if (frozen) return false;
+                try
+                {
+                    var current = new FileInfo(path);
+                    if (current.Exists && !current.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        observed = (current.Length, current.LastWriteTimeUtc.Ticks);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                replacements[path] = observed;
+            }
+            return observed == ((long)row["replacementSize"]!, (long)row["replacementModified"]!);
+        }
         Presence Visit(string path, string root)
         {
             if (path == root) return Presence.Present;
@@ -74,55 +100,53 @@ static class LibraryFiles
         }
     }
 
-    // A replacement may occupy the same path. Only the original size and timestamp
-    // would cause discovery to revive this particular file identity.
-    internal static bool StillMissing(string root, string relative, long size, long modified)
-    {
-        var checks = new FileChecks();
-        switch (checks.Check(root, relative))
-        {
-            case Presence.Missing: return true;
-            case Presence.Present:
-                try
-                {
-                    var info = new FileInfo(Path.Combine(root, relative));
-                    return info.Exists && (info.Length != size || info.LastWriteTimeUtc.Ticks != modified);
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
-            default: return false;
-        }
-    }
-
     sealed record Candidate(string Id, long Revision);
-    sealed record CleanupPlan(List<Candidate> Candidates, int Protected, int Blocked, string Fingerprint, FileChecks Checks);
+    sealed record CleanupPlan(List<Candidate> Candidates, List<Candidate> Videos, int Protected, int Blocked, string Fingerprint, FileChecks Checks);
     // With a verified plan the filesystem is not consulted again: its results are reused, and a row
     // that changed since then changes the fingerprint anyway. This keeps NAS lookups out of the write lock.
     static CleanupPlan Plan(SqliteConnection db, string library, CleanupPlan? verified = null)
     {
         var rows = db.Rows($$"""
-            SELECT f.id,f.revision,f.rel,f.missingSince,d.path,d.reachable,d.removed,d.generation,d.lastScan,d.lastSuccessfulScan,d.activeScan,
-              {{Processing.ProtectedFile}} AS protected
-            FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib AND f.missing ORDER BY f.id
+            SELECT f.id,f.revision,f.rel,f.missingSince,f.video,d.path,d.reachable,d.removed,d.generation,d.lastScan,d.lastSuccessfulScan,d.activeScan,
+              {{Processing.ProtectedFile}} AS protected,
+              current.id AS replacement,current.size AS replacementSize,current.modified AS replacementModified
+            FROM files f JOIN folders d ON d.id=f.folder
+            LEFT JOIN files current ON current.folder=f.folder AND current.rel=f.rel AND current.missing=0
+                AND (current.size<>f.size OR current.modified<>f.modified)
+            WHERE d.library=$lib AND f.missing ORDER BY f.id
             """, ("lib", library));
+        // A video without a present file is hidden from viewers and stays until it is removed here,
+        // with its viewer data. Its missing files must be confirmed like any other missing file.
+        var empty = db.Rows($$"""
+            SELECT v.id,v.revision FROM videos v WHERE v.library=$lib AND NOT {{Browse.Listed}}
+            AND NOT EXISTS(SELECT 1 FROM fileFollows WHERE video=v.id) ORDER BY v.id
+            """, ("lib", library)).ToDictionary(r => (string)r["id"]!, r => (long)r["revision"]!);
+        var unconfirmed = new HashSet<string>();
         var candidates = new List<Candidate>();
         var checks = verified?.Checks.Frozen() ?? new FileChecks();
         int kept = 0, blocked = 0;
         foreach (var row in rows)
         {
-            if ((long)row["protected"]! != 0) { kept++; row["decision"] = "protected"; continue; }
+            var leaving = row["video"] is string video && empty.ContainsKey(video);
+            if ((long)row["protected"]! != 0 && !leaving) { kept++; row["decision"] = "protected"; continue; }
             bool confirmed = (long)row["reachable"]! != 0 && (long)row["removed"]! == 0 && row["activeScan"] == null
                 && row["lastScan"] != null && row["missingSince"] is long since && row["lastSuccessfulScan"] is long scan && scan >= since;
-            if (!confirmed || checks.Check((string)row["path"]!, (string)row["rel"]!) != Presence.Missing)
-            { blocked++; row["decision"] = "blocked"; continue; }
-            row["decision"] = "remove";
-            candidates.Add(new((string)row["id"]!, (long)row["revision"]!));
+            if (!confirmed || !checks.ConfirmedMissing(row))
+            {
+                blocked++; row["decision"] = "blocked";
+                if (leaving) unconfirmed.Add((string)row["video"]!);
+                continue;
+            }
+            row["decision"] = leaving ? "video" : "remove";
+            if (!leaving) candidates.Add(new((string)row["id"]!, (long)row["revision"]!));
         }
+        var videos = empty.Where(v => !unconfirmed.Contains(v.Key)).Select(v => new Candidate(v.Key, v.Value)).ToList();
         var finalChecks = verified?.Checks.Frozen() ?? new FileChecks();
-        var lostRoots = rows.Where(r => (string)r["decision"]! == "remove").Select(r => (string)r["path"]!).Distinct()
+        var lostRoots = rows.Where(r => (string)r["decision"]! is "remove" or "video").Select(r => (string)r["path"]!).Distinct()
             .Where(root => !finalChecks.Root(root)).ToHashSet(StringComparer.Ordinal);
         if (lostRoots.Count != 0)
             throw new ApiError(409, "folder_unavailable", "A media folder became unavailable. Check its connection and refresh the preview.");
-        return new(candidates, kept, blocked, Access.Digest(JsonSerializer.Serialize(rows)), checks);
+        return new(candidates, videos, kept, blocked, Access.Digest(JsonSerializer.Serialize(new { rows, videos })), checks);
     }
 
     static string Sign(string library, string fingerprint, long issued) => Convert.ToHexStringLower(
@@ -154,15 +178,16 @@ static class LibraryFiles
             int skip = Math.Max(0, offset ?? 0), size = Math.Clamp(limit ?? 50, 1, 200);
             var summary = db.Rows("SELECT count(*) AS total,coalesce(sum(" + Available + "),0) AS available,coalesce(sum(f.missing),0) AS missing,coalesce(sum(f.video IS NULL),0) AS unassigned,coalesce(sum(f.oshash IS NOT NULL),0) AS hashed" + Join + " WHERE d.library=$lib", ("lib", library))[0];
             var total = (long)db.Rows("SELECT count(*) AS count" + Join + where, args)[0]["count"]!;
+            var markers = "CASE WHEN v.id IS NULL THEN NULL ELSE " + FileNames.Generated + " END AS generated," + Sync.FileConfidence("f") + " AS matchConfidence,";
             var items = db.Rows("""
-                SELECT f.id,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.video AS videoId,v.title AS videoTitle,v.locked AS videoLocked,
+                SELECT f.id,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.video AS videoId,v.title AS videoTitle,
                   (SELECT coalesce(pl.name,pr.name) FROM providers pr LEFT JOIN plugins pl ON pl.provider=pr.id WHERE pr.id=v.owner) AS videoOwner,
                   f.size AS sizeBytes,f.oshash,f.sha256,f.missing,
-                """ + Available + " AS available," + """
+                """ + markers + Available + " AS available," + """
                   CASE WHEN f.analysisError IS NOT NULL THEN 'error' WHEN f.analysis IS NULL THEN 'pending' ELSE 'ready' END AS analysisStatus,
                   f.analysisError,f.hashError,f.shaError,f.missingSince,json_extract(f.analysis,'$.durationMs') AS durationMs
                 """ + Join + where + " ORDER BY f.rel COLLATE NOCASE,f.id LIMIT $limit OFFSET $offset", [.. args, ("limit", size), ("offset", skip)]);
-            foreach (var item in items) { item["missing"] = (long)item["missing"]! != 0; item["available"] = (long)item["available"]! != 0; item["videoLocked"] = item["videoLocked"] is long l && l != 0; }
+            foreach (var item in items) { item["missing"] = (long)item["missing"]! != 0; item["available"] = (long)item["available"]! != 0; item["generated"] = item["generated"] is long g ? g != 0 : null; }
             return new { items, total, offset = skip, limit = size, summary, folders };
         });
         app.MapGet(root + "/files/{id}/content", (HttpContext ctx, string library, string id) =>
@@ -189,13 +214,13 @@ static class LibraryFiles
             using var tx = db.BeginTransaction(deferred: true);
             var plan = Plan(db, library);
             long issued = Scanner.Now;
-            return new { eligible = plan.Candidates.Count, @protected = plan.Protected, blocked = plan.Blocked, token = issued + "." + Sign(library, plan.Fingerprint, issued) };
+            return new { eligible = plan.Candidates.Count, videos = plan.Videos.Count, @protected = plan.Protected, blocked = plan.Blocked, token = issued + "." + Sign(library, plan.Fingerprint, issued) };
         });
         app.MapPost(root + "/cleanup", (HttpContext ctx, string library, LibraryCleanupInput input) =>
         {
             using var db = store.Open();
             Authorize(ctx, db, library);
-            if (!input.Confirm) throw new ApiError(400, "confirmation_required", "Confirm removal of the previewed missing file entries.");
+            if (!input.Confirm) throw new ApiError(400, "confirmation_required", "Confirm removal of the previewed missing file entries and videos without a file.");
             var parts = input.Token?.Split('.') ?? [];
             if (parts.Length != 2 || !long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var issued) || issued > Scanner.Now || issued < Scanner.Now - 900)
                 throw new ApiError(409, "cleanup_preview_expired", "Refresh the cleanup preview before continuing.");
@@ -212,8 +237,18 @@ static class LibraryFiles
             var id = delete.Parameters.Add("$id", SqliteType.Text);
             var revision = delete.Parameters.Add("$revision", SqliteType.Integer);
             foreach (var candidate in plan.Candidates) { id.Value = candidate.Id; revision.Value = candidate.Revision; delete.ExecuteNonQuery(); }
+            var images = new List<string>();
+            foreach (var video in plan.Videos)
+            {
+                var files = db.Rows("SELECT id FROM files WHERE video=$id", ("id", video.Id));
+                images.AddRange(db.Rows("SELECT id FROM sprites WHERE file IN (SELECT id FROM files WHERE video=$id)", ("id", video.Id))
+                    .Select(row => (string)row["id"]!));
+                images.AddRange(VideoLifecycle.Remove(db, video.Id));
+                foreach (var file in files) db.Run("DELETE FROM files WHERE id=$id", ("id", file["id"]));
+            }
             tx.Commit();
-            return new { removed = plan.Candidates.Count };
+            foreach (var image in images) Artwork.Delete(image);
+            return new { removed = plan.Candidates.Count, removedVideos = plan.Videos.Count };
         });
     }
 }

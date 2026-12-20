@@ -25,7 +25,6 @@ static class Profiles
     };
 
     /// <summary>The error for clients that still name the profile: the library's profile applies to every write.</summary>
-    public static ApiError Removed() => new(400, "invalid_field", "providerProfileId is no longer used; writes follow the library's profile.", "providerProfileId");
 
     /// <summary>Registers the built-in profile and gives every library without a profile the standard one.</summary>
     public static void Seed(SqliteConnection db)
@@ -147,7 +146,7 @@ static class Profiles
         var publisher = file.PublisherRevision ?? installed;
         var changed = !sameDefinition || publisher != installed;
         if (changed && !reviewed && db.Rows("SELECT 1 FROM metashare WHERE profile=$id", ("id", file.Id)).Count != 0)
-            throw new ApiError(409, "review_required", "Review this profile in the library's Metashare settings.");
+            throw new ApiError(409, "share_profile", "Metashare updates this profile automatically.");
         db.Run("""
             UPDATE profiles SET name=$name,description=$description,origin=coalesce($origin,origin),definition=$definition,publisherRevision=$publisher,
                 revision=revision+$step,updatedAt=$now WHERE id=$id
@@ -205,7 +204,7 @@ static class Profiles
         if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
         if ((string?)current["profile"] == profile) return;
         if (!reviewed && Metashare.Active(db, library))
-            throw new ApiError(409, "review_required", "Change this profile in the library's Metashare settings.");
+            throw new ApiError(409, "share_profile", "The bound share selects this library's profile.");
         var enabled = db.Rows("SELECT plugin FROM libraryPlugins WHERE library=$lib", ("lib", library)).Select(r => (string)r["plugin"]!).ToHashSet();
         foreach (var plugin in plugins ?? [])
             if (enabled.Contains(plugin.Id) && !plugin.SupportsProfile(db, profile))
@@ -247,7 +246,7 @@ static class Profiles
                 var sha = (long)db.Rows("SELECT sha256 FROM libraries WHERE id=$lib", ("lib", library))[0]["sha256"]!;
                 return new
                 {
-                    apiMajor = 1,
+                    apiMajor = PublicContract.Major,
                     mediaExtensions = Scanner.Extensions,
                     hashAlgorithms = new[] { "oshash", "sha256" },
                     enabledHashAlgorithms = sha != 0 ? new[] { "oshash", "sha256" } : new[] { "oshash" },

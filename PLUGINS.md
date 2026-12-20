@@ -4,7 +4,7 @@ Plugins are .NET assemblies that run inside the pacanido server. They can identi
 
 A plugin has the same access as the server: the data volume, the database, the media folders and the network. Install only plugins you trust, ideally open source ones whose code you can read.
 
-For compatible services use **Metadata sources → Add source → Connect an API source**. The [built-in API client](contracts/metadata-source-v1.md) gives each connection a separate identity in the matching and ownership system. Existing API clients see these owners as kind `plugin`. Each connection defaults to manual review. Choose [how each library matches files](README.md#metadata-sources) separately. A source enabled only for reference stays available in the editor and cannot take over videos. The HTTP hash lookup plugin remains available for services with custom templates.
+For services implementing the [Metadata Source API](contracts/metadata-source-v1.md), use **Metadata sources → Add source → Connect an API source**. Each connection has its own credentials, grants and place in the priority order. Clients see these owners as kind `plugin`. Select [how each library matches files](README.md#metadata-sources). A reference-only connection supports catalog browsing. The HTTP hash lookup plugin supports custom URL templates.
 
 ## Using plugins
 
@@ -25,23 +25,15 @@ The current version stays active until you select **Restart server** and confirm
 
 ## Ownership and priority
 
-A video can have one owner, either a metadata source or an API key. The owner alone changes the video; a takeover moves the whole video, with all its versions, to another owner and replaces its metadata with the new owner's result.
+A video can have one owner. A successful match replaces a file name placeholder, an unowned video or a video held by a lower-priority source. Ownership applies to the whole video. If another source already holds it at equal or higher priority, the result is recorded as `outranked`. Changing the library order makes these files eligible again. Removing a source leaves its metadata and viewer data intact and releases ownership.
 
-- A plugin takes over unlocked videos without an owner and videos of plugins below it in the library's order. Videos of plugins above it, of API keys and locked videos are left alone: the plugin's result waits under **Catalog → Suggestions**, and accepting it takes the video over.
-- **Locked** videos keep manual corrections. The lock is set and removed in the file details of the console, or by an API key or plugin that states it explicitly.
-- A video loses its owner when its plugin is removed or its API key is disabled. **Hand over** on the library's **Metadata** tab asks a plugin to take all videos without an owner; it replaces their metadata when it recognizes them and leaves the others as they are.
-- **Release this version** in the file details detaches a file from its video, so the plugins match it again.
+Correct a wrong match at its source. A completed index or offline publication can reassign a file or return it to a placeholder. An unavailable source or a cleared cache leaves the catalog unchanged.
 
 ## The file name plugin
 
-The built-in plugin `org.pacanido.filenames` (**Folder and file names**) creates a video for every file that no other plugin recognizes. It is installed with the server, always comes last in a library's order and waits until every other enabled plugin has answered for a file. Enable it on the library's **Metadata** tab: choose **Enable…**, check the **Preview** and choose **Enable with these settings**.
+The built-in `org.pacanido.filenames` (**Folder and file names**) is enabled in every library and stays last in the order. It creates a separate placeholder for each unrecognized file. Files smaller than 131,072 bytes have no OSHash and keep their placeholders. A later match can join versions of the same video.
 
-- **Templates** describe how the path below the media folder becomes fields: file name only, studio / title, folder as title, category / subcategory / title, date and title, or a custom pattern such as `{studio}/**/{date} {title}` with the placeholders `{studio}`, `{title}`, `{category}`, `{subcategory}`, `{date}`, `{tag}` and `{ignore}`. `*` stands for one folder, `**` for any number. Paths that do not fit receive at least a title from the file name.
-- **Title cleanup** turns `The.Big.Trip.2019.1080p.BluRay.x264-GROUP.mkv` into "The Big Trip (2019)": dots and underscores become spaces in names without spaces, release markers are removed and a leading date becomes the recording date. **Keep the year** controls "(2019)".
-- **Combine versions** makes files in one folder with the same cleaned title one video; the removed markers, such as 1080p or Extended, label the versions.
-- Folder levels the template does not use are ignored or added as tags, and each media folder can use its own template.
-
-The file name plugin writes standard fields only, so it suits every profile. It never takes over videos without an owner on its own; use **Hand over** for that.
+Use **Configure** on the library's **Metadata** tab to select file name, folder title, date and title, or a custom pattern such as `**/{date} {title}`. Choose title cleanup and year handling, preview sample names and override settings per media folder. The plugin derives titles, dates and version labels. Folders never create studios, categories or tags.
 
 ## Profiles
 
@@ -70,7 +62,7 @@ A refused file leaves the installed profile untouched. A plugin package that dow
 
 ## Matching
 
-A plugin that matches metadata checks each new file once, after the server has analyzed and hashed it. Exact matches are imported right away; turn off **Import exact matches automatically** to confirm each one under **Catalog → Suggestions**. Probable matches always wait there. **Check unmatched files again** queues the files without a match or with an error once more, for example after changing the settings. A [metadata source](README.md#metadata-sources) can also ask again on its own every week or month.
+The server considers each eligible file after analysis. Both exact and probable matches apply immediately, subject to ownership and validation. Clients mark probable matches. **Check unmatched files again** retries misses, failures and outranked results. An index or offline copy rechecks after a completed publication.
 
 When a plugin throws errors on five files in a row, the server stops calling it and shows the last error. **Enable** starts it again. A disabled plugin's code is not loaded at the next start. If a plugin keeps the server from starting, set `PACANIDO_SAFE_MODE=1` to start without any plugin, then remove it.
 
@@ -84,31 +76,23 @@ The service answers `404` when it does not know the file. Otherwise it returns a
 {
   "document": { "schemaVersion": "1", "video": { "id": "v1", "title": "Signal study" }, "versions": [ { "hashes": { "oshash": "e1cd9aff5da0dca5" } } ] },
   "confidence": "exact",
-  "note": "Found by OSHash",
   "assets": { "artwork/signal.jpg": "https://cdn.example/signal.jpg" }
 }
 ```
 
-Image paths in the document are absolute URLs or relative to the lookup URL, unless `assets` maps them. A `profile` member from older services is ignored: profiles come from the catalog.
-
-### Switching from HTTP lookup
-
-For a template ending in `/lookup/{oshash}` or `/lookup/{sha256}` with the default Authorization header, open **Metadata sources → HTTP hash lookup → Settings**. Resolve suggestions and select **Verify and switch**. The service must implement v1 under the displayed base URL. For example, `https://metadata.example/api/lookup/{oshash}` requires `https://metadata.example/api/v1/capabilities`. Enter a service key if necessary. The previous key stays with the plugin.
-
-The switch transfers ownership, priorities, grants, handovers and applied or dismissed matches in one transaction. Locks and metadata stay intact. The new connection uses only the original hash algorithm, starts with manual review and inherits the plugin's enabled state. The original package and settings remain installed but disabled. Custom templates and custom authentication headers continue to use the plugin. A failed verification leaves the previous setup unchanged.
+Image paths can be absolute URLs or relative to the lookup URL. The `assets` object can map them to other URLs. Select **Mark matches as probable by default** for a service that omits confidence and makes tentative identifications.
 
 ## How a match is imported
 
-A matcher returns a sidecar document. The server turns it into one atomic import through the metadata management API, with the plugin acting as its own provider:
+A matcher returns a sidecar document. The server prepares its assets and runs an atomic in-process import with the plugin's identity. It rechecks library access, source priority and file revisions before committing.
 
 - **Profile.** The document is written in the library's profile. A plugin that names profiles in its manifest is enabled only where one of them is selected.
-- **Versions.** Each entry in `versions` is looked up by hash, or by `fileName` and `relativeDirectory`, among the library's present files. If one of them already belongs to a video, the plugin takes that video over, as described under *Ownership and priority*, and its result replaces the video's metadata, links and uploaded images; unassigned files become versions of it, files of other videos stay where they are. If the plugin may not take it over, the result waits as a suggestion. Without `versions`, the matched file is the only version.
-- **Lock.** `MatchResult.Locked` set to true or false states the lock and lets the plugin change a locked video it owns; null leaves locked videos alone.
-- **Records.** Explicit links and unique `externalId1` matches identify people and studios. Primary name matches alone require review under **Catalog → Suggestions**. Alternative names are searchable and never used for identity. Categories can match by `externalId1`. Other records can match by primary name within their kind.
+- **Versions.** The server looks up entries by hash or by `fileName` and `relativeDirectory` among present files. An identified version can replace its placeholder or join a linked video. An ambiguous hash fails the match.
+- **Records.** A source link or a unique `externalId1` identifies a person or studio. Otherwise the server creates a separate record. Categories can match by external ID. Other records may match by name within their kind.
 - **Person details.** When a match identifies one existing person, the server fills missing fields and a missing portrait. It keeps existing values, including the name, zero and false. A blank string counts as missing. New social links fill free slots without duplicating existing links. The server skips these additions if several records match, several entries refer to the same person, external IDs conflict, or a match by name has conflicting birth dates.
 - **Images.** Preview images, portraits and sprite sheet images are downloaded or taken from the result, staged and attached in the same import. An image that cannot be loaded is left out; the metadata is imported anyway.
 
-Validation, revisions and the synchronization journal are the same as for external providers. Clients see the import in `changes` like any other edit.
+The server validates each match against the library profile. Clients receive the new revisions and match markers through `changes`.
 
 ## Writing a plugin
 
@@ -128,11 +112,12 @@ The interfaces and their documentation comments are in [`Plugin.cs`](src/Pacanid
 
 ### Getting started
 
-You need the .NET 10 SDK and a pacanido server, 0.1.0-rc.12 or later, for example the one from the supplied Compose file.
+Use the .NET 10 SDK and a [server built from this checkout](README.md#install-pacanido).
 
-1. **Get the plugin API package.** Download `Pacanido.Plugins.Abstractions.*.nupkg` from the assets of a [server release](https://github.com/datavisionzero/pacanido/releases) into a folder and add that folder as a package source:
+1. **Build the plugin API package.** From the repository root, pack the current version and add its folder as a local source.
 
    ```sh
+   dotnet pack src/Pacanido.Plugins.Abstractions -c Release -o ~/pacanido-packages
    dotnet nuget add source ~/pacanido-packages --name pacanido
    ```
 
@@ -166,7 +151,7 @@ You need the .NET 10 SDK and a pacanido server, 0.1.0-rc.12 or later, for exampl
 
 ### The plugin API
 
-The project references the [`Pacanido.Plugins.Abstractions`](src/Pacanido.Plugins.Abstractions/Plugin.cs) package. The plugin API has its own version, `1.x`; 1.1.0 adds library settings, profiles, ownership and `MatchResult.Locked` for servers from 0.1.0-rc.12. Plugins name its major version in `pluginApi`. A plugin built against any 1.x package binds to the assembly the server provides; a plugin that uses members added in 1.1 sets `minServerVersion` to `0.1.0-rc.12` or later.
+The [plugin API](src/Pacanido.Plugins.Abstractions/Plugin.cs) is version 2.0.0. Set `pluginApi` to `2` and rebuild against this package. Read the selected profile from `MatchRequest.ProfileId`. A matcher returns `Document`, `Confidence` and optional `Assets`. The provider API no longer edits metadata. Published packages for API 1 remain in the catalog for older servers.
 
 ```csharp
 public sealed class AcmePlugin : IPlugin
@@ -186,7 +171,7 @@ public sealed class AcmeMatcher(IPluginContext context, IHttpClientFactory clien
         response.EnsureSuccessStatusCode();                                // other errors fail the file
         var scene = (await response.Content.ReadFromJsonAsync<JsonObject>(cancel))!;
         // ToSidecar maps the answer to a sidecar document, see "The sidecar document".
-        return new MatchResult { Document = ToSidecar(scene, request.File), Confidence = MatchConfidence.Exact, Note = "Found by OSHash" };
+        return new MatchResult { Document = ToSidecar(scene, request.File), Confidence = MatchConfidence.Exact };
     }
 }
 ```
@@ -194,7 +179,7 @@ public sealed class AcmeMatcher(IPluginContext context, IHttpClientFactory clien
 | Interface | Purpose |
 | --- | --- |
 | `IPlugin` | Entry point. Exactly one public implementation per plugin. Registers services and maps administration endpoints below `/admin/plugins/{id}/api/`, which only administrators reach. |
-| `IMetadataMatcher` | Called once for each analyzed file in the plugin's libraries that is unassigned, handed over to it, or belongs to a video it may take over. `MatchRequest.VideoId` names the current video, `ProfileId` the library's profile and `LibrarySettings` the plugin's settings for that library. Returns a `MatchResult` with a sidecar document, its confidence and its images, or null. With several matchers, the first result that is not null counts. |
+| `IMetadataMatcher` | Receives an eligible analyzed file. `MatchRequest.VideoId` identifies an existing video when the source can take it over. |
 | `IScheduledTask` | Runs repeatedly while the plugin is enabled, at least a minute apart. The console shows the last run and error. |
 | `IHashAlgorithm` | Computes an additional hash once per file in the plugin's libraries. Matchers see it in `MediaFileInfo.Hashes`, and versions in a result can name it. |
 
@@ -208,8 +193,8 @@ Each plugin gets its own service container with `IPluginContext`, logging (`ILog
 | `DataDirectory` | A directory in the data volume for caches and state. It survives updates and is part of the backup. |
 | `Logger` | A logger in the server log, named `Plugin.{id}`. |
 | `LibraryIds` | The libraries the plugin is enabled for. |
-| `ProviderApi` | An `HttpClient` for the [metadata management API](contracts/README.md) with the plugin's own provider key and write access to its libraries. Use relative paths such as `api/provider/libraries/{library}/files`. |
-| `OpenDatabase()` | A connection to the server's SQLite database. Read freely; keep plugin tables prefixed with `plugin_`. Change shared metadata through matcher results or `ProviderApi`, so that validation, ownership and client synchronization stay consistent. |
+| `ProviderApi` | An `HttpClient` with the plugin's provider key for reading the [catalog and inventory](contracts/README.md) of its granted libraries. |
+| `OpenDatabase()` | A SQLite connection for reading shared data and storing private tables prefixed with `plugin_`. Supply metadata through matcher results so the server validates and journals it. |
 | `PluginId`, `Version`, `ServerVersion`, `Services`, `IsAdministrator(http)` | Identity, the plugin's service provider and an administrator check for own endpoints. |
 
 A plugin runs in its own assembly load context, so it can bring dependencies in other versions than the server's. The plugin API, .NET and ASP.NET are shared with the server. Build for `net10.0` without a runtime identifier, so the same package runs on x86-64 and ARM64.
@@ -219,7 +204,7 @@ A plugin runs in its own assembly load context, so it can bring dependencies in 
 The server calls matchers in the background, a few files at a time, after it has analyzed a file and computed its OSHash, its SHA-256 when the library uses it, and the hashes of the plugin's own hash algorithms. `MatchRequest.File` carries the file name, its directory below the media folder, size, duration, resolution, hashes and its absolute `Path` for plugins that read the file themselves.
 
 - Return **null** when the service does not know the file. The file counts as *without match* and is not asked again until **Check unmatched files again**.
-- Return `MatchConfidence.Exact` for a certain identification, for example by hash. It is imported right away unless the administrator turned that off. `Probable`, for example a match by name, always waits under **Catalog → Suggestions**; put the reason in `Note`.
+- Return `MatchConfidence.Exact` for an established identity and `MatchConfidence.Probable` for a likely match. The server applies either and marks the latter.
 - **Throw** for errors such as an unreachable service. The file is marked as failed with the exception's message, and five failures in a row stop the plugin (see [Debugging](#debugging)). Pass the `CancellationToken` on: a call is cancelled after two minutes.
 - A file that already belongs to a video has `VideoId` set. The result replaces that video's metadata if the plugin may take it over, as described under [Ownership and priority](#ownership-and-priority).
 
@@ -263,7 +248,7 @@ A matcher describes what it found as a sidecar document, the same format that [`
 - **`video`** needs `id` and `title` (up to 255 characters). Dates such as `recordedOn` and `publishedOn` are `yyyy-MM-dd`.
 - **Records** in `people`, `studios`, `sources`, `genres`, `tags` and `categories` need `id` and `name`. A category names its parent with `parentId`, a studio its owner with `ownerPersonId`.
 - **Links to the video:** studios, genres, tags and categories by listing their IDs in `associatedIds`; people with `credits` (`role` is `Actor` or `Director`, `videoId` is the video's ID); the source with `video.sourceId`.
-- **Reuse.** Give people and studios stable external IDs so that the server can recognize them after a rename. Without an explicit link or a unique `externalId1` match, matching primary names require [administrator review](#how-a-match-is-imported). Alternative names never establish identity. Categories can match by `externalId1` or name under the same parent. Other kinds match by name within their kind.
+- **Reuse.** Give people and studios stable external IDs. A source link or unique `externalId1` identifies them across name changes. Equal names alone produce separate records.
 - **Person details.** Include available details on every match, even for people who appeared in earlier videos. Use `description` for a biography, `websiteUrl` for a website and `customSocialUrl1` through `customSocialUrl3` for distinct social links. These fields work with every profile. [Importing a match](#how-a-match-is-imported) can fill gaps in existing records. Already imported files are not automatically matched again. To update those people independently, use the provider API with `If-Match` as in the scheduled task example below.
 - **Profile fields.** `externalId1` and `externalId2` (up to 36 characters), the `custom…` fields and coded fields such as `people[].genderId` mean what the library's profile says. A plugin that writes them lists its profiles in `profiles` in `plugin.json`, ideally its own [bundled profile](#bundled-profiles). `schemaVersion`, `profileId` and `profileRevision` can be left out; the server fills them in.
 - **The result replaces the description.** A result for an existing video replaces its fields, credits, links, cover and uploaded images. Always return everything you know about the video, not only what changed.
@@ -306,44 +291,27 @@ The server validates the document like any import. When it rejects one, the file
 
 ### Scheduled tasks and the provider API
 
-A scheduled task runs about 30 seconds after the server starts and then again `Interval` after each run ends, at least a minute apart. The plugin's page shows the last run and error; a failing task does not stop the plugin. Tasks often use `ProviderApi`, which acts as the plugin with its own provider key, to read and change records. This task refreshes the website of every studio that has an Acme ID:
+A scheduled task runs about 30 seconds after startup and then at its configured interval, at least a minute apart. The plugin overview shows the last run and any error. A task may read inventory using its own provider key. Keep private state in the plugin's data directory or tables.
 
 ```csharp
-public sealed class StudioRefresh(IPluginContext context, IHttpClientFactory clients, ILogger<StudioRefresh> log) : IScheduledTask
+public sealed class Inventory(IPluginContext context) : IScheduledTask
 {
-    public string Name => "Refresh studio links";
+    public string Name => "Count files";
     public TimeSpan Interval => TimeSpan.FromHours(24);
 
     public async Task RunAsync(CancellationToken cancel)
     {
-        var acme = clients.CreateClient("acme");
-        var endpoint = context.Settings.GetString("endpoint");
         foreach (var library in context.LibraryIds)
         {
-            // Lists return up to 500 entries; continue with &offset= for more.
-            var studios = await context.ProviderApi.GetFromJsonAsync<JsonArray>(
-                $"api/provider/libraries/{library}/records/studios?limit=500", cancel) ?? [];
-            foreach (var studio in studios.OfType<JsonObject>())
-            {
-                if ((string?)studio["externalId1"] is not { } externalId) continue;
-                var info = await acme.GetFromJsonAsync<JsonObject>($"{endpoint}/studios/{externalId}", cancel);
-                if (info?["website"] is not JsonValue website || (string?)website == (string?)studio["websiteUrl"]) continue;
-
-                // Record changes name the revision they are based on: pass the ETag of the GET as If-Match.
-                var path = $"api/provider/libraries/{library}/records/studios/{studio["id"]}";
-                using var current = await context.ProviderApi.GetAsync(path, cancel);
-                current.EnsureSuccessStatusCode();
-                using var patch = new HttpRequestMessage(HttpMethod.Patch, path) { Content = JsonContent.Create(new { websiteUrl = (string?)website }) };
-                patch.Headers.IfMatch.Add(current.Headers.ETag!);
-                using var response = await context.ProviderApi.SendAsync(patch, cancel);
-                if (!response.IsSuccessStatusCode) log.LogWarning("Studio {Studio} not updated: {Status}", studio["id"], (int)response.StatusCode);
-            }
+            var status = await context.ProviderApi.GetFromJsonAsync<JsonObject>(
+                $"api/provider/libraries/{library}/scan-status", cancel);
+            context.Logger.LogInformation("Files in {Library}: {Count}", library, status?["files"]?["total"]);
         }
     }
 }
 ```
 
-The [provider contract](contracts/README.md) and [`contracts/openapi-v1.json`](contracts/openapi-v1.json) describe every endpoint. The same ownership rules apply to the plugin as to API keys: it changes only videos it owns, and locked videos only when it states the lock.
+See the [provider guide](contracts/README.md) and [OpenAPI document](contracts/openapi-v1.json) for available operations.
 
 ### Hash algorithms
 
@@ -393,8 +361,7 @@ Every plugin has a `plugin.json` next to its assembly, at the root of the packag
   "id": "org.acme.lookup",
   "name": "Acme lookup",
   "version": "1.0.0",
-  "pluginApi": 1,
-  "minServerVersion": "0.1.0-rc.12",
+  "pluginApi": 2,
   "assembly": "Acme.Lookup.dll",
   "description": "Looks up files at Acme.",
   "author": "Acme",
@@ -416,9 +383,9 @@ Every plugin has a `plugin.json` next to its assembly, at the root of the packag
 | `id` | Required. Lowercase, dotted, at most 100 characters, such as `org.acme.lookup`. It never changes: it identifies the plugin across updates. |
 | `name` | Required. Shown in the console, up to 100 characters. |
 | `version` | Required. A semantic version such as `1.2.0`. |
-| `pluginApi` | Required. The major version of the plugin API, currently `1`. |
+| `pluginApi` | Required. The major version of the plugin API, currently `2`. |
 | `assembly` | Required. The file name of the main assembly, the one that contains the `IPlugin`. |
-| `minServerVersion` | The oldest pacanido version the plugin runs on. Use `0.1.0-rc.12` or later for plugin API 1.1 features. |
+| `minServerVersion` | Optional minimum server version when a plugin depends on a particular server feature. |
 | `description`, `author` | Shown in the console, up to 1000 and 200 characters. |
 | `sourceUrl` | An http or https link to the source code. |
 | `profiles` | The profiles the plugin writes; `["*"]` or no field means any. The plugin can be enabled only in libraries with one of these profiles. |
@@ -444,7 +411,7 @@ See [Profiles](#profiles) above for how the server registers and revises them.
 The **Overview** of **the plugin's page** under **Metadata sources** shows:
 
 - the status: *Running*, *Disabled*, *Stopped after errors*, *Failed to load* with the reason, or *Installs at restart*,
-- how many files were imported, wait for confirmation, had no match or failed, and the last ten failures with file name and message,
+- the number of applied, outranked, unmatched and failed files and the latest failures with file names and messages,
 - the last run and error of each scheduled task,
 - what the plugin provides: matching, tasks, hashes, endpoints.
 
@@ -461,7 +428,7 @@ The **Overview** of **the plugin's page** under **Metadata sources** shows:
 | *Invalid hash algorithm name …* | A hash algorithm's `Name` breaks the rules under [Hash algorithms](#hash-algorithms). |
 | Files show *without match* | The matcher returned null, for example because a setting is empty. Check the settings, then **Check unmatched files again**. |
 | *The match uses fields of the profile …, but the library uses …* | The document uses profile fields and names another profile. List the supported profiles in `plugin.json`. |
-| Results wait under Suggestions although they are exact | The video is locked or belongs to an API key or a plugin with a higher priority, or the administrator turned off automatic imports. |
+| A result is outranked | Check the current owner and the library's priority order. A change of order retries these files. |
 | A matcher never sees a file | The file is still being analyzed or hashed, the plugin is not enabled for the library, or the file belongs to a video the plugin may not take over. |
 | A hash is missing in `request.File.Hashes` | The hash algorithm failed for that file. The log has the error. |
 | Code changes have no effect | The server loads plugin code at start. Restart it after each build. |
@@ -488,7 +455,7 @@ Attach the package to a release of your repository and open a pull request that 
   "author": "Acme",
   "sourceUrl": "https://github.com/acme/pacanido-lookup",
   "versions": [
-    { "version": "1.0.0", "pluginApi": 1, "minServerVersion": "0.1.0-rc.12",
+    { "version": "1.0.0", "pluginApi": 2,
       "url": "https://github.com/acme/pacanido-lookup/releases/download/v1.0.0/org.acme.lookup-1.0.0.zip", "sha256": "…" }
   ]
 }

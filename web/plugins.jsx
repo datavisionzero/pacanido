@@ -1,15 +1,13 @@
 import {revisionLabel} from './profiles.jsx';
 import {MatchingMode} from './matching-mode.jsx';
 import {LibraryCatalog,LocalRecords} from './source-cache.jsx';
-import {SourceConnection,CatalogPreview,MigrateLookup} from './source-tools.jsx';
+import {SourceConnection,CatalogPreview} from './source-tools.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {Badge,Button,Drawer,Glyph,Notice,Section,Tabs,failure,formatDate,onSubmit,ask} from './actions.jsx';
 
 export const pluginSections={sources:'Metadata sources',catalog:'Plugin catalog'};
 /** The tabs of a source's page. The overview has the address of the source itself. */
 export const sourceTabs={overview:'Overview',libraries:'Libraries',browse:'Browse',settings:'Settings'};
-/** The suggestions of a library live in its catalog. */
-export const suggestionsHash=library=>library?'#catalog/'+library+'/suggestions':'#catalog';
 const statusLabels={running:['ok','Running'],disabled:['neutral','Disabled'],stopped:['warn','Stopped after errors'],
   failed:['warn','Failed to load'],pending:['accent','Installs at restart'],restart:['accent','Starts at restart']};
 function Status({plugin}){
@@ -67,7 +65,7 @@ function ConnectSource({state,api,run,done}){
     <p>Connect a service that supports the <a href={sourceGuide} target="_blank" rel="noreferrer">Metadata Source API v1</a>. The server checks its capabilities before saving.</p>
     <form className="connect-source" onSubmit={onSubmit(form=>run(async()=>{
       await api('metadata-sources','POST',{endpoint:form.get('endpoint'),name:form.get('name'),apiKey:form.get('apiKey'),
-        libraries:form.getAll('libraries'),matchMode:form.get('matchMode'),autoApply:form.has('autoApply')});
+        libraries:form.getAll('libraries'),matchMode:form.get('matchMode')});
       await done();
     },'Metadata source connected.'))}>
       <SourceFields/>
@@ -78,8 +76,7 @@ function ConnectSource({state,api,run,done}){
           </fieldset>
           <MatchingMode label="Matching for selected libraries"/>
         </>}
-        <label><input type="checkbox" name="autoApply"/><span>Import exact matches automatically
-          <small>May replace metadata from lower-priority sources. Otherwise review matches under Suggestions in the catalog.</small></span></label>
+        <p className="hint">Every match is imported and can replace metadata from lower-priority sources. A probable match is marked until the service confirms it.</p>
       </div>
       <Button primary icon="add" label="Connect source"/>
     </form>
@@ -191,7 +188,7 @@ function Sources({state,data,api,run,reload,report,busy,notice}){
       return <li key={p.id}>
         <div className="card-main"><strong>{p.name}</strong><Badge>{sourceType(p)}</Badge><Status plugin={p}/>
           <small className={p.connection?'path':undefined}>{p.connection?p.connection.endpoint:[p.version&&'Version '+p.version,p.builtin&&'Updates with the server',p.pendingVersion&&p.pendingVersion!==p.version&&'Version '+p.pendingVersion+' after restart',p.author].filter(Boolean).join(' · ')}</small>
-          {p.status!=='pending'&&<small>{used.length?'Used by '+used.join(', '):'Not used by a library'}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
+          {p.status!=='pending'&&<small>{used.length?'Used by '+used.join(', '):'Not used by a library'}{p.connection&&!p.capabilities.matchers&&' · Reference only'}{p.stats.outranked>0&&' · '+p.stats.outranked+' outranked'}{p.stats.failed>0&&' · '+p.stats.failed+' failed'}</small>}
         </div>
         <Button icon="settings" label="Manage" href={'#plugins/'+encodeURIComponent(p.id)}/>
         {canUpdate(p)&&<UpdateResult plugin={p} check={check} api={api} run={run} reload={reload}/>}
@@ -269,7 +266,7 @@ function availableTabs(plugin){
     overview:true,
     libraries:installed,
     browse:!!connection&&(offers('catalog')||offers('search')||offers('sync')||plugin.hasCache),
-    settings:installed&&(lookup||plugin.settings.length>0)||canUpdate(plugin)||!!plugin.migration&&plugin.libraries.length>0||
+    settings:installed&&(plugin.settings.length>0||lookup&&!!connection)||canUpdate(plugin)||
       plugin.bundledProfiles.length>0||plugin.profileErrors.length>0||!!connection||!plugin.builtin
   };
 }
@@ -293,12 +290,12 @@ function Overview({plugin,data,state,api,run,reload,change}){
       {lookup?<>
         <dl className="stats source-stats">
           <div><dt>Imported</dt><dd>{plugin.stats.applied.toLocaleString()}</dd></div>
-          <div><dt>To confirm</dt><dd>{plugin.stats.suggested.toLocaleString()}</dd></div>
           <div><dt>Without match</dt><dd>{plugin.stats.none.toLocaleString()}</dd></div>
+          <div><dt>Outranked</dt><dd>{plugin.stats.outranked.toLocaleString()}</dd></div>
           <div><dt>Failed</dt><dd>{plugin.stats.failed.toLocaleString()}</dd></div>
         </dl>
-        <div className="actions"><Button icon="scan" label="Check unmatched files again" onClick={()=>run(async()=>{await api(path+'/recheck','POST');await reload();},'Unmatched files are checked again.')}/>
-          {plugin.stats.suggested>0&&<Button label="Review suggestions" href={suggestionsHash(plugin.libraries[0])}/>}</div>
+        {plugin.stats.outranked>0&&<p className="hint">An outranked match is one for a video that a source of the same or a higher priority holds. It is tried again when the order of a library changes.</p>}
+        <div className="actions"><Button icon="scan" label="Check unmatched files again" onClick={()=>run(async()=>{await api(path+'/recheck','POST');await reload();},'Unmatched files are checked again.')}/></div>
       </>:<p>This source provides reference records only. No file hashes are sent.</p>}
     </Section>}
     {plugin.connection&&<SourceConnection plugin={plugin} api={api} run={run} reload={reload}/>}
@@ -338,9 +335,9 @@ function Libraries({plugin,state,api,run,reload}){
         {plugin.connection?<MatchingMode label="Matching" available={plugin.matchingModes} value={plugin.libraryModes[l.id]||''} disable onChange={async mode=>{
           if(!mode&&!await ask({title:'Disable this source for '+l.name+'?',body:'Its local reference catalog for this library is cleared.',confirm:'Disable',danger:true}))return;
           run(async()=>{await api(path+'/libraries/'+l.id,'PUT',{enabled:!!mode,matchMode:mode||null});await reload();},'Library saved.');
-        }}/>:<label><input type="checkbox" checked={enabled} onChange={e=>run(async()=>{
+        }}/>:<label><input type="checkbox" checked={enabled} disabled={plugin.builtin} onChange={e=>run(async()=>{
           await api(path+'/libraries/'+l.id,'PUT',{enabled:e.target.checked});await reload();},'Libraries saved.')}/>
-          <span>Enabled in {l.name}<small>{enabled?'Runs when files of this library are scanned.':'Turn on to run this source for this library.'}</small></span></label>}
+          <span>Enabled in {l.name}<small>{plugin.builtin?'The file name plugin is part of every library.':enabled?'Runs when files of this library are scanned.':'Turn on to run this source for this library.'}</small></span></label>}
         {cache&&enabled&&<LibraryCatalog plugin={plugin} library={l} api={api} run={run}/>}
       </Section>;
     })}
@@ -358,11 +355,12 @@ function Browse({plugin,state,api,run}){
 function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
   const id=plugin.id,path='plugins/'+encodeURIComponent(id);
   const lookup=!plugin.connection||plugin.capabilities.matchers>0,installed=plugin.status!=='pending';
+  const recheck=lookup&&!!plugin.connection;
   return <>
     {!plugin.connection&&<RestartNotice data={data} api={api} run={run} reload={reload}/>}
-    {installed&&(lookup||plugin.settings.length>0)&&<Section title="Settings">
-      <form key={JSON.stringify(plugin.settings)+plugin.autoApply+plugin.recheckDays} onSubmit={onSubmit((form,element)=>{
-        const matching={autoApply:form.has('autoApply'),...(form.has('recheckDays')&&{recheckDays:Number(form.get('recheckDays'))})};
+    {installed&&(plugin.settings.length>0||recheck)&&<Section title="Settings">
+      <form key={JSON.stringify(plugin.settings)+plugin.recheckDays} onSubmit={onSubmit((form,element)=>{
+        const matching=form.has('recheckDays')?{recheckDays:Number(form.get('recheckDays'))}:{};
         const settings={};
         for(const s of plugin.settings){
           if(s.type==='boolean')settings[s.key]=form.has(s.key);
@@ -371,30 +369,26 @@ function Settings({plugin,data,api,run,reload,report,busy,notice,change}){
         }
         if(plugin.connection&&settings.apiKey){
           run(async()=>{
-            await api('metadata-sources/'+encodeURIComponent(id)+'/refresh','POST',{apiKey:settings.apiKey,autoApply:form.has('autoApply')});
-            await api(path,'PATCH',matching);
+            await api('metadata-sources/'+encodeURIComponent(id)+'/refresh','POST',{apiKey:settings.apiKey});
+            if(recheck)await api(path,'PATCH',matching);
             element.reset();await reload();
           },'New API key verified and saved.');
         }else change({settings,...matching},'Settings saved.');
       })}>
         {plugin.settings.map(s=><SettingField key={s.key} setting={s}/>)}
-        {lookup&&<fieldset className="options"><legend>Matches</legend>
-          <label><input type="checkbox" name="autoApply" defaultChecked={plugin.autoApply}/><span>Import exact matches automatically<small>Otherwise every match waits under Suggestions in the catalog until you accept it.</small></span></label>
-        </fieldset>}
-        {lookup&&plugin.connection&&<label>Check files without a match again
+        {recheck&&<label>Check files without a match again
           <select name="recheckDays" defaultValue={plugin.recheckDays}><option value="0">Never</option><option value="7">Every week</option><option value="30">Every month</option></select>
           <small>For libraries that use Remote lookup. The source may learn a file’s hash after the file was checked. A local hash index and an offline copy notice that with each synchronization.</small></label>}
         <Button primary icon="save" label="Save settings"/>
       </form>
     </Section>}
     {canUpdate(plugin)&&<UpdateFromFile plugin={plugin} run={run} reload={reload} report={report} busy={busy} notice={notice}/>}
-    {plugin.migration&&plugin.libraries.length>0&&<MigrateLookup plugin={plugin} api={api} run={run} suggestions={suggestionsHash(plugin.libraries[0])}/>}
     {(plugin.bundledProfiles.length>0||plugin.profileErrors.length>0)&&<Section title="Profiles in the package" hint={<>All profiles are listed under <a href="#system/profiles">System → Profiles</a>.</>}>
       <ul className="plain-list">{plugin.bundledProfiles.map(p=><li key={p.id}>{p.name} <code>{p.id}</code> · {revisionLabel(p)}</li>)}</ul>
       {plugin.profileErrors.map(e=><p key={e} className="notice error">{e}</p>)}</Section>}
-    {plugin.connection&&<Section danger title="Remove source" hint="Removing this connection erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.">
+    {plugin.connection&&<Section danger title="Remove source" hint="Removing this connection erases its key and local reference catalogs. Imported videos keep their metadata and lose their owner.">
       <div><Button danger icon="trash" label="Remove source…" onClick={async()=>{
-        if(await ask({title:'Remove '+plugin.name+'?',body:'Erases its key, suggestions and local reference catalogs. Imported videos keep their metadata and lose their owner.',confirm:'Remove source',danger:true}))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
+        if(await ask({title:'Remove '+plugin.name+'?',body:'Erases its key and local reference catalogs. Imported videos keep their metadata and lose their owner.',confirm:'Remove source',danger:true}))run(async()=>{await api('metadata-sources/'+encodeURIComponent(id),'DELETE');location.hash='#plugins';},'Source removed.');
       }}/></div></Section>}
     {!plugin.builtin&&!plugin.connection&&<Section danger title="Remove plugin" hint="Removes the plugin at the next restart. Metadata it imported stays in the libraries; its videos no longer have an owner and other plugins can take them over. Its profiles stay in the catalog.">
       <div><Button danger icon="trash" label="Remove…" disabled={plugin.removalPending} onClick={async()=>{

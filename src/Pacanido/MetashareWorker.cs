@@ -4,32 +4,49 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 sealed class MetashareWorker(PluginHost host, ILogger<MetashareWorker> logger) : BackgroundService
 {
+    static int wake;
+    /// <summary>Starts the next pass now, for example after a match linked a new video.</summary>
+    public static void Wake() => Interlocked.Exchange(ref wake, 1);
+
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         if (host.SafeMode) return;
         while (!stop.IsCancellationRequested)
         {
-            try { await Metashare.RunOnce(host, stop); }
+            var busy = false;
+            try { busy = await Metashare.RunOnce(host, stop); }
             catch (Exception) when (!stop.IsCancellationRequested) { logger.LogWarning("Metashare scheduling failed. Retrying."); }
-            await Task.Delay(TimeSpan.FromSeconds(15), stop);
+            for (int i = 0; i < (busy ? 2 : 30) && Interlocked.Exchange(ref wake, 0) == 0; i++) await Task.Delay(500, stop);
         }
     }
 }
 
 static partial class Metashare
 {
-    internal static async Task RunOnce(PluginHost host, CancellationToken stop)
+    // Links that have never been compared with the share. A match creates one, and the
+    // worker adopts its record before it continues with the regular pass.
+    const string Fresh = """
+        NOT EXISTS(SELECT 1 FROM shareRecords s
+            WHERE s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.video,l.record))
+        """;
+    const string Ready = "(m.due<=$now OR (m.due IS NOT NULL AND m.error IS NULL AND EXISTS(SELECT 1 FROM sourceLinks l " +
+        "WHERE l.library=m.library AND l.plugin=m.plugin AND " + Fresh + ")))";
+
+    /// <summary>Runs one page for every binding with work. Returns whether fresh links remain.</summary>
+    internal static async Task<bool> RunOnce(PluginHost host, CancellationToken stop)
     {
         using var db = host.Store.Open();
-        foreach (var b in db.Rows("SELECT * FROM metashare WHERE due<=$now ORDER BY due,library LIMIT 8", ("now", Scanner.Now)))
+        MetadataSource.StoreRequests(db);
+        var busy = false;
+        foreach (var b in db.Rows("SELECT m.* FROM metashare m WHERE " + Ready + " ORDER BY m.due,m.library LIMIT 8", ("now", Scanner.Now)))
         {
             stop.ThrowIfCancellationRequested();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             try
             {
-                if (Binding(db, (string)b["library"]!)?["due"] is long due && due <= Scanner.Now)
-                    await Refresh(host, db, b, timeout.Token);
+                if (db.Rows("SELECT 1 FROM metashare m WHERE m.library=$lib AND " + Ready, ("lib", b["library"]), ("now", Scanner.Now)).Count != 0)
+                    busy |= await Refresh(host, db, b, timeout.Token);
             }
             catch (Exception e) when (!stop.IsCancellationRequested)
             {
@@ -39,6 +56,7 @@ static partial class Metashare
                     SourceBusy or OperationCanceledException or HttpRequestException => "source_unavailable",
                     ApiError error => error.Code, _ => "invalid_source"
                 };
+                Forget(b["generation"]);
                 var pause = code is "source_changed" or "profile_changed" or "source_authentication" or "read_unavailable" or "unsupported";
                 var delay = Math.Max((e as SourceBusy)?.Delay?.TotalSeconds ?? 0, 60L << (int)Math.Min(9L, (long)b["attempts"]!));
                 db.Run("""
@@ -48,6 +66,7 @@ static partial class Metashare
                     ("generation", b["generation"]), ("share", b["share"]), ("member", b["member"]), ("quota", code == "rate_limited"));
             }
         }
+        return busy;
     }
 
     static async Task<JsonObject[]> Batch(PluginHost host, Grant grant, string[] ids, CancellationToken cancel, object? compare = null, Reads? reads = null)
@@ -95,8 +114,29 @@ static partial class Metashare
         VerifyDefinition(live, Parse(p["definition"])!.AsObject());
     }
 
-    static async Task Refresh(PluginHost host, SqliteConnection db, Row b, CancellationToken cancel,
-        Link? single = null, JsonObject? resolution = null, HttpContext? ctx = null)
+    // Discovery is read once per pass. A page in between uses what the pass started with,
+    // so a library of any size costs one comparison request per page while nothing changes.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Discovery Live, Grant Grant, long At)> discovered = new();
+
+    static async Task<Discovery> Discovered(PluginHost host, Grant grant, Row b, bool start, CancellationToken cancel)
+    {
+        var key = (string)b["generation"]!;
+        if (!start && discovered.TryGetValue(key, out var known) && known.Grant == grant && known.At > Scanner.Now - 3600) return known.Live;
+        var live = await Discover(host, grant, cancel);
+        if (discovered.Count > 64) discovered.Clear();
+        discovered[key] = (live, grant, Scanner.Now);
+        return live;
+    }
+
+    internal static void Forget(object? generation) => discovered.TryRemove(generation as string ?? "", out _);
+
+    // Records per request, the most the share accepts.
+    const int PageSize = 50;
+    // A full pass costs one request per page. The pause between passes keeps a day of passes
+    // without changes within this many requests, and never drops below a quarter of an hour.
+    const int DailyPassRequests = 2400;
+
+    static async Task<bool> Refresh(PluginHost host, SqliteConnection db, Row b, CancellationToken cancel)
     {
         var library = (string)b["library"]!;
         var plugin = (string)b["plugin"]!;
@@ -106,22 +146,42 @@ static partial class Metashare
         void Guard()
         {
             cancel.ThrowIfCancellationRequested();
-            if (ctx != null) AdminCatalog.Authorize(ctx, db, library);
             if (!Equals(Binding(db, library)?["generation"], b["generation"]) ||
                 grant != Connection(db, host, library, plugin, endpoint)) throw Stale();
         }
         Guard();
-        var live = await Discover(host, grant, cancel);
+        var fresh = db.Rows("SELECT l.kind,l.remoteId,coalesce(l.video,l.record) AS target FROM sourceLinks l " +
+            "WHERE l.library=$lib AND l.plugin=$plugin AND " + Fresh + " ORDER BY l.kind||'/'||l.remoteId LIMIT " + (PageSize + 1),
+            ("lib", library), ("plugin", plugin));
+        var first = fresh.Count > 0;
+        var live = await Discovered(host, grant, b, !first && (string)b["cursor"]! == "", cancel);
         Guard();
-        CheckProfile(db, b, live);
-        const int size = 25;
-        var page = single == null ? db.Rows("""
+        // A new revision of the share's profile is installed here. Later in the pass a difference
+        // ends the page, and the next pass starts with the profile.
+        try { CheckProfile(db, b, live); }
+        catch (ApiError e) when (e.Code == "profile_changed")
+        {
+            live = await Discovered(host, grant, b, true, cancel);
+            b = await FollowProfile(host, db, b, grant, live, cancel);
+            CheckProfile(db, b, live);
+        }
+        void Check()
+        {
+            try { CheckProfile(db, b, live); }
+            catch (ApiError e) when (e.Code == "profile_changed") { throw new ApiError(409, "profile_pending", "The share's profile changed during the pass."); }
+        }
+        void Fields(JsonObject record)
+        {
+            try { live.CheckFields(record); }
+            catch (ApiError e) when (e.Code == "profile_changed") { throw new ApiError(409, "profile_pending", "A record uses a field of a newer profile."); }
+        }
+        var page = (first ? fresh : db.Rows("""
             SELECT kind,remoteId,coalesce(video,record) AS target FROM sourceLinks
             WHERE library=$lib AND plugin=$plugin AND kind||'/'||remoteId>$cursor
-            ORDER BY kind||'/'||remoteId LIMIT 26
-            """, ("lib", library), ("plugin", plugin), ("cursor", b["cursor"])).Select(r =>
-                new Link(library, plugin, (string)r["kind"]!, (string)r["target"]!, (string)r["remoteId"]!)).ToList() : [single];
-        var links = page.Take(size).ToArray();
+            ORDER BY kind||'/'||remoteId LIMIT
+            """ + " " + (PageSize + 1), ("lib", library), ("plugin", plugin), ("cursor", b["cursor"]))).Select(r =>
+                new Link(library, plugin, (string)r["kind"]!, (string)r["target"]!, (string)r["remoteId"]!)).ToList();
+        var links = page.Take(PageSize).ToArray();
         var observed = links.ToDictionary(l => l, l => l.Stored(db));
         var snapshots = new Dictionary<Link, JsonObject>();
         var seen = new List<Link>();
@@ -130,7 +190,7 @@ static partial class Metashare
         {
             if (!MetadataSource.PermanentId(link.Remote, 16) || observed[link] is { } stored && (string)stored["remote"]! != link.Remote)
                 continue;
-            if (single == null && Parse(observed[link]?["published"]) is JsonObject last)
+            if (Parse(observed[link]?["published"]) is JsonObject last)
             {
                 seen.Add(link);
                 snapshots[link] = last;
@@ -145,9 +205,9 @@ static partial class Metashare
         catch (ApiError e) when (e.Code == "changes_rejected" && comparison.Any(c => c.ContainsKey("readProof")))
         {
             Guard();
-            live = await Discover(host, grant, cancel);
+            live = await Discovered(host, grant, b, true, cancel);
             Guard();
-            CheckProfile(db, b, live);
+            Check();
             if (live.ReadProof) throw;
             reads = new Reads(grant, live);
             foreach (var item in comparison) item.Remove("readProof");
@@ -192,109 +252,110 @@ static partial class Metashare
             {
                 if ((long)previous["revision"]! > (long)published!["revision"]!) valid = false;
                 // A proof refresh can change extra response members or key order. Preserve
-                // the reviewed snapshot and its version, but confirm the newly received proof.
+                // the stored snapshot and its version, but confirm the newly received proof.
                 else if (SameSnapshot(previous, published)) published = previous;
             }
-            if (valid) live.CheckFields(published!);
-            var state = valid ? link.State(db, prior, link.Local(db), published) : "ambiguous";
-            var backfill = valid && link.NeedsImport(prior, published!, live.Logos);
-            if (state == "current" && backfill) state = "incoming";
+            if (valid) Fields(published!);
+            if (link.Revision(db) is not long before) continue;
+            var unchanged = Equals(prior?["appliedRevision"], before);
+            var logoChanged = valid && link.Kind == "studios" && live.Logos &&
+                !Equals(prior?["appliedLogo"], Text(published!["document"]?["logoImageId"]));
             using var graph = new Graph(host, grant, link, Guard, live, reads);
-            bool adopt = resolution == null ? state is "incoming" or "approved" : Text(resolution["action"]) == "acceptPublished";
+            bool adopt = valid && (!unchanged || logoChanged || !SameSnapshot(Parse(prior?["published"]), published!));
             bool failed = false;
+            // The share merged this record into one the library already has. No graph is needed.
+            var survivor = valid && status == "merged" ? SourceLinks.Binding(db, library, plugin, link.Kind, Text(published!["currentId"])!) : null;
             // Token-only version and confidence changes have no local file counterpart.
-            // Keep stable asset IDs when the playback document did not change.
-            var snapshotOnly = state == "incoming" && resolution == null && !backfill &&
-                JsonNode.DeepEquals(Parse(prior?["base"])?["document"], published?["document"]);
-            if (valid && adopt && !snapshotOnly && state is not ("pending" or "otherSource"))
+            // Keep stable asset IDs when the playback document did not change and the
+            // local record still is the adopted one.
+            var snapshotOnly = adopt && !logoChanged && unchanged &&
+                JsonNode.DeepEquals(Parse(prior?["published"])?["document"], published?["document"]);
+            if (valid && adopt && !snapshotOnly && survivor == null)
             {
                 try { await graph.Prepare(db, published!, cancel); }
-                catch (ApiError e) when (single == null && e.Code is "dependency" or "unsupported_image" or "invalid_dimensions") { failed = true; }
+                catch (ApiError e) when (e.Code is "dependency" or "unsupported_image" or "invalid_dimensions") { failed = true; }
             }
-            // Check discovery again after graph reads. A profile change can
-            // leave every record revision and change token unchanged.
-            if (adopt && !failed && valid && !snapshotOnly)
-            {
-                Guard();
-                var refreshed = await Discover(host, grant, cancel);
-                if (refreshed.Logos != live.Logos) throw Stale();
-                live = refreshed;
-            }
+            var replaced = new List<string>();
             using var tx = db.BeginTransaction();
             Guard();
-            CheckProfile(db, b, live);
+            Check();
             if (!Equals(prior?["version"], link.Stored(db)?["version"]) ||
-                SourceReview.Binding(db, library, plugin, link.Kind, link.Remote) != link.Target)
-            {
-                if (single != null) throw Stale();
+                SourceLinks.Binding(db, library, plugin, link.Kind, link.Remote) != link.Target)
                 continue;
-            }
-            if (db.Rows("SELECT 1 FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind=$kind AND coalesce(record,video)=$target AND remoteId<>$remote", link.Args).Count != 0 ||
-                status == "merged" && SourceReview.Binding(db, library, plugin, link.Kind, Text(published!["currentId"])!) != null)
+            if (db.Rows("SELECT 1 FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind=$kind AND coalesce(record,video)=$target AND remoteId<>$remote", link.Args).Count != 0)
                 valid = false;
-            var local = link.Local(db);
-            if (resolution != null)
-            {
-                if (!valid || !Equals(JsonFields.Integer(resolution["version"], "version"), prior?["version"]) ||
-                    JsonFields.Integer(resolution["localRevision"], "localRevision") != (long)local["revision"]! ||
-                    Required(resolution, "changeToken") != Text(published!["changeToken"]) ||
-                    !SameSnapshot(Parse(prior?["published"]), published)) throw Stale();
-                if (link.State(db, prior, local, published) is "pending" or "otherSource") throw new ApiError(409, "pending", "Wait for the editor's decision.");
-            }
+            var kept = valid && status == "merged" ? SourceLinks.Binding(db, library, plugin, link.Kind, Text(published!["currentId"])!) : null;
+            if (kept != survivor) continue;
+            // Two videos become one only when this source holds both.
+            if (kept != null && kept != link.Target && link.Kind == "videos" &&
+                (PluginMatching.Refusal(db, grant.Plugin, library, link.Target) ?? PluginMatching.Refusal(db, grant.Plugin, library, kept)) != null)
+                valid = false;
+            // A record that changed while its graph was read is reconsidered on the next pass.
+            if (link.Revision(db) != before) continue;
             if (!valid)
                 link.Save(db, status is "missing" or "archived" ? status : "ambiguous", null);
+            else if (kept != null && kept != link.Target)
+            {
+                // The share merged two records the library holds. The local ones merge the same way,
+                // with the viewer data of both. The survivor takes its published record at its own turn.
+                db.Run("""
+                    INSERT OR REPLACE INTO shareRedirects VALUES($lib,$plugin,$kind,$kept,$remote,$next,$at);
+                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind=$kind AND remoteId=$remote;
+                    DELETE FROM shareRecords WHERE library=$lib AND plugin=$plugin AND kind=$kind AND target=$target
+                    """, [.. link.Args, ("kept", kept), ("next", Text(published!["currentId"])), ("at", Scanner.Now)]);
+                if (link.Kind == "videos") VideoLifecycle.Merge(db, link.Target, kept);
+                else replaced.AddRange(Metadata.Merge(db, library, link.Target, kept));
+            }
             else
             {
                 var current = link;
                 if (status == "merged" && Text(published!["currentId"]) != link.Remote)
                 {
                     current = link with { Remote = Text(published!["currentId"])! };
-                    db.Run("INSERT INTO shareRedirects VALUES($lib,$plugin,$kind,$target,$remote,$next,$at)",
+                    db.Run("INSERT OR REPLACE INTO shareRedirects VALUES($lib,$plugin,$kind,$target,$remote,$next,$at)",
                         [.. link.Args, ("next", current.Remote), ("at", Scanner.Now)]);
                     published!["id"] = current.Remote;
                     published["status"] = "published";
                     db.Run("UPDATE sourceLinks SET remoteId=$next WHERE library=$lib AND plugin=$plugin AND kind=$kind AND remoteId=$remote",
                         [.. link.Args, ("next", current.Remote)]);
                 }
-                state = current.State(db, prior, local, published);
-                if (state == "current" && backfill) state = "incoming";
-                if (resolution != null && !adopt)
-                {
-                    current.Finish(db);
-                    current.Save(db, "kept", published);
-                }
-                else if (adopt && (resolution != null || state is "incoming" or "approved"))
+                if (adopt)
                 {
                     tx.Save("apply_record");
                     try
                     {
                         if (failed) throw Dependency();
                         if (!snapshotOnly) graph.Apply(db, published!);
-                        current.Finish(db);
-                        current.Save(db, "current", published, current.Local(db));
+                        current.Save(db, "current", published, current.Revision(db));
                         if (live.Logos && !snapshotOnly) current.LogoApplied(db, published!);
                     }
-                    catch (ApiError e) when (single == null)
+                    catch (ApiError e)
                     {
                         tx.Rollback("apply_record");
                         current.Save(db, e.Code == "dependency" ? "dependency" : "blocked", published);
                         failed = true;
                     }
                 }
-                else if (state == "current") current.Save(db, state, published);
-                else if (prior?["base"] == null && state is "unverified" or "review" && graph.Equivalent(db, local, published!))
-                    current.Save(db, "current", published, local);
-                else current.Save(db, state == "unverified" ? "review" : state, published);
+                else current.Save(db, "current", published, before);
                 reads.Confirm(db, current, received!);
             }
             tx.Commit();
+            foreach (var image in replaced) Artwork.Delete(image);
             if (!failed) graph.Complete();
         }
-        if (single != null) return;
-        var more = page.Count > size;
+        var more = page.Count > PageSize;
+        if (first)
+        {
+            // Fresh links do not move the regular pass or its schedule.
+            db.Run("UPDATE metashare SET attempts=0,error=NULL,checked=$now,rules=$rules WHERE generation=$generation",
+                ("now", Scanner.Now), ("generation", b["generation"]), ("rules", Encode(live.Types)));
+            return more;
+        }
+        var pages = ((long)db.Rows("SELECT count(*) AS n FROM sourceLinks WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", plugin))[0]["n"]! + PageSize - 1) / PageSize;
         db.Run("""
             UPDATE metashare SET cursor=$cursor,attempts=0,error=NULL,checked=$now,due=$due,rules=$rules WHERE generation=$generation
             """, ("cursor", more ? links.Last().Kind + "/" + links.Last().Remote : ""), ("now", Scanner.Now),
-            ("due", Scanner.Now + (more ? 30 : 900)), ("generation", b["generation"]), ("rules", Encode(live.Types)));
+            ("due", Scanner.Now + (more ? 5 : Math.Max(900, (pages + 1) * 86400 / DailyPassRequests))), ("generation", b["generation"]), ("rules", Encode(live.Types)));
+        return false;
     }
 }

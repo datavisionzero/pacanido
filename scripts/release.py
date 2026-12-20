@@ -86,7 +86,7 @@ def sha256(path):
 
 
 def verify_files(folder):
-    expected = {*ARCHIVES.values(), "pacanido-developer-kit.tar.gz", "openapi-v1.json", "editor-v1.json"}
+    expected = {*ARCHIVES.values(), "pacanido-developer-kit.tar.gz", "openapi-v1.json"}
     for pattern in ("org.pacanido.hash-lookup-*.zip", "Pacanido.Plugins.Abstractions.*.nupkg"):
         files = list(folder.glob(pattern))
         require(len(files) == 1, f"Expected exactly one {pattern}")
@@ -100,8 +100,8 @@ def verify_files(folder):
         lines = (folder / manifest).read_text().splitlines()
         require(sorted(lines) == sorted(f"{digests[n]}  {n}" for n in names),
                 f"Incomplete or invalid {manifest}")
-    for name in ("openapi-v1.json", "editor-v1.json"):
-        require(digests[name] == sha256(Path("contracts") / name), f"Contract mismatch: {name}")
+    name = "openapi-v1.json"
+    require(digests[name] == sha256(Path("contracts") / name), f"Contract mismatch: {name}")
     return digests
 
 

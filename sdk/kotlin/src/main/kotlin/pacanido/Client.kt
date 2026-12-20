@@ -2,6 +2,7 @@ package pacanido
 
 import java.io.IOException
 import java.net.URI
+import java.net.URLEncoder
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -12,13 +13,47 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 class ApiError(val status: Int, val code: String, message: String, val field: String?) : RuntimeException(message)
 
-class Client(val base: URI, @Volatile private var token: String? = null) {
-    companion object { const val API_MAJOR = 1 }
+@Serializable
+enum class MatchConfidence {
+    @SerialName("exact") EXACT,
+    @SerialName("probable") PROBABLE
+}
+
+@Serializable
+data class Library(val id: String, val name: String, val profileId: String, val hasShare: Boolean)
+
+@Serializable
+data class Video(val id: String, val title: String, val generated: Boolean, val matchConfidence: MatchConfidence?)
+
+@Serializable
+data class VideoVersion(
+    val id: String, val versionLabel: String?, val positionMs: Long, val directory: String,
+    val generated: Boolean, val matchConfidence: MatchConfidence?
+)
+
+@Serializable
+data class MediaDirectory(
+    val name: String, val path: String, val videoCount: Int, val directVideoCount: Int, val hasSubdirectories: Boolean
+)
+
+@Serializable
+data class DirectoryPage(val path: String, val items: List<MediaDirectory>)
+
+class Client(val base: URI, @Volatile private var token: String? = null) : AutoCloseable {
+    companion object { const val API_MAJOR = 3 }
     private val http = OkHttpClient.Builder().followRedirects(false).build()
+    /** Release the connection pool and dispatcher after all calls have finished. */
+    override fun close() {
+        http.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+    }
+
     fun request(method: String, path: String, body: JsonElement? = null): JsonElement =
         newCall(method, path, body).execute().decode()
 
@@ -87,4 +122,37 @@ class Client(val base: URI, @Volatile private var token: String? = null) {
     suspend fun loginSuspending(username: String, password: String) {
         storeToken(requestSuspending("POST", "/api/login", credentials(username, password)))
     }
+
+    private val reader = Json { ignoreUnknownKeys = true }
+
+    private fun escape(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+    private fun media(library: String) = "/api/media/libraries/" + escape(library)
+    private suspend inline fun <reified T> read(path: String): T =
+        reader.decodeFromJsonElement(requestSuspending("GET", path))
+
+    suspend fun libraries(): List<Library> = read("/api/media/libraries")
+
+    suspend fun directories(library: String, parent: String = ""): DirectoryPage =
+        read(media(library) + "/directories?parent=" + escape(parent))
+
+    suspend fun videos(
+        library: String, search: String? = null, directory: String? = null,
+        includeSubdirectories: Boolean = false, offset: Int = 0, limit: Int = 100
+    ): List<Video> {
+        val path = buildString {
+            append(media(library) + "/videos?offset=$offset&limit=$limit")
+            if (search != null) append("&search=" + escape(search))
+            if (directory != null) append("&directory=" + escape(directory))
+            if (includeSubdirectories) append("&includeSubdirectories=true")
+        }
+        return read(path)
+    }
+
+    suspend fun video(library: String, id: String): Video = read(media(library) + "/videos/" + escape(id))
+
+    suspend fun versions(library: String, video: String): List<VideoVersion> =
+        read(media(library) + "/videos/" + escape(video) + "/versions")
+
+    suspend fun providerVideo(library: String, id: String): Video =
+        read("/api/provider/libraries/" + escape(library) + "/videos/" + escape(id))
 }

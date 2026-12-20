@@ -1,10 +1,11 @@
 plugins {
     kotlin("jvm") version "2.2.21"
+    kotlin("plugin.serialization") version "2.2.21"
     `java-library`
     `maven-publish`
 }
 group = "io.github.datavisionzero"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 repositories { mavenCentral() }
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")

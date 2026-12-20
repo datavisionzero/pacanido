@@ -9,7 +9,7 @@ export const systemRedirects={errors:'processing'};
 
 /** The Processing tab label with the number of failed jobs, if any. */
 export function processingLabel(failed){
-  return failed?<>Processing<span className="suggestion-count"><span aria-hidden="true">{failed}</span><span className="visually-hidden"> · {failed} failed {failed===1?'job':'jobs'}</span></span></>:'Processing';
+  return failed?<>Processing<span className="failure-count"><span aria-hidden="true">{failed}</span><span className="visually-hidden"> · {failed} failed {failed===1?'job':'jobs'}</span></span></>:'Processing';
 }
 
 const available=(ok,yes,no)=>ok?<Badge tone="ok">{yes}</Badge>:<Badge tone="warn">{no}</Badge>;

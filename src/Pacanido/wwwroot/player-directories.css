@@ -32,6 +32,11 @@
 .directory-favorite[aria-pressed=true] { color: var(--accent) }
 .directory-favorite[aria-pressed=true] svg { fill: currentColor }
 .directory-more { display: block; margin: 1.5rem auto }
+.folder-path { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .35rem; overflow-wrap: anywhere }
+.folder-path button { color: var(--accent); padding-inline: .25rem; border: 0 }
+.folder-path span { color: var(--muted) }
+.folder-path strong { padding-inline: .25rem }
+#folders .directory-grid:not(:empty) { margin-bottom: 1.5rem }
 .editor.person-details { padding-top: 0; overflow-wrap: anywhere }
 .person-details .drawer-heading {
   position: sticky; top: 0; z-index: 1; background: var(--surface);

@@ -33,7 +33,7 @@ export function AccessList({lib,state,save}) {
   return <>{['user','provider'].map(kind=>{
     const users=kind==='user', rows=users?state.users:state.providers, grants=users?state.userGrants:state.grants;
     return <Section key={kind} title={users?'Users':'API keys'} hint={users?'Users with read access can browse and play this library. Administrators need a grant as well.':
-        'Scripts and agents with write access create videos and assign discovered files. Connect services and enable plugins under Metadata sources.'}>
+        'API keys can read the catalog and optionally upload generated sprite sheets. Connect services under Metadata sources.'}>
       {rows.length?<div className="access-list">{rows.map(row=>{
         const grant=grants.find(g=>g.id===row.id&&g.library===lib.id);
         return <AccessRow key={row.id} row={row} kind={kind} value={grant?(grant.writable?'write':'read'):'none'} save={save}/>;
@@ -59,9 +59,9 @@ export function Overview({state,lib}) {
   const unreachable=folders.filter(f=>f.lastScan&&!f.reachable&&!f.activeScan);
   const attention=[
     unassigned>0&&['unassigned',<>{plural(unassigned,'discovered file is','discovered files are')} not assigned to a video yet.
-      {!lib.pluginCount&&' The file name plugin creates videos from folder and file names; other sources and API keys add richer metadata.'}</>,
-      [['#catalog/'+lib.id+'/unassigned','Show files without video'],...lib.pluginCount?[]:[[base+'/metadata','Set up metadata sources']]]],
-    lib.unowned>0&&['unowned',<>{plural(lib.unowned,'video has','videos have')} no owner.</>,[[base+'/metadata','Hand them to a source']]],
+      {' '}After processing, unrecognized files get a placeholder.</>,
+      [['#catalog/'+lib.id+'/unassigned','Show files without video']]],
+    lib.unowned>0&&['unowned',<>{plural(lib.unowned,'video has','videos have')} no owner.</>,[[base+'/metadata','Check metadata sources']]],
     unreachable.length>0&&['unreachable',<>{plural(unreachable.length,'media folder is','media folders are')} unavailable: {unreachable.map(f=>shortPath(f.path,state.mediaRoot)).join(', ')}.</>,
       [[base+'/folders','Check folders']]]
   ].filter(Boolean);

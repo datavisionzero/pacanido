@@ -11,7 +11,7 @@ const lists={
       ['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>],
       ['Libraries',(row,state)=>libraryCount(state,state.userGrants,row.id)]],
     menu:[['','Manage account','settings']]},
-  providers:{title:'API keys',name:'Name',add:'Add API key',empty:'No API keys yet. An API key lets a script or agent read and write metadata.',
+  providers:{title:'API keys',name:'Name',add:'Add API key',empty:'No API keys yet. An API key lets a script read the library and optionally upload sprite sheets.',
     columns:[['Status',row=>row.active?<Badge tone="ok">Active</Badge>:<Badge tone="warn">Disabled</Badge>],
       ['Libraries',(row,state)=>libraryCount(state,state.grants,row.id)],
       ['Last used',row=>row.lastUsed?formatDate(row.lastUsed,false):'Never']],

@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Badge} from './actions.jsx';
 
-export const levels={user:[['none','No access'],['read','Read']],provider:[['none','No access'],['read','Read'],['write','Read and write']]};
+export const levels={user:[['none','No access'],['read','Read']],provider:[['none','No access'],['read','Read'],['write','Read and upload sprites']]};
 
 /** One segmented access choice. `row` names what the choice is for; every change is saved immediately. */
 export function AccessRow({row,kind,value,save}){

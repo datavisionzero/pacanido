@@ -2,8 +2,8 @@ import React,{useState} from 'react';
 import {ask} from './actions.jsx';
 
 const modes={
-  off:['Reference only','No file matching. You can still sync collections and select records in the editor.'],
-  remote:['Remote lookup','Sends supported file hashes to the service. Importing a match may also request artwork.'],
+  off:['Reference only','No file matching. You can still sync collections and browse their records.'],
+  remote:['Remote lookup','Sends supported file hashes to the service. Every match is imported, and importing may also request artwork.'],
   index:['Local hash index','Sync the hash index first. Only a unique match sends a video ID to fetch metadata. File hashes stay here. Artwork is skipped.'],
   offline:['Offline copy','Sync Videos and versions first. Matching and import use local data only. Schedules become manual. Explicit sync, verification and live searches still contact the service.']
 };

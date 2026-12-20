@@ -14,6 +14,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           gradle-version: '8.13'
+      - run: docker build -t pacanido:ci .
       - run: gradle -p sdk/kotlin test publish installDist
       # Record the checksum as a step output before third-party code runs in this job; outputs are immutable.
       - id: package
@@ -28,7 +29,7 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh ghcr.io/datavisionzero/pacanido:0.4.4
+          script: PACANIDO_TEST_SCRIPT=tests/android-sdk.py sh tests/docker-playback.sh pacanido:ci
       - name: Verify the package is unchanged
         env:
           SHA256: ${{ steps.package.outputs.sha256 }}

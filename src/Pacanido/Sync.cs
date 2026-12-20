@@ -16,6 +16,23 @@ static class Sync
     // Superseded journal entries older than this are compacted. A client that has been
     // idle for longer receives snapshot_required and starts again from a snapshot.
     public const long RetentionSeconds = 30 * 86400;
+
+    /// <summary>
+    /// The confidence of the matches that built the video <paramref name="v"/>, as SQL: <c>probable</c> when its owner
+    /// applied a probable match to one of its files, <c>exact</c> when all are exact, and NULL for a placeholder or
+    /// a video without a match.
+    /// </summary>
+    public static string VideoConfidence(string v) => $"""
+        (SELECT CASE WHEN sum(m.confidence='probable')>0 THEN 'probable' WHEN count(m.confidence)>0 THEN 'exact' END
+         FROM pluginMatches m JOIN plugins p ON p.id=m.plugin JOIN files mf ON mf.id=m.file
+         WHERE mf.video={v}.id AND m.video=mf.video AND m.state='applied' AND p.provider={v}.owner AND p.id<>'{FileNames.Id}')
+        """;
+
+    /// <summary>The confidence of the match that put the file <paramref name="f"/> into its video, as SQL, or NULL.</summary>
+    public static string FileConfidence(string f) => $"""
+        (SELECT m.confidence FROM pluginMatches m JOIN plugins p ON p.id=m.plugin JOIN videos mv ON mv.id={f}.video
+         WHERE m.file={f}.id AND m.video={f}.video AND m.state='applied' AND p.provider=mv.owner AND p.id<>'{FileNames.Id}')
+        """;
     const string Clock = "CAST(strftime('%s','now') AS INTEGER)";
     public static void Compact(SqliteConnection db)
     {
@@ -30,7 +47,7 @@ static class Sync
             """, ("cutoff", Scanner.Now - RetentionSeconds));
         tx.Commit();
     }
-    public static void Initialize(SqliteConnection db)
+    public static void Initialize(SqliteConnection db, bool resetMedia)
     {
         db.Run("""
             CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT,at INTEGER);
@@ -40,6 +57,14 @@ static class Sync
             CREATE INDEX IF NOT EXISTS changes_history ON changes(library,kind,id,seq);
             CREATE INDEX IF NOT EXISTS changes_id_library ON changes(id,library);
             """);
+        // API 3 has no representation for the old editing flags. Discard these projections,
+        // expire their cursors and let Track rebuild the media snapshot from the current tables.
+        if (resetMedia)
+            db.Run("""
+                INSERT INTO journal(library,horizon) SELECT library,max(seq)+1 FROM changes GROUP BY library
+                ON CONFLICT(library) DO UPDATE SET horizon=max(horizon,excluded.horizon);
+                DELETE FROM changes WHERE kind IN ('files','videos');
+                """);
         void Track(string table, string kind, string library, string data, string? when = null)
         {
             foreach (string op in new[] { "INSERT", "UPDATE", "DELETE" })
@@ -55,26 +80,44 @@ static class Sync
             // Existing rows enter the journal when upgrading a pre-sync installation.
             db.Run($"INSERT INTO changes(library,kind,id,data,at) SELECT {library},{(kind.StartsWith('@') ? kind : "'" + kind + "'")},@.id,{data},{Clock} FROM {table} AS src WHERE NOT EXISTS(SELECT 1 FROM changes WHERE changes.id=src.id AND changes.library={library})".Replace("@.", "src."));
         }
-        Track("videos", "videos", "@.library", """
+        var videoData = """
             json_set(@.data,'$.id',@.id,'$.title',@.title,'$.createdAt',@.createdAt,'$.revision',@.revision,
-            '$.owner',json(OWNER),'$.locked',json(CASE WHEN @.locked THEN 'true' ELSE 'false' END),
+            '$.owner',json(OWNER),'$.generated',json(CASE WHEN GENERATED THEN 'true' ELSE 'false' END),'$.matchConfidence',CONFIDENCE,
             '$.associations',(SELECT json_group_array(json_object('recordId',record,'role',role,'sortOrder',sortOrder)) FROM associations WHERE video=@.id),
             '$.previews',(SELECT json_group_array(json_object('id',id,'width',width,'height',height,'origin',origin)) FROM previews WHERE video=@.id),
             '$.primaryPreviewImageId',(SELECT preview FROM covers WHERE video=@.id))
-            """.Replace("OWNER", Ownership.OwnerJson("@.owner")));
+            """.Replace("OWNER", Ownership.OwnerJson("@.owner")).Replace("GENERATED", FileNames.GeneratedBy("@.owner")).Replace("CONFIDENCE", VideoConfidence("@"));
+        Track("videos", "videos", "@.library", videoData);
         Track("records", "@.kind", "@.library", """
             json_set(CASE WHEN @.kind='studios' THEN json_set(@.data,'$.logoId',(SELECT id FROM logos WHERE studio=@.id))
                 ELSE @.data END,'$.id',@.id,'$.revision',@.revision,'$.portraitId',(SELECT id FROM portraits WHERE person=@.id))
             """);
-        const string fileData = """
+        var fileData = """
             json_object('id',@.id,'folderId',@.folder,'relativePath',@.rel,'videoId',@.video,'versionLabel',@.label,'revision',@.revision,
-            'sizeBytes',@.size,'oshash',@.oshash,'sha256',@.sha256,'analysis',json(@.analysis),
+            'sizeBytes',@.size,'oshash',@.oshash,'sha256',@.sha256,'analysis',json(@.analysis),'matchConfidence',CONFIDENCE,
+            'generated',json(CASE WHEN GENERATED THEN 'true' ELSE 'false' END),
             'fileMissing',json(CASE WHEN @.missing THEN 'true' ELSE 'false' END),
             'folderReachable',json(CASE WHEN (SELECT reachable FROM folders WHERE id=@.folder) THEN 'true' ELSE 'false' END),
             'availability',CASE WHEN NOT (SELECT reachable FROM folders WHERE id=@.folder) THEN 'folderUnavailable' WHEN @.missing THEN 'missing' ELSE 'available' END)
-            """;
+            """.Replace("CONFIDENCE", FileConfidence("@")).Replace("GENERATED", FileNames.GeneratedBy("(SELECT owner FROM videos WHERE id=@.video)"));
         Track("files", "files", "(SELECT library FROM folders WHERE id=@.folder)", fileData,
             "OLD.revision<>NEW.revision OR OLD.missing<>NEW.missing");
+        // A match is recorded after the import wrote the video. Publish the file and its video again, so a
+        // client that only follows the journal sees a placeholder become a probable and then an exact match.
+        foreach (var (op, row, when) in new[]
+        {
+            ("INSERT", "NEW", "NEW.state='applied'"), ("DELETE", "OLD", "OLD.state='applied'"),
+            ("UPDATE", "NEW", "(OLD.state='applied' OR NEW.state='applied') AND (OLD.state<>NEW.state OR OLD.confidence IS NOT NEW.confidence OR OLD.video IS NOT NEW.video)")
+        })
+            db.Run($"""
+                DROP TRIGGER IF EXISTS sync_match_{op};
+                CREATE TRIGGER sync_match_{op} AFTER {op} ON pluginMatches WHEN {when} BEGIN
+                    INSERT INTO changes(library,kind,id,data,at) SELECT d.library,'files',f.id,{fileData.Replace("@.", "f.")},{Clock}
+                    FROM files f JOIN folders d ON d.id=f.folder WHERE f.id={row}.file;
+                    INSERT INTO changes(library,kind,id,data,at) SELECT v.library,'videos',v.id,{videoData.Replace("@.", "v.")},{Clock}
+                    FROM videos v WHERE v.id=(SELECT video FROM files WHERE id={row}.file);
+                END
+                """);
         // Publish the current state once on upgrade. Historical cursors stay immutable,
         // and existing incremental clients receive the newly independent state fields.
         db.Run("""
@@ -93,10 +136,6 @@ static class Sync
             DROP TRIGGER IF EXISTS sync_folder_state;
             CREATE TRIGGER sync_folder_state AFTER UPDATE OF reachable ON folders WHEN NEW.reachable<>OLD.reachable
             BEGIN
-                -- Only this trigger's own revision increments are safe to credit to a reserved file.
-                -- Never copy the live revision, which could also include someone else's assignment.
-                UPDATE editorItems SET fileRevision=fileRevision+1 WHERE due IS NOT NULL AND file IN
-                    (SELECT file FROM editorPaths WHERE folder=NEW.id AND file IS NOT NULL);
                 UPDATE files SET revision=revision+1 WHERE folder=NEW.id;
             END;
             """);
@@ -146,16 +185,14 @@ static class Sync
     }
     public static void Map(WebApplication app, Database store)
     {
-        foreach (var audience in new[] { "provider", "media", "admin" })
+        foreach (var provider in new[] { true, false })
         {
-            bool provider = audience == "provider";
-            var root = audience == "admin" ? "/admin/libraries/{library}" : provider ? "/api/provider/libraries/{library}" : "/api/media/libraries/{library}";
+            var root = provider ? "/api/provider/libraries/{library}" : "/api/media/libraries/{library}";
             app.MapGet(root + "/snapshot", (HttpContext ctx, string library, long? cursor, int? offset, int? limit, bool? assigned, string? hash, string? view, string? after) =>
             {
                 using var db = store.Open();
                 // Authorized first: the access check can write (lastUsed), which must not turn the snapshot read into a write.
-                if (audience == "admin") AdminCatalog.Authorize(ctx, db, library);
-                else Access.Library(ctx, db, library, provider);
+                Access.Library(ctx, db, library, provider);
                 using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);
@@ -197,8 +234,7 @@ static class Sync
             app.MapGet(root + "/changes", (HttpContext ctx, string library, long cursor, int? limit, bool? assigned, string? hash, string? view) =>
             {
                 using var db = store.Open();
-                if (audience == "admin") AdminCatalog.Authorize(ctx, db, library);
-                else Access.Library(ctx, db, library, provider);
+                Access.Library(ctx, db, library, provider);
                 using var tx = db.BeginTransaction(deferred: true);
                 var compact = Compact(view, provider);
                 var head = Head(db, library, cursor, hash);

@@ -9,16 +9,24 @@ if(args is ["provider"])
     var root="/api/provider/libraries/"+lib;
     var files=await client.RequestAsync(HttpMethod.Get,root+"/files?oshash="+Uri.EscapeDataString(Env("OSHASH")));
     var file=files!.AsArray().Single()!;
-    await client.RequestAsync(HttpMethod.Post,root+"/videos",new {title="SDK sample",files=new[]{new {id=(string)file["id"],revision=(int)file["revision"]}}});
+    var id = file["videoId"]?.GetValue<string>() ?? throw new InvalidDataException("Expected an assigned file.");
+    var video = await client.ProviderVideoAsync(lib, id);
+    if (video.Generated || video.MatchConfidence != MatchConfidence.Exact) throw new InvalidDataException("Expected an exact match.");
 }
 else
 {
     var client=new PacanidoClient(http);
     await client.LoginAsync(Env("USERNAME"),Env("PASSWORD"));
     var root="/api/media/libraries/"+lib;
-    var videos=await client.RequestAsync(HttpMethod.Get,root+"/videos?search=SDK%20sample");
-    var versions=await client.RequestAsync(HttpMethod.Get,root+"/videos/"+videos![0]!["id"]+"/versions");
-    var play=await client.RequestAsync(HttpMethod.Post,root+"/files/"+versions![0]!["id"]+"/play");
+    if ((await client.LibrariesAsync()).Single(l => l.Id == lib).HasShare) throw new InvalidDataException("Unexpected share.");
+    var page = await client.DirectoriesAsync(lib);
+    var video = (await client.VideosAsync(lib, search: "Signal study", directory: page.Path, includeSubdirectories: true)).Single();
+    var details = await client.VideoAsync(lib, video.Id);
+    var version = (await client.VersionsAsync(lib, video.Id)).First();
+    if (video != details || video.Generated || version.Generated || version.Directory != page.Path
+        || video.MatchConfidence != MatchConfidence.Exact || version.MatchConfidence != MatchConfidence.Exact)
+        throw new InvalidDataException("Expected matched versions at the top level.");
+    var play=await client.RequestAsync(HttpMethod.Post,root+"/files/"+version.Id+"/play");
     using var request=new HttpRequestMessage(HttpMethod.Get,(string)play!["url"]);
     request.Headers.Range=new RangeHeaderValue(0,255);
     using var response=await http.SendAsync(request);

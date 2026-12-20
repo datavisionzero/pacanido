@@ -61,6 +61,11 @@ with sync_playwright() as playwright:
         current(name)
     expect(page.get_by_text("Library ID")).to_be_visible()
     expect(button("Delete library…")).to_be_visible()
+    # A new library is bound to no share; a binding needs a connected API source first.
+    share = page.locator("section.group").filter(has=page.get_by_role("heading", name="Metashare", exact=True))
+    expect(share).to_contain_text("Not bound")
+    expect(share.get_by_role("button", name="Preview binding", exact=True)).to_be_disabled()
+    expect(share.get_by_role("button", name="Remove binding…", exact=True)).to_have_count(0)
     expect(page.locator("select[name=profile]")).to_have_count(0)
     # The former tabs lead to the tabs that took them over.
     for old, new in [("plugins", "metadata"), ("scan", "folders")]:
@@ -68,28 +73,26 @@ with sync_playwright() as playwright:
         expect(page).to_have_url(library + "/" + new)
     current("Folders & scan")
 
-    # The library's metadata: profile and sources. The file name plugin is enabled through its drawer.
+    # The library's metadata: profile and sources. The file name plugin is part of every library and always last.
     link("Metadata").click()
     expect(page.locator("select[name=profile]")).to_have_value("org.pacanido.standard")
-    expect(page.get_by_text("No source is enabled.")).to_be_visible()
     expect(page.locator("select[name=template]")).to_have_count(0)
     expect(page.get_by_role("heading", name="Videos without an owner")).to_have_count(0)
-    button("Enable Folder and file names…").click()
-    configure = page.get_by_role("dialog", name="Enable Folder and file names")
-    configure.locator("select[name=template]").select_option("custom")
-    expect(configure.locator("input[name=pattern]")).to_have_value("{studio}/**/{title}")
-    configure.locator("select[name=template]").select_option("studioTitle")
-    with page.expect_response(lambda r: r.url.endswith("/preview") and r.status == 200):
-        button("Preview").click()
-    button("Enable with these settings").click()
-    expect(configure).to_have_count(0)
-    expect(page.get_by_role("status")).to_contain_text("File name plugin enabled")
     expect(page.locator(".priority-list")).to_contain_text("1. Folder and file names")
     expect(page.locator(".priority-list")).to_contain_text("Built in · always last")
+    expect(button("Disable Folder and file names")).to_have_count(0)
     button("Configure Folder and file names").click()
     configure = page.get_by_role("dialog", name="Configure Folder and file names")
-    expect(configure.locator("select[name=template]")).to_have_value("studioTitle")
-    expect(configure.get_by_role("button", name="Save settings")).to_be_visible()
+    configure.locator("select[name=template]").select_option("custom")
+    expect(configure.locator("input[name=pattern]")).to_have_value("**/{date} {title}")
+    configure.locator("select[name=template]").select_option("folderTitle")
+    with page.expect_response(lambda r: r.url.endswith("/preview") and r.status == 200):
+        button("Preview").click()
+    with page.expect_response(lambda r: r.url.endswith("/settings") and r.request.method == "PUT" and r.status == 204):
+        configure.get_by_role("button", name="Save settings").click()
+    expect(configure).to_have_count(0)
+    button("Configure Folder and file names").click()
+    expect(configure.locator("select[name=template]")).to_have_value("folderTitle")
     page.keyboard.press("Escape")
     expect(configure).to_have_count(0)
 
@@ -220,7 +223,7 @@ with sync_playwright() as playwright:
     key_page = page.url
     page.goto(key_page + "/keys")
     page.wait_for_url(key_page)
-    page.get_by_role("group", name="UI pilot").get_by_role("radio", name="Read and write", exact=True).check()
+    page.get_by_role("group", name="UI pilot").get_by_role("radio", name="Read and upload sprites", exact=True).check()
     expect(page.get_by_role("status")).to_contain_text("Access updated")
     key_id = key_page.split("#providers/")[1]
     assert any(g["id"] == key_id and g["library"] == pilot_id and g["writable"]
@@ -254,12 +257,12 @@ with sync_playwright() as playwright:
     # Access changes save immediately per account.
     page.goto(library)
     link("Access").click()
-    for name, permission in [("visitor", "Read"), ("UI catalog", "Read and write")]:
+    for name, permission in [("visitor", "Read"), ("UI catalog", "Read and upload sprites")]:
         with page.expect_response(lambda r: "/grants/" in r.url and r.status == 204):
             page.get_by_role("group", name=name).get_by_label(permission, exact=True).check()
     expect(page.get_by_role("status")).to_contain_text("Access updated")
     page.reload()
-    expect(page.get_by_role("group", name="UI catalog").get_by_label("Read and write", exact=True)).to_be_checked()
+    expect(page.get_by_role("group", name="UI catalog").get_by_label("Read and upload sprites", exact=True)).to_be_checked()
     expect(page.get_by_role("group", name="visitor").get_by_label("Read", exact=True)).to_be_checked()
     page.set_viewport_size({"width": 375, "height": 812})
     assert no_page_scroll()
@@ -270,7 +273,8 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("heading", name="Metadata sources", exact=True)).to_be_visible()
     filenames = page.locator(".source-list > li").filter(has_text="Folder and file names")
     expect(filenames).to_contain_text("Built in")
-    expect(filenames).to_contain_text("Used by UI pilot")
+    expect(filenames).to_contain_text("Used by")
+    expect(filenames).to_contain_text("UI pilot")
     expect(page.get_by_role("navigation", name="Metadata sources sections")).to_have_count(0)
     expect(page.get_by_label("API endpoint")).to_have_count(0)
     expect(page.get_by_label("Plugin package")).to_have_count(0)
@@ -314,20 +318,21 @@ with sync_playwright() as playwright:
     filenames.get_by_role("link", name="Manage").click()
     expect(page.get_by_role("heading", name="Folder and file names")).to_be_visible()
     tabs = page.get_by_role("navigation", name="Folder and file names sections")
-    expect(tabs.get_by_role("link")).to_have_text(["Overview", "Libraries", "Settings"])
+    expect(tabs.get_by_role("link")).to_have_text(["Overview", "Libraries"])
     expect(tabs.get_by_role("link", name="Overview")).to_have_attribute("aria-current", "page")
-    expect(page.locator(".source-stats")).to_contain_text("To confirm")
+    # What the source answered for the files it was asked about; nothing waits for a decision.
+    expect(page.locator(".source-stats dt")).to_have_text(["Imported", "Without match", "Outranked", "Failed"])
     expect(page).to_have_title(re.compile("^Overview · Metadata source"))
     assert no_page_scroll()
     tabs.get_by_role("link", name="Libraries").click()
     expect(page).to_have_url(re.compile(r"#plugins/org\.pacanido\.filenames/libraries$"))
     expect(page.get_by_label("Enabled in UI pilot")).to_be_checked()
+    expect(page.get_by_label("Enabled in UI pilot")).to_be_disabled()
     expect(page.locator(".source-library").filter(has_text="UI pilot").get_by_role("link", name="Library sources")).to_have_attribute("href", re.compile("#libraries/.+/metadata$"))
-    tabs.get_by_role("link", name="Settings").click()
-    expect(button("Save settings")).to_be_visible()
-    expect(button("Update from file")).to_have_count(0)
-    page.goto(base + "/#plugins/org.pacanido.filenames/browse")
-    expect(page).to_have_url(re.compile(r"#plugins/org\.pacanido\.filenames$"))
+    # The file name plugin has no settings of its own: its templates belong to each library.
+    for former in ["settings", "browse"]:
+        page.goto(base + "/#plugins/org.pacanido.filenames/" + former)
+        expect(page).to_have_url(re.compile(r"#plugins/org\.pacanido\.filenames$"))
     page.goto(base + "/#plugins/org.pacanido.filenames/unknown")
     expect(page.get_by_role("heading", name="Page not found")).to_be_visible()
     # Former sections of this area lead to their new places.
@@ -337,8 +342,6 @@ with sync_playwright() as playwright:
     expect(page).to_have_url(re.compile(r"#plugins$"))
     page.goto(base + "/#plugins/profiles")
     expect(page).to_have_url(re.compile(r"#system/profiles$"))
-    page.goto(base + "/#plugins/suggestions")
-    expect(page).to_have_url(re.compile(r"#catalog/[^/]+/suggestions$"))
 
     # Check only on request, then stage the exact version shown in the list.
     overview = page.request.get(base + "/admin/plugins").json()
@@ -391,31 +394,6 @@ with sync_playwright() as playwright:
     page.unroute("**/admin/plugins/catalog")
     link("Metadata sources").click()
     expect(page.get_by_role("heading", name="Metadata sources", exact=True)).to_be_visible()
-
-    # Suggestions are a list of the catalog, per library, with the open count beside the navigation item.
-    pilot = page.request.get(base + "/admin/status").json()["libraries"][0]
-    suggestion = dict(plugin="org.example.lookup", pluginName="Lookup", file="f1", fileName="clip.mp4", library=pilot["id"],
-                      libraryName=pilot["name"], title="Suggested title", description=None, people=[], studios=["Studio"],
-                      matchGeneration="g1", confidence="probable", note=None, error=None, video=None, videoTitle=None)
-    open_suggestions = [suggestion]
-    page.route("**/admin/plugins/suggestions", lambda route: route.fulfill(json=open_suggestions))
-    def decide(route):
-        assert route.request.post_data_json == {"accept": False, "matchGeneration": "g1"}
-        open_suggestions.clear()
-        route.fulfill(status=204)
-    page.route("**/admin/plugins/suggestions/org.example.lookup/f1", decide, times=1)
-    page.set_viewport_size({"width": 1280, "height": 800})
-    page.goto(base + "/#catalog/" + pilot["id"] + "/suggestions")
-    catalog_nav = page.get_by_role("navigation", name="Catalog lists")
-    expect(catalog_nav.get_by_role("link", name="Suggestions")).to_have_attribute("aria-current", "page")
-    expect(catalog_nav.locator(".suggestion-count")).to_have_text("1")
-    expect(page.locator(".catalog-suggestions")).to_contain_text("Suggested title")
-    button("Dismiss").click()
-    expect(page.get_by_role("status").filter(has_text="Suggestion dismissed")).to_be_visible()
-    expect(page.get_by_text("Matches that need a decision appear here", exact=False)).to_be_visible()
-    expect(catalog_nav.locator(".suggestion-count")).to_have_count(0)
-    page.unroute("**/admin/plugins/suggestions")
-    page.set_viewport_size({"width": 375, "height": 812})
 
     # Profiles are a section of System; adding one happens in a drawer.
     page.goto(base + "/#system/profiles")

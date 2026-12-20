@@ -12,6 +12,40 @@ static class Browse
         WHERE i.user=$user AND f.video=v.id GROUP BY i.session HAVING sum(i.endMs-i.startMs)>10000))
         """;
 
+    /// <summary>Whether the video <c>v</c> has a file that is present, as SQL.</summary>
+    internal const string Listed = "EXISTS(SELECT 1 FROM files lf WHERE lf.video=v.id AND NOT lf.missing)";
+
+    /// <summary>
+    /// The directories directly below <paramref name="parent"/> that hold videos, with the number of videos in
+    /// each directory and below it. A directory is a grouping of files. It has no record.
+    /// </summary>
+    public static object Directories(SqliteConnection db, string library, string? parent)
+    {
+        var root = (parent ?? "").Replace('\\', '/').Trim('/');
+        var prefix = root == "" ? "" : root + "/";
+        var children = new SortedDictionary<string, (HashSet<string> All, HashSet<string> Direct, bool Nested)>(StringComparer.Ordinal);
+        foreach (var row in db.Rows("""
+            SELECT DISTINCT directory(f.rel) AS path,f.video FROM files f JOIN folders d ON d.id=f.folder
+            WHERE d.library=$lib AND NOT d.removed AND NOT f.missing AND f.video IS NOT NULL
+            """, ("lib", library)))
+        {
+            var path = (string)row["path"]!;
+            if (!path.StartsWith(prefix, StringComparison.Ordinal) || path.Length == prefix.Length) continue;
+            var rest = path[prefix.Length..];
+            var cut = rest.IndexOf('/');
+            var name = cut < 0 ? rest : rest[..cut];
+            if (!children.TryGetValue(name, out var entry)) entry = ([], [], false);
+            entry.All.Add((string)row["video"]!);
+            if (cut < 0) entry.Direct.Add((string)row["video"]!);
+            children[name] = (entry.All, entry.Direct, entry.Nested || cut >= 0);
+        }
+        return new
+        {
+            path = root,
+            items = children.Select(c => new { path = prefix + c.Key, name = c.Key, videoCount = c.Value.All.Count, directVideoCount = c.Value.Direct.Count, hasSubdirectories = c.Value.Nested })
+        };
+    }
+
     internal static readonly string[] RecordKinds = ["studios", "genres", "categories", "tags"];
     internal static readonly string[] VideoFields = ["publishedOn", "recordedOn",
         .. Enumerable.Range(1, 5).SelectMany(i => new[] { $"customString{i}", $"customInteger{i}", $"customBoolean{i}" })];
@@ -32,7 +66,8 @@ static class Browse
     {
         var query = ctx.Request.Query;
         var args = new List<(string, object?)> { ("library", library), ("user", user) };
-        var clauses = new List<string> { "v.library=$library" };
+        // A video without a present file stays in the catalog with its viewer data and is not listed.
+        var clauses = new List<string> { "v.library=$library", Listed };
         string Parameter(object? value)
         {
             string name = "p" + args.Count; args.Add((name, value)); return "$" + name;
@@ -44,6 +79,10 @@ static class Browse
         }
         Filter("search", p => $"(instr(lower(v.title),lower({p}))>0 OR EXISTS(SELECT 1 FROM videosAliases WHERE target=v.id AND instr(lower(name),lower({p}))>0))");
         Filter("sourceId", p => "json_extract(v.data,'$.sourceId')=" + p);
+        // The directory of a file below its library folder. The empty value names the top level.
+        var below = query["includeSubdirectories"] == "true";
+        Filter("directory", p => "EXISTS(SELECT 1 FROM files df JOIN folders dd ON dd.id=df.folder WHERE df.video=v.id AND NOT df.missing AND NOT dd.removed AND (directory(df.rel)=" + p +
+            (below ? " OR " + p + "='' OR substr(directory(df.rel),1,length(" + p + ")+1)=" + p + "||'/'" : "") + "))");
         foreach (var (filter, kind) in new[] { ("studioId", "studios"), ("genreId", "genres"), ("categoryId", "categories"), ("tagId", "tags") })
             Filter(filter, p => "EXISTS(SELECT 1 FROM associations a JOIN records r ON r.id=a.record WHERE a.video=v.id AND r.kind='" + kind + "' AND (a.record=" + p +
                 (kind == "categories" && query["includeSubcategories"] == "true" ? " OR json_extract(r.data,'$.parentId')=" + p : "") + "))");
@@ -98,6 +137,8 @@ static class Browse
             ("lastPlayback", "(SELECT max(actionAt) FROM files f CROSS JOIN progress p ON f.id=p.file WHERE p.user=$user AND f.video=v.id)"),
             ("playCount", VideoPlayCount),
             ("releaseYear", "CAST(substr(json_extract(v.data,'$.publishedOn'),1,4) AS INTEGER)"),
+            ("generated", FileNames.Generated),
+            ("matchConfidence", Sync.VideoConfidence("v")),
             ("metadata", "v.data"),
             ("related", RelatedRecords)
         ];
@@ -112,6 +153,7 @@ static class Browse
         var rows = db.Rows(sql, args.ToArray());
         foreach (var row in rows)
         {
+            row["generated"] = row["generated"] is not 0L;
             row.Remove("metadata", out var metadata);
             using var fields = JsonDocument.Parse((string)metadata!);
             if (fields.RootElement.TryGetProperty("alternativeTitles", out var aliases)) row["alternativeTitles"] = aliases.Clone();

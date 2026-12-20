@@ -3,7 +3,7 @@
 ## Choose a metadata interface
 
 - **Offer your catalog to pacanido.** Implement the [Metadata Source API v1 draft](metadata-source-v1.md). pacanido calls your service and uses a key you issue if you require authentication. Start with the [Python example](../examples/metadata-source/README.md) or the [source OpenAPI document](metadata-source-v1.json).
-- **Read or edit a pacanido library from your application.** Follow the [provider workflow](#provider-workflow) below. A pacanido administrator issues your provider key and grants library access.
+- **Read a pacanido library.** Follow the [provider workflow](#provider-workflow). The administrator grants a named API key access to individual libraries. For personal feedback and playback, use a viewer session.
 - **Run code inside pacanido.** Use the [.NET plugin API](../PLUGINS.md#writing-a-plugin) for custom matching, hash algorithms or scheduled tasks.
 
 The [pacanido server OpenAPI document](openapi-v1.json) lists HTTP operations and security schemes for the provider and media clients below. A provider key and a signed-in user session are separate Bearer credentials. The libraries supplied in these paths are stable UUIDs. Server-side paths and the provider keys of other applications are administration data.
@@ -40,24 +40,16 @@ The QR code contains the JSON text `{"pacanido":"pair-v1","server":"…","code":
 
 ## Provider workflow
 
-Scripts and agents authenticate with a named API key that the administrator issues under API keys in the admin console, together with its library grants. Start with `GET /api/provider/libraries` using that key. The response is an array of `{"id":"LIBRARY_UUID","name":"Signals","writable":true}` objects, limited to this provider's grants. A valid key without grants returns `200 []`; a missing, invalid or revoked key returns `401`. A user session cannot authenticate as a provider. Read-only grants have `writable:false` and permit discovery, inventory, scan status and record lookup; write operations still require a writable grant.
+Use an administrator-issued key as a Bearer credential. `GET /api/provider/libraries` returns the granted libraries as objects such as `{"id":"LIBRARY_UUID","name":"Signals","writable":false}`. A valid key without grants receives `200 []`. A missing, revoked or invalid key receives `401`. A user session cannot authenticate as a provider.
 
-1. Read the library's profile with `GET /api/provider/libraries/{library}/profile`: `profileId`, `name`, `revision`, `publisherRevision` (the profile publisher's number, or null) and the `definition` with `labels`, `externalIds` and `codes`, for example `"codes":{"people.orientationId":{"2":{"meaning":"Production","deprecated":false}}}`. Every library has a profile; new libraries use `org.pacanido.standard`. Profiles are managed only in the admin console (built in, bundled with a plugin, uploaded or downloaded from a URL), and the administrator selects one per library. A library changes its profile only while no record uses custom fields, coded fields or external IDs. Writes no longer name a profile: a body with `providerProfileId` returns `400 invalid_field`.
-2. List files using `GET /api/provider/libraries/{library}/files`. Select candidates with `assigned=false`, `readyHash=oshash`, `oshash=VALUE` or `sha256=VALUE`. `availability` distinguishes available, missing and folderUnavailable. The optional `missingSince` filter accepts Unix seconds. Use each file's revision when associating it with a video.
-3. Create videos with `POST /api/provider/libraries/{library}/videos`. The object accepts shared descriptive fields, an optional `locked` flag and an optional `files` array of objects containing `id`, `revision` and `versionLabel`. An `Idempotency-Key` header identifies a single intended creation for 24 hours.
-4. Use the `records/{kind}` endpoints for people, studios, sources, genres, tags and categories. Required names are trimmed. The custom field families are numbered from one, for example `customString1`, `customBoolean5` and `customInteger15` on a person. PATCH replaces supplied fields and clears optional fields explicitly set to null. GET returns an ETag. Pass it through unchanged as `If-Match` for conditional edits and deletion.
-5. The video associations route links records by ID. Person credits require `role=Actor` or `role=Director`. A video preview or portrait upload takes the raw JPEG, PNG or static WebP bytes with Content-Length. Use staged uploads when artwork must be committed with an entire import.
+1. Read `/api/provider/libraries/{library}/profile` for the installed profile, field labels, external ID definitions and codes. `revision` is local to this installation. `publisherRevision` is the publisher's number when available.
+2. Read `files` with filters such as `assigned=false`, `readyHash=oshash`, `oshash=VALUE` or `sha256=VALUE`. Placeholders count as assigned. Use `scan-status` to track the scanner. Files below 131,072 bytes have no OSHash.
+3. Use `snapshot` for the inventory. Read `videos/{id}` and `records/{kind}` to inspect metadata. Download a [portable sidecar](#synchronization-and-portability) and its artwork when needed.
+4. An optional `writable:true` grant allows **generated sprite uploads only**. POST each image to `sprite-pages` and the sheet to `files/{id}/sprites`. The provider API has no metadata creation, editing, import, merge, file assignment or deletion routes.
 
-### Video ownership and locks
+### Ownership and identity
 
-Every video belongs to exactly one plugin or API key: the one that created it or last took it over. `GET …/videos/{id}` reports `owner` as `{"kind":"plugin"|"key","id":"…","name":"…"}` (null without owner) and `locked`.
-
-- Only the owner changes a video, its versions, links, cover and previews. Another key receives `403 not_owner`.
-- A takeover moves the whole video, with all its versions, to the caller. `PATCH …/videos/{id}` with `"takeover":true` keeps the current metadata and applies the patch; `{"takeover":true}` alone only claims it. An import plan with `"takeover":true` replaces the video's metadata with the document: fields, links, cover and uploaded previews. `"replace":true` does the same for an own video.
-- A locked video keeps manual corrections. Requests that change it must state the lock: `locked:true` keeps it, `locked:false` removes it; otherwise they return `409 video_locked`. Body-less writes (DELETE, associations, preview uploads) take `?locked=true|false`. The administrator locks and unlocks videos in the console at any time.
-- Plugins follow the priority the administrator sets per library. A plugin takes over unlocked videos without owner and videos of plugins below it; videos of higher plugins, of API keys and locked videos wait as suggestions for the administrator. The built-in file name plugin `org.pacanido.filenames` is always last and only names files no other plugin recognized.
-- A disabled API key and a removed plugin leave their videos without owner; the metadata stays.
-
+An owner identifies the metadata source or plugin whose match supplied a video. A source may replace the file name placeholder, take an unowned video or replace a lower-priority source. An outranked result is eligible again when the order changes. Titles and names are display fields. People and studios require a source link or a unique external ID for reuse. Report a wrong match to its source. A completed index update can move a file to another video or return it to a placeholder.
 ### Scan status and file state
 
 `GET /api/provider/libraries/{library}/scan-status` returns aggregate status without file names, folder names or server paths:
@@ -79,19 +71,23 @@ Timestamps are Unix seconds. `lastScan` is the latest attempt across active fold
 
 `available`, `missing` and `folderUnavailable` partition the file inventory: missing files count as missing even when their folder is offline. `readyOsHash` and `withoutOsHash` partition all files, including missing and offline entries. `availableWithOsHash` counts currently available files with a completed OSHash. Folder counts exclude removed folder roots; file counts include retained inventory entries.
 
-To remove a missing file entry, GET `/api/provider/libraries/{library}/files/{id}/removal`. Review `hasPlaybackData` and `missingSince`, then send DELETE to that URL with the returned ETag in `If-Match`. For an assigned version the key must own the video. A locked video requires `?locked=true` to keep the lock or `?locked=false` to unlock it. A returning file or an unavailable share blocks removal. Removal deletes the version's history and advances the video's revision. The video, its ratings and the media on disk survive.
-
-Provider file lists and newly journaled sync file records expose independent Boolean `fileMissing` and `folderReachable` fields. Existing `availability` precedence stays compatible: an offline folder still yields `folderUnavailable`, even for a missing file. Use `fileMissing` to exclude obsolete file versions from new imports; retain known hashes for an offline folder whose file is not missing. The flags describe the latest known scan state, not a live filesystem probe.
+Provider file lists and file entries in synchronization responses expose independent `fileMissing` and `folderReachable` flags. An offline folder yields `availability: "folderUnavailable"` even for a missing file. The flags describe the latest known scan. The administrator can preview and clean up missing files and videos without a file from the console.
 
 ### Exact external IDs
 
-Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `externalId2=VALUE` for people, studios and categories. For example, when the selected profile maps `people.externalId1` to PRDB, query `records/people?externalId1=001234` to find the same person after a name change. Matching is exact and case-sensitive, preserves leading zeros and whitespace, and treats `null` as a literal string. URL-encode values. Repeated values within a slot are alternatives; different slots and other filters are combined with AND. IDs are at most 36 characters, as on writes. Unsupported slots or record types return `400`. External IDs are not unique constraints; the paginated response can contain multiple matches.
+Both provider and media `records/{kind}` lists accept `externalId1=VALUE` and `externalId2=VALUE` for people, studios and categories. For example, when the selected profile maps `people.externalId1` to PRDB, query `records/people?externalId1=001234` to find the same person after a name change. Matching is exact and case-sensitive, preserves leading zeros and whitespace, and treats `null` as a literal string. URL-encode values. Repeated values within a slot are alternatives; different slots and other filters are combined with AND. IDs are at most 36 characters. Unsupported slots or record types return `400`. External IDs are not unique constraints; the paginated response can contain multiple matches.
 
 ## Alternative titles and names
 
-Video documents support `"alternativeTitles":["Port","Hafen"]`. People and studios support `"alternativeNames":["Daybreak","Aube"]`. These optional fields use ordered lists of up to 50 nonempty strings. See the [validation and replacement rules](editor-catalog.md#catalogaliases). They work in provider writes, sidecars, snapshots and changes. Omission preserves existing lists on imports, including video replacement and takeover. Send [] or null to clear a list. A conflicting primary rename fails validation. Search does not establish identity. Verify IDs before choosing bindings.
+Video documents can include `"alternativeTitles":["Port","Hafen"]`. People and studios can include `"alternativeNames":["Daybreak","Aube"]`. The lists contain up to 50 nonempty strings in display order. They are available in sidecars, snapshots and changes. Search matches both the primary value and alternatives.
 
 ## Browsing and playback
+
+A signed-in viewer can list granted libraries with `GET /api/media/libraries`. Each library includes `hasShare`. Clients can open the folder view by default when this is false and offer both folders and catalog for every library.
+
+`GET /api/media/libraries/{library}/directories?parent=Films` returns `path` and the direct child `items`. Each has `path`, `name`, `videoCount` for its whole subtree, `directVideoCount` for that directory alone and `hasSubdirectories`. Omit `parent` for the root. Paths use forward slashes relative to a library folder. Equal relative paths share one group. Each count includes a video once, even when it has multiple file versions. Directories have no record IDs. Filter `videos` with `directory=Films` or `directory=Films&includeSubdirectories=true`. Use `directory=` for videos directly in the root. URL-encode path values.
+
+Video lists, detail documents, file versions and full synchronization entries carry `generated` and `matchConfidence`. A generated placeholder has `generated: true` and null confidence. A match can be `exact` or `probable`. A video remains probable while any version matched by its owner is probable. Null means no confidence was supplied by a current match. A match can change confidence without changing the title. Preserve that update when applying the journal. Keep the video ID and version IDs separate.
 
 Use `GET /api/media/libraries/{library}/videos?search=Hafen` for primary and alternative titles. Use `records/people?search=Aube` or `records/studios?search=Aube` under the same prefix for names. Each matching ID occurs once before pagination. Lists and detail documents retain the primary value and include stored alternatives. Absent arrays mean empty.
 
@@ -127,10 +123,6 @@ For a compact provider inventory, use `snapshot?view=hashes` and continue with `
 
 The server compacts the change journal: of entries older than 30 days it keeps only the latest state of each item that still exists. A cursor older than that returns `409 snapshot_required`; start again from a snapshot. Once compaction has run, this also applies to `changes?cursor=0`: begin with a snapshot instead of replaying the journal from the start. Clients that synchronize at least once within 30 days are not affected.
 
-After upgrading to rc.4, begin compact synchronization with a fresh snapshot. The upgrade appends current file states with both flags without rewriting historical journal entries or changing file revisions. Historical snapshots remain frozen; compact requests for older entries without the separate flags return `409 snapshot_required`. Full responses default to the previous representation and may contain historical records without the new flags.
+Start with a fresh snapshot when adopting server API 3.0.0. Compact hash inventories keep only the fields listed above. Use full synchronization for match markers.
 
-A portable sidecar contains shared catalog data and file references. It excludes credentials, private feedback, playlists and playback positions. The schema and sample sidecar can be used for local validation. A provider can download each exported artwork file using the asset ID in its filename.
-
-An import plan contains `document`, `bindings` keyed by document-local record ID, `versions` keyed by document version index, and `assets` keyed by relative artwork path. A binding identifies a destination ID, its observed revision, and the action reuse or update. Unbound records are created. Each version binding requires the destination MediaFile ID and revision. Assets refer to staged uploads owned by the importing provider in this library. Pass `validateOnly=true` for preflight. The command-line tools expose unresolved files and assets and support explicit `--accept-missing`.
-
-The examples directory includes single-video import, export and resumable collection import. Keep the collection state outside read-only media. Preserve a cached plan to retry an interrupted commit with the original idempotency key. Supply explicit bindings for people and studios with matching names.
+The [sidecar schema](sidecar-v1.schema.json) covers shared metadata and file references. Exports exclude credentials, private feedback, playlists and playback positions. A provider can download each artwork file using the asset ID in its filename. See [export-sidecar.py](../examples/export-sidecar.py). To supply metadata, implement a [Metadata Source service](metadata-source-v1.md) or an [in-process matcher](../PLUGINS.md#writing-a-plugin).

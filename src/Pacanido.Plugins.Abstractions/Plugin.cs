@@ -11,7 +11,7 @@ namespace Pacanido.Plugins;
 public static class PluginApi
 {
     /// <summary>The major version that the server implements.</summary>
-    public const int Major = 1;
+    public const int Major = 2;
 }
 
 /// <summary>
@@ -51,14 +51,15 @@ public interface IPluginContext
     /// <summary>A logger in the server log, named after the plugin.</summary>
     ILogger Logger { get; }
     /// <summary>
-    /// A client for the server's metadata management API (<c>/api/provider/…</c>) that acts as this
-    /// plugin's provider, with write access to the libraries the plugin is enabled for.
+    /// A client for the server's provider API (<c>/api/provider/…</c>) that acts as this plugin's provider in
+    /// the libraries the plugin is enabled for. It reads the inventory and the catalog. Metadata is written
+    /// through a matcher result alone.
     /// </summary>
     HttpClient ProviderApi { get; }
     /// <summary>
     /// Opens a connection to the server's SQLite database. Read freely and keep plugin data in tables
-    /// prefixed with <c>plugin_</c>. Change shared metadata through <see cref="ProviderApi"/> or a matcher
-    /// result instead, so that validation, revisions and client synchronization stay consistent.
+    /// prefixed with <c>plugin_</c>. Change shared metadata through a matcher result instead, so that
+    /// validation, revisions and client synchronization stay consistent.
     /// </summary>
     DbConnection OpenDatabase();
     /// <summary>The plugin's own service container, available once <see cref="IPlugin.ConfigureServices"/> has run.</summary>
@@ -89,6 +90,8 @@ public sealed class PluginSettings(IReadOnlyDictionary<string, JsonNode?> values
 /// matchers in the background, once per file, for the analyzed files of the libraries the plugin is enabled for:
 /// files that belong to no video, files of videos without an owner, and files of videos owned by a plugin with lower
 /// priority in the library. A result for a file of such a video takes the whole video over and replaces its metadata.
+/// Every result is applied. A result for a video that a plugin of the same or a higher priority holds is recorded
+/// as outranked and tried again when the administrator changes the order.
 /// </summary>
 public interface IMetadataMatcher
 {
@@ -98,12 +101,10 @@ public interface IMetadataMatcher
 
 /// <summary>A file to match.</summary>
 /// <param name="LibraryId">The library the file belongs to.</param>
-/// <param name="ProviderProfileId">The library's profile. Kept for plugins built before <see cref="ProfileId"/>.</param>
+/// <param name="ProfileId">The library profile used to validate the result.</param>
 /// <param name="File">The file with its technical data and hashes.</param>
-public sealed record MatchRequest(string LibraryId, string? ProviderProfileId, MediaFileInfo File)
+public sealed record MatchRequest(string LibraryId, string? ProfileId, MediaFileInfo File)
 {
-    /// <summary>The ID of the library's profile. Results are validated against it.</summary>
-    public string? ProfileId => ProviderProfileId;
     /// <summary>The administrator's settings of this plugin for the library.</summary>
     public PluginSettings LibrarySettings { get; init; } = new(new Dictionary<string, JsonNode?>());
     /// <summary>The video the file belongs to, or null when it belongs to none. A result replaces that video's metadata.</summary>
@@ -130,9 +131,9 @@ public sealed record MediaFileInfo(string Id, string FileName, string? RelativeD
 /// <summary>How certain a match is.</summary>
 public enum MatchConfidence
 {
-    /// <summary>The file was identified exactly, for example by its hash. Applied automatically unless the administrator turned that off.</summary>
+    /// <summary>The file was identified exactly, for example by its hash.</summary>
     Exact,
-    /// <summary>A likely match, for example by name. The administrator confirms it.</summary>
+    /// <summary>A likely match, for example by name. It is applied like an exact one, and clients mark the video as probable.</summary>
     Probable
 }
 
@@ -146,8 +147,9 @@ public sealed class MatchResult
     /// The sidecar document: the complete description of the video. It is validated against the library's profile;
     /// <c>profileId</c> may be left out. A document of another profile is accepted when it uses no custom fields,
     /// coded fields or external IDs. <c>versions</c> lists the files of the video by hash or by relative path;
-    /// when it is left out, the matched file becomes the only version. Records are reused when the library already
-    /// has one with the same <c>externalId1</c>, or otherwise the same name. For an unambiguous person,
+    /// when it is left out, the matched file becomes the only version. Reuse of a person or studio
+    /// requires a source link or a unique <c>externalId1</c>. Other records may also be reused by name.
+    /// For an unambiguous person,
     /// include details on every match so the server can fill missing fields and a missing portrait.
     /// </summary>
     public required JsonObject Document { get; init; }
@@ -155,18 +157,6 @@ public sealed class MatchResult
     public MatchConfidence Confidence { get; init; } = MatchConfidence.Exact;
     /// <summary>Images that the document refers to by path, such as <c>previewImages[].path</c> and <c>people[].portrait</c>.</summary>
     public IDictionary<string, PluginAsset> Assets { get; init; } = new Dictionary<string, PluginAsset>();
-    /// <summary>
-    /// No longer used: profiles come with the plugin package (<c>profiles/*.json</c>) or from the administrator,
-    /// who selects the profile of each library.
-    /// </summary>
-    public JsonObject? ProfileDefinition { get; init; }
-    /// <summary>
-    /// The lock statement for the video. A locked video is written only when the result states the lock:
-    /// <c>false</c> removes it, <c>true</c> keeps or sets it. Null leaves the lock as it is and leaves locked videos alone.
-    /// </summary>
-    public bool? Locked { get; init; }
-    /// <summary>A short explanation for the administrator, shown with probable matches.</summary>
-    public string? Note { get; init; }
 }
 
 /// <summary>An image for a match result, given as content or as a URL that the server downloads.</summary>

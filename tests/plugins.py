@@ -1,4 +1,4 @@
-"""Install the hash lookup plugin from a repository and check matching, suggestions, isolation and removal."""
+"""Install the hash lookup plugin from a repository and check matching, ownership, isolation and removal."""
 import io
 import json
 import os
@@ -23,9 +23,9 @@ def site(root, package_info):
     index = {"schemaVersion": 1, "plugins": [
         {"id": package["id"], "name": "HTTP hash lookup", "description": "Test entry", "author": "pacanido",
          "sourceUrl": "https://github.com/datavisionzero/pacanido",
-         "versions": [{"version": package["version"], "pluginApi": 1, "minServerVersion": "0.1.0-rc.10", "url": url, "sha256": package["sha256"]},
-                      {"version": "99.0.0", "pluginApi": 2, "url": url, "sha256": package["sha256"]}]},
-        {"id": "org.example.tampered", "name": "Tampered", "versions": [{"version": "1.0.0", "pluginApi": 1, "url": url, "sha256": "0" * 64}]}]}
+         "versions": [{"version": package["version"], "pluginApi": 2, "minServerVersion": "0.1.0-rc.10", "url": url, "sha256": package["sha256"]},
+                      {"version": "99.0.0", "pluginApi": 1, "url": url, "sha256": package["sha256"]}]},
+        {"id": "org.example.tampered", "name": "Tampered", "versions": [{"version": "1.0.0", "pluginApi": 2, "url": url, "sha256": "0" * 64}]}]}
     (root / "index.json").write_text(json.dumps(index))
     sample = Path("samples/library")
     document = json.loads((sample / "signal.pacanido.json").read_text())
@@ -129,7 +129,7 @@ def run(package_info):
     call("/admin/plugins/upload", "POST", raw=empty.getvalue(), expect=400)
     escape = io.BytesIO()
     with zipfile.ZipFile(escape, "w") as archive:
-        archive.writestr("plugin.json", json.dumps({"id": "org.example.escape", "name": "Escape", "version": "1.0.0", "pluginApi": 1, "assembly": "Escape.dll"}))
+        archive.writestr("plugin.json", json.dumps({"id": "org.example.escape", "name": "Escape", "version": "1.0.0", "pluginApi": 2, "assembly": "Escape.dll"}))
         archive.writestr("Escape.dll", "x")
         archive.writestr("../../escaped.txt", "x")
     call("/admin/plugins/upload", "POST", raw=escape.getvalue(), expect=400)
@@ -166,26 +166,24 @@ def run(package_info):
     # The plugin's own administration endpoint needs an administrator.
     lookup_path = f"/admin/plugins/{PLUGIN}/api/lookup?oshash=e1cd9aff5da0dca5"
     call(lookup_path, auth=False, expect=401)
-    call("/admin/plugins/" + PLUGIN, "PATCH", {"autoApply": False, "settings": {"apiKey": "", "urlTemplate": "http://lookup:8000/hash/{oshash}.json"}})
+    call("/admin/plugins/" + PLUGIN, "PATCH", {"settings": {"apiKey": "", "urlTemplate": "http://lookup:8000/hash/{oshash}.json"}})
     assert next(s for s in plugin()["settings"] if s["key"] == "apiKey")["isSet"], "an empty secret keeps the stored value"
     found = call(lookup_path)
     assert found["found"] and found["title"] == "Signal study" and found["confidence"] == "exact", found
 
-    # Without automatic import, exact matches wait for confirmation.
-    assert call(f"/admin/plugins/{PLUGIN}/recheck", "POST")["count"] == 2
-    suggestions = wait(lambda: len(s := call("/admin/plugins/suggestions")) == 2 and s, "suggestions", 120)
-    assert {s["title"] for s in suggestions} == {"Signal study"} and suggestions[0]["note"] == "Found by OSHash", suggestions
-    assert call("/admin/status")["libraries"][0]["videoCount"] == 0
-    call(f"/admin/plugins/suggestions/{PLUGIN}/{suggestions[0]['file']}", "POST", {"accept": True}, expect=204)
-
-    # One accepted match imports the whole video: both versions, the director, the studio and the images.
-    assert call("/admin/plugins/suggestions") == []
-    lib = call("/admin/status")["libraries"][0]
-    assert lib["videoCount"] == 1 and lib["assigned"] == 2, lib
+    # Unreachable sources leave playable placeholders. The next match replaces them.
     me = next(u for u in call("/admin/status")["users"] if u["name"] == "operator")
     call(f"/admin/libraries/{library}/grants/user/{me['id']}", "PUT", {"enabled": True})
-    videos = call(f"/api/media/libraries/{library}/videos")
-    videos = videos.get("items", videos) if isinstance(videos, dict) else videos
+    prefix = f"/api/media/libraries/{library}"
+    placeholders = wait(lambda: len(rows := call(prefix + "/videos")) == 2 and rows, "placeholders")
+    assert all(v["generated"] for v in placeholders)
+    assert call(f"/admin/plugins/{PLUGIN}/recheck", "POST")["count"] == 2
+    wait(lambda: plugin()["stats"]["applied"] == 2, "automatic import")
+    lib = call("/admin/status")["libraries"][0]
+    assert lib["videoCount"] == 1 and lib["assigned"] == 2, lib
+    videos = call(prefix + "/videos")
+    assert videos[0]["id"] in {p["id"] for p in placeholders}
+    assert not videos[0]["generated"] and videos[0]["matchConfidence"] == "exact"
     assert [v["title"] for v in videos] == ["Signal study"], videos
     video = call(f"/api/media/libraries/{library}/videos/{videos[0]['id']}")
     assert video["description"] == "An original moving test pattern." and video["primaryPreviewImageId"], video
@@ -198,20 +196,18 @@ def run(package_info):
     changes = call(f"/api/media/libraries/{library}/changes?cursor=0&limit=500")
     assert any(item["kind"] == "videos" and item["id"] == video["id"] for item in changes["items"]), "the import reached the sync journal"
     current = plugin()
-    assert current["stats"]["applied"] == 2 and current["stats"]["suggested"] == 0, current["stats"]
+    assert current["stats"]["applied"] == 2, current["stats"]
     # The video belongs to the plugin that imported it.
     owners = call(f"/admin/libraries/{library}/plugins")
     assert next(p for p in owners["plugins"] if p["id"] == PLUGIN)["ownedVideos"] == 1 and owners["unowned"] == 0, owners
 
     # Exact matches are imported without confirmation, here in a second library on the same folder.
     # Its profile is already registered, so the library selects it.
-    call(f"/admin/plugins/{PLUGIN}", "PATCH", {"autoApply": True})
     second = call("/admin/libraries", "POST", {"name": "Signals copy", "folders": ["/media"]})["id"]
     call(f"/admin/plugins/{PLUGIN}/libraries/{second}", "PUT", {"enabled": True})
-    copy = wait(lambda: (l := next(l for l in call("/admin/status")["libraries"] if l["id"] == second))["assigned"] == 2 and l, "automatic import", 180)
+    wait(lambda: plugin()["stats"]["applied"] == 4, "automatic import", 180)
+    copy = next(l for l in call("/admin/status")["libraries"] if l["id"] == second)
     assert copy["videoCount"] == 1, copy
-    assert call("/admin/plugins/suggestions") == []
-    assert plugin()["stats"]["applied"] == 4
 
     # Disabling stops calls into the plugin; its endpoints answer 503.
     call("/admin/plugins/" + PLUGIN, "PATCH", {"enabled": False})
@@ -227,7 +223,7 @@ def run(package_info):
     # Its videos keep their metadata and no longer have an owner.
     assert all(l["unowned"] == 1 for l in call("/admin/status")["libraries"])
     print("Plugin catalog, checksum and package checks, installation with restart, settings, failure isolation, "
-          "administration endpoint, suggestions, atomic import with images, automatic import, disabling and removal passed.")
+          "administration endpoint, placeholders, atomic import with images, automatic import, disabling and removal passed.")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
 {
     readonly ConcurrentDictionary<string, CancellationTokenSource> active = new();
     sealed record Grant(string Library, string Plugin, string Token, string? Identity, MetadataSource Source,
-        string Key, string Profile, long Attempts);
+        string Key, string Mode, long Attempts);
 
     static Grant? Current(SqliteConnection db, PluginHost host, string library, string plugin)
     {
@@ -18,15 +18,19 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
             WHERE lp.library=$lib AND lp.plugin=$id
             """, ("lib", library), ("id", plugin)).FirstOrDefault()
             ?? throw new ApiError(404, "unknown_source", "This source is not enabled for the library.");
-        if (row["matchMode"] is not "remote" || row["enabled"] is not 1L || row["credential"] is not string key ||
+        if (row["matchMode"] is not ("remote" or "index") || row["enabled"] is not 1L || row["credential"] is not string key ||
             host.Find(plugin) is not { Loaded: true, Source: { } source } || source.Capabilities.Authentication != "bearer" ||
-            !source.Capabilities.HasLookup || source.Capabilities.HashAlgorithms?.Contains("oshash") != true ||
+            (row["matchMode"] is "index" ? !source.Capabilities.HasIndex :
+                !source.Capabilities.HasLookup || source.Capabilities.HashAlgorithms?.Contains("oshash") != true) ||
             !source.Endpoint.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
             row["endpoint"] is string endpoint && endpoint != source.Endpoint.AbsoluteUri ||
             !source.SupportsProfile(db, (string)row["profile"]!)) return null;
         return new(library, plugin, (string?)row["token"] ?? "", (string?)row["identity"], source,
-            key, (string)row["profile"]!, (long?)row["attempts"] ?? 0);
+            key, (string)row["matchMode"]!, (long?)row["attempts"] ?? 0);
     }
+
+    internal static object? Offer(SqliteConnection db, PluginHost host, string library, string plugin) =>
+        Current(db, host, library, plugin) is { } grant ? new { enabled = grant.Identity != null } : null;
 
     static object Status(SqliteConnection db, PluginHost host, string library, string id)
     {
@@ -82,7 +86,7 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
                 return Status(db, host, library, id);
             }
             if (connection == null || !JsonNode.DeepEquals(body["endpoint"], JsonValue.Create(connection.Source.Endpoint.AbsoluteUri)))
-                throw new ApiError(409, "source_changed", "Check the Metashare endpoint and enable remote OSHash matching first.");
+                throw new ApiError(409, "source_changed", "Check the Metashare endpoint and enable OSHash lookup or index matching first.");
             if (connection.Identity != null) return Status(db, host, library, id);
             grant = connection with { Token = Guid.NewGuid().ToString("N") };
             db.Run("""
@@ -100,16 +104,12 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
         using (var tx = db.BeginTransaction())
         {
             AdminCatalog.Authorize(ctx, db, library);
-            if (Current(db, host, library, id) != grant) throw SourceReview.Stale();
+            if (Current(db, host, library, id) != grant) throw SourceLinks.Stale();
             db.Run("""
                 UPDATE observationGrants SET permission=$permission,checkedAt=$now,identity=$identity,error=$error WHERE token=$token;
-                INSERT INTO observationQueue(token,file,hash,localVideo)
-                    SELECT $token,f.id,f.oshash,f.video FROM folders d JOIN files f ON f.folder=d.id
-                    WHERE $identity IS NOT NULL AND d.library=$lib AND d.reachable AND NOT d.removed AND NOT f.missing
-                    AND f.oshash IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pluginMatches m
-                        WHERE m.file=f.id AND m.plugin=$id AND m.state='dismissed')
                 """, ("permission", permission), ("now", Scanner.Now), ("identity", identity),
-                ("error", identity == null ? permission : null), ("token", grant.Token), ("lib", library), ("id", id));
+                ("error", identity == null ? permission : null), ("token", grant.Token));
+            if (identity != null) Enqueue(db, library, id);
             tx.Commit();
         }
         return Status(db, host, library, id);

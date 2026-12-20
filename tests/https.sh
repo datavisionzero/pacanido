@@ -41,12 +41,13 @@ server=$(docker run -d --network "$network" --network-alias pacanido -e PACANIDO
 wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery" --cacert "$work/cert.pem"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
 SSL_CERT_FILE=$work/cert.pem python3 - <<'PY'
-import http.cookiejar,json,os
-from urllib.request import Request,build_opener,HTTPCookieProcessor
+import http.cookiejar,json,os,ssl
+from urllib.request import Request,build_opener,HTTPCookieProcessor,HTTPSHandler
 from urllib.error import HTTPError
 base=os.environ['PACANIDO_BASE_URL']
 jar=http.cookiejar.CookieJar()
-session=build_opener(HTTPCookieProcessor(jar))
+context=ssl.create_default_context(cafile=os.environ['SSL_CERT_FILE'])
+session=build_opener(HTTPCookieProcessor(jar),HTTPSHandler(context=context))
 login=Request(base+'/admin/login',headers={'Content-Type':'application/json','X-Pacanido-Request':'admin'},
     data=json.dumps({'username':'operator','password':os.environ['PACANIDO_TEST_PASSWORD']}).encode())
 with session.open(login) as response:

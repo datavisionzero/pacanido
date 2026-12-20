@@ -46,7 +46,7 @@ def check_admin_phone_code(base, login):
     else: raise AssertionError("Revoked console phone code accepted")
 
 def api_redeem(base, code):
-    from provider import api
+    from sample import api
     return api(base,"/api/device/token","POST",{"deviceCode":code})
 
 def check(base,api,admin):

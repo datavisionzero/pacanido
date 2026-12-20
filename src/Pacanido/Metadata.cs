@@ -12,6 +12,24 @@ static class Metadata
     static ApiError Invalid(string field, string reason) => new(400, "invalid_field", reason, field);
     static bool Slot(string field, string prefix, int count)
         => Enumerable.Range(1, count).Any(i => field == prefix + i);
+    // Both external ID slots belong to the library profile. A conflicting pair or a value
+    // shared by several records is insufficient to identify a person or studio.
+    public static string? Identity(SqliteConnection db, string library, string kind, JsonObject item)
+    {
+        static string? Value(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
+        var first = Value(item["externalId1"]);
+        var second = Value(item["externalId2"]);
+        if (first == null && second == null) return null;
+        var matches = db.Rows("""
+            SELECT id,json_extract(data,'$.externalId1') AS first,json_extract(data,'$.externalId2') AS second
+            FROM records WHERE library=$lib AND kind=$kind
+                AND (json_extract(data,'$.externalId1')=$first OR json_extract(data,'$.externalId2')=$second) LIMIT 2
+            """, ("lib", library), ("kind", kind), ("first", first), ("second", second));
+        if (matches is not [var match] || first != null && match["first"] is string a && first != a ||
+            second != null && match["second"] is string b && second != b) return null;
+        return (string)match["id"]!;
+    }
+
     public static JsonObject Prepare(SqliteConnection db, string library, string kind, string? id, JsonObject patch, JsonObject original)
     {
         Profiles.CheckCodes(db, library, kind, patch, original);
@@ -19,7 +37,6 @@ static class Metadata
         foreach (var (key, value) in patch)
         {
             if (key == "alternativeNames" && kind is "people" or "studios") continue;
-            if (key == "providerProfileId") throw Profiles.Removed();
             string? type = key switch
             {
                 "name" or "description" => "text",
@@ -63,7 +80,7 @@ static class Metadata
         if (kind is "people" or "studios") Alternatives.Apply(fields, patch, "name");
         if (kind == "categories" && fields["parentId"] != null && db.Rows("SELECT id FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)
             throw Invalid("parentId", "Move subcategories before moving their parent.");
-        if (kind != "people" && db.Rows("""
+        if (kind is not ("people" or "studios") && db.Rows("""
             SELECT id FROM records WHERE kind=$kind AND library=$lib AND json_extract(data,'$.name')=$name COLLATE NOCASE
             AND json_extract(data,'$.parentId') IS $parent AND id IS NOT $id
             """, ("kind", kind), ("lib", library), ("name", (string?)fields["name"]), ("parent", (string?)fields["parentId"]), ("id", id)).Count > 0)
@@ -73,11 +90,6 @@ static class Metadata
     public static Dictionary<string, object?> Find(SqliteConnection db, string lib, string kind, string id) =>
         db.Rows("SELECT r.*,(SELECT id FROM logos WHERE studio=r.id) AS logoId FROM records r WHERE library=$lib AND kind=$kind AND id=$id", ("lib", lib), ("kind", kind), ("id", id)).FirstOrDefault()
         ?? throw new ApiError(404, "record_missing", "Catalog record was not found.");
-    public static void Match(HttpContext ctx, long revision)
-    {
-        if (!ctx.Request.Headers.ContainsKey("If-Match")) throw new ApiError(428, "revision_required", "Supply the record ETag in If-Match.");
-        if (ctx.Request.Headers.IfMatch.ToString() != "\"" + revision + "\"") throw new ApiError(412, "stale_revision", "The record has changed.");
-    }
     public static JsonObject Represent(Dictionary<string, object?> row)
     {
         var obj = JsonNode.Parse((string)row["data"]!)!.AsObject();
@@ -167,7 +179,7 @@ static class Metadata
                             WHERE i.user=$user AND pv.library=$lib GROUP BY f.video,i.session HAVING sum(i.endMs-i.startMs)>10000),
                         plays AS (SELECT video,count(*) AS n FROM played GROUP BY video),
                         credited AS (SELECT DISTINCT a.record,a.video FROM associations a JOIN records sr ON sr.id=a.record
-                            WHERE sr.library=$lib AND sr.kind='studios'),
+                            WHERE sr.library=$lib AND sr.kind='studios' AND EXISTS(SELECT 1 FROM files lf WHERE lf.video=a.video AND NOT lf.missing)),
                         stats AS (SELECT c.record,count(*) AS videos,coalesce(sum(p.n),0) AS plays FROM credited c
                             LEFT JOIN plays p ON p.video=c.video GROUP BY c.record)
                         """;
@@ -194,62 +206,33 @@ static class Metadata
                 return Represent(row);
             });
         }
-        app.MapMethods(root + "/{id?}", ["POST", "PATCH"], (HttpContext ctx, string library, string kind, string? id, JsonObject body, bool? validateOnly) =>
-        {
-            Kind(kind);
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            var owner = Access.Library(ctx, db, library, true, true);
-            var original = new JsonObject();
-            long revision = 1;
-            if (ctx.Request.Method == "PATCH")
-            {
-                var row = Find(db, library, kind, id ?? "");
-                revision = (long)row["revision"]! + 1;
-                Match(ctx, revision - 1);
-                original = JsonNode.Parse((string)row["data"]!)!.AsObject();
-            }
-            else if (id != null) throw Invalid("id", "The server assigns record IDs.");
-            var key = ctx.Request.Headers["Idempotency-Key"].ToString();
-            var payload = body.ToJsonString();
-            if (id == null && key != "" && validateOnly != true && db.Rows("""
-                SELECT payload,result FROM retries WHERE provider=$owner AND library=$lib AND operation=$kind AND key=$key AND expires>$now
-                """, ("owner", owner), ("lib", library), ("kind", kind), ("key", key), ("now", Scanner.Now)).FirstOrDefault() is { } retry)
-            {
-                if (!JsonNode.DeepEquals(JsonNode.Parse((string)retry["payload"]!), body)) throw new ApiError(409, "key_reused", "The key identifies different content.");
-                return Results.Json(JsonNode.Parse((string)retry["result"]!));
-            }
-            var prepared = Prepare(db, library, kind, id, body, original);
-            if (validateOnly == true) return Results.Ok(new { valid = true });
-            id ??= Guid.NewGuid().ToString();
-            db.Run("""
-                INSERT INTO records VALUES($id,$lib,$kind,$data,$revision) ON CONFLICT(id) DO UPDATE SET data=$data,revision=$revision
-                """, ("id", id), ("lib", library), ("kind", kind), ("data", prepared.ToJsonString()), ("revision", revision));
-            var result = Represent(Find(db, library, kind, id));
-            if (key != "" && revision == 1) db.Run("""
-                INSERT OR REPLACE INTO retries VALUES($owner,$lib,$kind,$key,$payload,$result,$expires)
-                """, ("owner", owner), ("lib", library), ("kind", kind), ("key", key), ("payload", payload), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
-            tx.Commit();
-            ctx.Response.Headers.ETag = "\"" + revision + "\"";
-            return Results.Json(result);
-        });
-        app.MapDelete(root + "/{id}", (HttpContext ctx, string library, string kind, string id) =>
-        {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            Access.Library(ctx, db, library, true, true);
-            Match(ctx, (long)Find(db, library, kind, id)["revision"]!);
-            var portraits = Remove(db, library, id);
-            tx.Commit();
-            foreach (var portrait in portraits) Artwork.Delete(portrait);
-            return Results.NoContent();
-        }).Produces(StatusCodes.Status204NoContent);
     }
 
     /// <summary>
     /// Deletes a record inside the caller's transaction and returns the portrait images to delete after the commit.
     /// Its associations and references go with it; the videos and records that referred to it are kept.
     /// </summary>
+    /// <summary>
+    /// Merges a record into another of its kind inside the caller's transaction: links, credits, sources, studio
+    /// owners, subcategories and viewers' feedback move to the target. Returns the images to delete after the commit.
+    /// </summary>
+    public static List<string> Merge(SqliteConnection db, string library, string id, string target)
+    {
+        db.Run(VideoLifecycle.MoveFeedback + """
+            UPDATE sourceLinks SET record=$target WHERE record=$id;
+            INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT video,$target,role,sortOrder FROM associations WHERE record=$id;
+            UPDATE videos SET data=json_set(data,'$.sourceId',$target),revision=revision+1 WHERE library=$lib AND json_extract(data,'$.sourceId')=$id;
+            UPDATE records SET data=json_set(data,'$.ownerPersonId',$target),revision=revision+1 WHERE library=$lib AND kind='studios' AND json_extract(data,'$.ownerPersonId')=$id;
+            UPDATE records SET data=json_set(data,'$.parentId',$target),revision=revision+1 WHERE library=$lib AND kind='categories' AND id<>$target AND json_extract(data,'$.parentId')=$id;
+            UPDATE logos SET studio=$target WHERE studio=$id AND NOT EXISTS(SELECT 1 FROM logos WHERE studio=$target);
+            UPDATE portraits SET person=$target WHERE person=$id AND NOT EXISTS(SELECT 1 FROM portraits WHERE person=$target);
+            UPDATE videos SET revision=revision+1 WHERE id IN(SELECT video FROM associations WHERE record=$id);
+            """, ("lib", library), ("id", id), ("target", target));
+        var images = Remove(db, library, id);
+        db.Run("UPDATE records SET revision=revision+1 WHERE id=$id", ("id", target));
+        return images;
+    }
+
     public static List<string> Remove(SqliteConnection db, string library, string id)
     {
         if (db.Rows("SELECT 1 FROM records WHERE library=$lib AND kind='categories' AND json_extract(data,'$.parentId')=$id", ("lib", library), ("id", id)).Count > 0)

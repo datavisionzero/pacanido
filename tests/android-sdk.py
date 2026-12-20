@@ -2,13 +2,9 @@
 import os
 import secrets
 import subprocess
-import sys
-from pathlib import Path
 from urllib.parse import urlsplit
 
-root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / "examples"))
-from provider import api, import_sample
+from sample import api, match_sample
 
 base = os.environ["PACANIDO_BASE_URL"]
 admin = api(base, "/api/login", "POST", {"username": "operator", "password": os.environ["PACANIDO_TEST_PASSWORD"]})["token"]
@@ -19,8 +15,8 @@ for name in ("Hidden", "Authorized"):
     library = api(base, "/admin/libraries", "POST", {"name": name, "folders": ["/media"]}, admin)["id"]
 grants = f"/admin/libraries/{library}/grants/"
 api(base, grants + "user/" + user, "PUT", {"enabled": True}, admin)
-api(base, grants + "provider/" + provider["id"], "PUT", {"enabled": True, "writable": True}, admin)
-import_sample(base, library, provider["token"])
+api(base, grants + "provider/" + provider["id"], "PUT", {"enabled": True}, admin)
+match_sample(base, library, admin, provider["token"])
 viewer = api(base, "/api/login", "POST", login)["token"]
 pair = api(base, "/api/device/authorize", "POST", {"name": "Android test"})
 api(base, "/api/device/confirm", "POST", {"userCode": pair["user_code"]}, viewer)

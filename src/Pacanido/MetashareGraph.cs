@@ -8,8 +8,8 @@ static partial class Metashare
     static ApiError Dependency() => new(409, "dependency", "Verify missing or ambiguous dependencies and artwork.");
 
     // Prepare network reads and validate images without a SQLite write lock.
-    // Materialize only unbound dependencies. Existing targets have their own
-    // comparison and must never be overwritten through a referring video.
+    // Materialize only unbound dependencies. A linked target follows its own
+    // record and is never overwritten through a referring video.
     sealed class Graph(PluginHost host, Grant grant, Link root, Action guard, Discovery discovery, Reads reads) : IDisposable
     {
         sealed record Reference(string Field, string Kind, string Id, string? Role = null, int? Order = null);
@@ -50,7 +50,7 @@ static partial class Metashare
         }
 
         string? Bound(SqliteConnection db, Reference reference) =>
-            SourceReview.Binding(db, root.Library, root.Plugin, reference.Kind, reference.Id);
+            SourceLinks.Binding(db, root.Library, root.Plugin, reference.Kind, reference.Id);
 
         string[] ImageIds(JsonObject doc, string kind)
         {
@@ -62,29 +62,6 @@ static partial class Metashare
             if (ids.Count > 20 || ids.Distinct().Count() != ids.Count ||
                 doc["coverImageId"] != null && !ids.Contains(Text(doc["coverImageId"]) ?? throw Dependency())) throw Dependency();
             return ids.ToArray();
-        }
-
-        internal bool Equivalent(SqliteConnection db, JsonObject local, JsonObject published)
-        {
-            try
-            {
-                var doc = Document(published);
-                if (ImageIds(doc, root.Kind).Length > 0 || local["logoId"] != null || local["images"] is JsonArray { Count: > 0 } || local["portrait"] != null || local["cover"] != null)
-                    return false;
-                var fields = Fields(doc);
-                var links = new List<(string, string, int?)>();
-                foreach (var r in References(doc))
-                {
-                    if (Bound(db, r) is not string id) return false;
-                    if (r.Role == null) fields[r.Field] = id;
-                    else links.Add((id, r.Role, r.Order));
-                }
-                var existing = local["associations"] as JsonArray ?? [];
-                return JsonNode.DeepEquals(fields, local["fields"]) && links.Count == existing.Count &&
-                    links.Distinct().Count() == links.Count && links.All(x => existing.Any(a => Text(a!["recordId"]) == x.Item1 &&
-                        Text(a["role"]) == x.Item2 && (int?)a["sortOrder"] == x.Item3));
-            }
-            catch (ApiError) { return false; }
         }
 
         internal async Task Prepare(SqliteConnection db, JsonObject published, CancellationToken cancel)
@@ -127,11 +104,10 @@ static partial class Metashare
         {
             var stored = root.Stored(db);
             if (!Equals(stored?["appliedLogo"], token)) return null;
-            var id = Text(Parse(stored!["localBase"])?["logoId"]);
-            var row = db.Rows("SELECT * FROM logos WHERE studio=$target AND id=$id AND validator IS NOT NULL",
-                [.. root.Args, ("id", id)]).SingleOrDefault();
-            if (row == null || !File.Exists(Path.Combine(directory, id!))) return null;
-            return new(id!, (string)row["format"]!, Convert.ToInt32(row["width"]), Convert.ToInt32(row["height"]),
+            var row = db.Rows("SELECT * FROM logos WHERE studio=$target AND validator IS NOT NULL",
+                root.Args).SingleOrDefault();
+            if (row?["id"] is not string id || !File.Exists(Path.Combine(directory, id))) return null;
+            return new(id, (string)row["format"]!, Convert.ToInt32(row["width"]), Convert.ToInt32(row["height"]),
                 Convert.ToInt32(row["size"]), (string)row["validator"]!);
         }
 
@@ -142,6 +118,7 @@ static partial class Metashare
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", grant.Key);
             if (cached != null) request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(cached.Validator!));
             using var client = host.Http.CreateClient(MetadataSource.Client);
+            MetadataSource.Count(request.RequestUri!);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ApiError(403, "source_authentication", "Artwork access denied.");
@@ -163,8 +140,8 @@ static partial class Metashare
 
         internal void Apply(SqliteConnection db, JsonObject published)
         {
-            if (root.Kind == "videos" && PluginMatching.Refusal(db, grant.Plugin, root.Library, root.Target, null) != null)
-                throw new ApiError(409, "protected_video", "Check the video lock and ownership.");
+            if (root.Kind == "videos" && PluginMatching.Refusal(db, grant.Plugin, root.Library, root.Target) != null)
+                throw new ApiError(409, "protected_video", "A source of the same or a higher priority holds this video.");
             Write(db, root, published, false);
         }
 
@@ -172,13 +149,33 @@ static partial class Metashare
         {
             if (Bound(db, reference) is string id) return id;
             if (!children.Remove(reference.Id, out var item) || Kind(Text(item["type"])) != reference.Kind) throw Dependency();
-            var child = new Link(root.Library, root.Plugin, reference.Kind, Guid.NewGuid().ToString(), reference.Id);
-            Write(db, child, item, true);
+            var existing = Existing(db, reference.Kind, item);
+            var child = new Link(root.Library, root.Plugin, reference.Kind, existing ?? Guid.NewGuid().ToString(), reference.Id);
+            Write(db, child, item, existing == null);
             SourceLinks.Insert(db, child.Library, child.Plugin, grant.Plugin.Manifest.Name, child.Kind, child.Remote, child.Target);
-            child.Save(db, "current", item, child.Local(db));
+            child.Save(db, "current", item, child.Revision(db));
             reads.Confirm(db, child, item);
             if (discovery.Logos) child.LogoApplied(db, item);
             return child.Target;
+        }
+
+        // A shared name is sufficient for a tag or category. People and studios need an
+        // unambiguous external ID, or their own record and source link.
+        string? Existing(SqliteConnection db, string kind, JsonObject item)
+        {
+            var doc = Document(item);
+            if (kind is "people" or "studios")
+            {
+                var id = Metadata.Identity(db, root.Library, kind, doc);
+                return id == null || db.Rows("SELECT 1 FROM sourceLinks WHERE plugin=$plugin AND record=$id",
+                    ("plugin", root.Plugin), ("id", id)).Count != 0 ? null : id;
+            }
+            var parent = References(doc).FirstOrDefault(r => r.Field == "parentId") is { } p ? Resolve(db, p) : null;
+            return (string?)db.Rows("""
+                SELECT r.id FROM records r WHERE r.library=$lib AND r.kind=$kind AND json_extract(r.data,'$.name')=$name COLLATE NOCASE
+                AND json_extract(r.data,'$.parentId') IS $parent
+                AND NOT EXISTS(SELECT 1 FROM sourceLinks l WHERE l.library=$lib AND l.plugin=$plugin AND l.record=r.id)
+                """, ("lib", root.Library), ("plugin", root.Plugin), ("kind", kind), ("name", Text(doc["name"])?.Trim()), ("parent", parent)).FirstOrDefault()?["id"];
         }
 
         void Write(SqliteConnection db, Link link, JsonObject published, bool create)
@@ -200,15 +197,13 @@ static partial class Metashare
                         (table == "records" ? " AND kind=$kind" : ""), [.. link.Args, ("value", value)]).Count > 0) throw Dependency();
                 }
             var args = link.Args;
-            var original = create ? new JsonObject() : link.Local(db)["fields"]!.AsObject();
-            // A full publication can remove previously published alternatives.
-            // A source which never supplied them cannot erase local values.
+            var original = create ? new JsonObject() : link.Fields(db);
+            // Omission clears aliases on a share that publishes this field.
             var alias = link.Kind == "videos" ? "alternativeTitles" : "alternativeNames";
             if (!create && original[alias] != null && !fields.ContainsKey(alias))
             {
-                var previous = Parse(link.Stored(db)?["base"])?["document"]?[alias];
                 var type = discovery.Types.Single(t => Kind(Text(t!["type"])) == link.Kind)!;
-                fields[alias] = previous != null && type["fields"]!.AsArray().Any(f => Text(f!["name"]) == alias)
+                fields[alias] = type["fields"]!.AsArray().Any(f => Text(f!["name"]) == alias)
                     ? null : original[alias]!.DeepClone();
             }
             if (link.Kind == "videos")

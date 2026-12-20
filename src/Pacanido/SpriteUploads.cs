@@ -55,10 +55,8 @@ static class SpriteUploads
             var provider = Access.Library(ctx, db, library, true, true);
             if (db.Rows("SELECT f.id FROM files f JOIN folders d ON f.folder=d.id WHERE f.id=$file AND d.library=$lib", ("file", id), ("lib", library)).Count == 0)
                 throw new ApiError(404, "unknown_file", "Media file was not found.");
-            var locked = Ownership.LockParameter(ctx);
-            var video = Ownership.RequireFile(db, library, id, provider, locked);
+            // A sprite sheet is derived from the file and says nothing about the video, so it needs no ownership.
             var result = Attach(db, library, provider, id, sheet);
-            if (video != null && locked != null) db.Run("UPDATE videos SET locked=$locked,revision=revision+1 WHERE id=$id AND locked<>$locked", ("locked", locked), ("id", video));
             db.Run("UPDATE files SET revision=revision+1 WHERE id=$file", ("file", id));
             tx.Commit();
             return new { id = result };

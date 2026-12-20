@@ -1,8 +1,56 @@
 """Use two fresh Chromium contexts as separate viewer devices."""
 import os
+import re
+from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright, expect
 
 base=os.environ["PACANIDO_BASE_URL"]
+
+def check_folders(page):
+    # The sample library has no share, so it opens in its folders. Its files lie at the top level.
+    folders = page.locator("#folders")
+    section = page.locator('[data-page="folders"]')
+    expect(section).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#browse")).to_be_hidden()
+    expect(folders.locator(".folder-path")).to_have_text("All folders")
+    expect(folders.locator(".tile")).to_have_count(1)
+    expect(folders.locator(".directory-status")).to_have_text("1 video shown")
+    # A video that a source matched exactly carries no marker.
+    expect(folders.locator(".match-marker")).to_have_count(0)
+    # Supply a nested folder with a placeholder and a probable match to test the grouping and the markers.
+    asked = []
+    def nested(route):
+        parent = parse_qs(urlparse(route.request.url).query, keep_blank_values=True).get("parent", [""])[0]
+        items = [] if parent else [dict(path="Trailers", name="Trailers", videoCount=2, directVideoCount=2, hasSubdirectories=False)]
+        route.fulfill(json=dict(path=parent, items=items))
+    def marked(route):
+        directory = parse_qs(urlparse(route.request.url).query, keep_blank_values=True)["directory"]
+        asked.append(directory)
+        row = route.fetch(url=re.sub(r"directory=[^&]*", "directory=", route.request.url)).json()[0]
+        route.fulfill(json=[row] if directory == [""] else
+                      [{**row, "generated": True, "matchConfidence": None}, {**row, "generated": False, "matchConfidence": "probable"}])
+    page.route("**/directories?*", nested)
+    page.route("**/videos?*", marked)
+    # Choosing Folders again loads the top level.
+    section.click()
+    folder = folders.locator('[data-folder="Trailers"]')
+    expect(folder).to_contain_text("2 videos")
+    folder.click()
+    expect(folders.locator(".folder-path")).to_have_text("All folders/Trailers")
+    expect(folders.locator(".match-marker")).to_have_text(["Placeholder", "Probable match"])
+    expect(folders.locator(".directory-status")).to_have_text("2 videos shown")
+    assert asked[-1] == ["Trailers"], asked
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    folders.get_by_role("navigation", name="Folder").get_by_role("button", name="All folders", exact=True).click()
+    expect(folder).to_be_visible()
+    expect(folders.locator(".tile")).to_have_count(1)
+    assert asked[-1] == [""], asked
+    page.unroute("**/directories?*")
+    page.unroute("**/videos?*")
+    # The chosen view is kept for the library, so later reloads stay in Discover.
+    page.locator('[data-page="browse"]').click()
+    expect(page.locator("#grid .tile")).to_have_count(1)
+    expect(page.locator("#grid .match-marker")).to_have_count(0)
 
 def check_resume_shelf(page):
     # The sample library has one video. Supply a full row to test resizing and See all.
@@ -58,7 +106,17 @@ def check_versions(page, tile):
     expect(page.locator("#watch-title")).to_be_visible()
     expect(page.locator(".version-bar")).to_be_hidden()
     expect(page.locator("video")).to_have_js_property("paused", False)
+    expect(page.locator("#watch-match")).to_be_hidden()
     page.locator("#back").click()
+    # The details say when a video is a placeholder or a probable match.
+    detail = "**/videos/*"
+    for fields, text in [(dict(generated=True, matchConfidence=None), "Placeholder made from the file name"),
+                         (dict(generated=False, matchConfidence="probable"), "Probable match")]:
+        page.route(detail, lambda route: route.fulfill(json={**route.fetch().json(), **fields}))
+        tile.click()
+        expect(page.locator("#watch-match")).to_contain_text(text)
+        page.locator("#back").click()
+        page.unroute(detail)
     page.unroute(path)
 
 def check_controls(page):
@@ -113,6 +171,7 @@ with sync_playwright() as p:
         page.get_by_label("Username",exact=True).fill(os.environ["PACANIDO_USERNAME"])
         page.get_by_label("Password",exact=True).fill(os.environ["PACANIDO_PASSWORD"])
         page.get_by_role("button",name="Sign in",exact=True).click()
+        check_folders(page)
         if device==0:
             page.set_viewport_size({"width":375,"height":812})
             expect(page.locator('button[data-layout="list"]')).to_have_attribute("aria-pressed","true")
@@ -236,4 +295,4 @@ with sync_playwright() as p:
             check_versions(page, tile)
     assert not errors, errors
     browser.close()
-print("Chromium administration login, Direct Play and cross-device version resume passed.")
+print("Chromium administration login, folder view, match markers, Direct Play and cross-device version resume passed.")

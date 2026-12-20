@@ -72,7 +72,7 @@ static class Folders
             db.Run("DELETE FROM playback WHERE file IN " + files + "; DELETE FROM progress WHERE file IN " + files + "; DELETE FROM intervals WHERE file IN " + files +
                 "; DELETE FROM files WHERE id IN " + files + "; DELETE FROM feedback WHERE subject IN " + videos +
                 "; DELETE FROM feedback WHERE subject IN(SELECT id FROM records WHERE library=$lib); DELETE FROM playlists WHERE library=$lib; DELETE FROM previews WHERE video IN " + videos +
-                "; DELETE FROM videos WHERE library=$lib; DELETE FROM records WHERE library=$lib; DELETE FROM staged WHERE library=$lib; DELETE FROM changes WHERE library=$lib; DELETE FROM journal WHERE library=$lib;DELETE FROM retries WHERE library=$lib; DELETE FROM folders WHERE library=$lib; DELETE FROM providerAccess WHERE library=$lib; DELETE FROM userAccess WHERE library=$lib; DELETE FROM libraries WHERE id=$lib", ("lib", library));
+                "; DELETE FROM videos WHERE library=$lib; DELETE FROM records WHERE library=$lib; DELETE FROM staged WHERE library=$lib; DELETE FROM changes WHERE library=$lib; DELETE FROM journal WHERE library=$lib; DELETE FROM folders WHERE library=$lib; DELETE FROM providerAccess WHERE library=$lib; DELETE FROM userAccess WHERE library=$lib; DELETE FROM libraries WHERE id=$lib", ("lib", library));
             tx.Commit();
             foreach (var row in assets) Artwork.Delete((string)row["id"]!);
             return Results.NoContent();

@@ -55,6 +55,12 @@ validator_for("Page").validate({"items": [announced]})
 validator_for("SyncPage").validate({"mode": "snapshot", "items": [announced], "deleted": [], "checkpoint": "r1"})
 assert not validator_for("Match").is_valid({"confidence": "exact", "document": announced})
 assert not validator_for("SyncVideo").is_valid(dict(announced, versions=[{"id": "v1", "hashes": {}}]))
+# An index version may state its confidence. Without it the version is exact.
+indexed = {"id": "signal", "versions": [{"id": "320", "hashes": fixture["hashes"]}]}
+validator_for("HashIndexRecord").validate(indexed)
+for confidence in ("exact", "probable"):
+    validator_for("HashIndexRecord").validate({"id": "signal", "versions": [dict(indexed["versions"][0], confidence=confidence)]})
+assert not validator_for("HashIndexRecord").is_valid({"id": "signal", "versions": [dict(indexed["versions"][0], confidence="likely")]})
 # Release date filters are opt-in, only for videos, and contain only the two inclusive ends.
 day = {"publishedFrom": "2026-02-28", "publishedTo": "2026-02-28"}
 validator_for("Capabilities").validate(dict(examples[0], capabilities=["search"], collections=["videos"], filters={"videos": ["publishedOn"]}))
@@ -199,6 +205,7 @@ def conform(url, key):
                 index = records["signal"]
                 validator_for("HashIndexRecord").validate(index)
                 assert index["versions"][0]["hashes"] == fixture["hashes"]
+                assert index["versions"][0].get("confidence", "exact") in ("exact", "probable")
                 assert not records.get("relay", {}).get("versions")
                 if "videoFetch" in features:
                     fetch = {"id": "signal"}

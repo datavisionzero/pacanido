@@ -1,7 +1,6 @@
 """Check request validation, status codes and continuation rules shared by the list endpoints."""
 import json
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 
 def check(base, api, library, provider, viewer, video):
@@ -32,22 +31,13 @@ def check(base, api, library, provider, viewer, video):
     # A missing playlist is not found rather than forbidden.
     rejected(media + "/playlists/00000000-0000-0000-0000-000000000000", viewer, 404, "unknown_playlist")
 
-    # Video edits behave like record edits: a dry run reports validity, a real edit returns the next ETag.
-    path = base + catalog + "/videos/" + video
-    def send(method, url, body=None, etag=None):
-        headers = {"Authorization": "Bearer " + provider, "Content-Type": "application/json"}
-        if etag: headers["If-Match"] = etag
-        data = json.dumps(body).encode() if body is not None else None
-        with urlopen(Request(url, data=data, headers=headers, method=method), timeout=15) as response:
-            raw = response.read()
-            return response.status, response.headers, (json.loads(raw) if raw else None)
-    _, headers, details = send("GET", path)
-    title = {"title": details["title"]}
-    status, _, body = send("PATCH", path + "?validateOnly=true", title, headers["ETag"])
-    assert status == 200 and body == {"valid": True}
-    status, edited, _ = send("PATCH", path, title, headers["ETag"])
-    assert status == 204 and edited["ETag"] == '"%d"' % (details["revision"] + 1), edited["ETag"]
-    assert send("GET", path)[1]["ETag"] == edited["ETag"]
+    for method, suffix in (("POST", ""), ("PATCH", "/" + video), ("DELETE", "/" + video)):
+        try:
+            api(base, catalog + "/videos" + suffix, method, {"title": "Changed"}, provider)
+        except HTTPError as error:
+            assert error.code in (404, 405), (method, error.code)
+        else:
+            raise AssertionError("A provider changed a video")
 
     # Snapshot pages continue from the last item and match the offset continuation.
     full = api(base, catalog + "/snapshot?limit=500", token=provider)
@@ -64,4 +54,4 @@ def check(base, api, library, provider, viewer, video):
     assert [(i["kind"], i["id"]) for i in items] == [(i["kind"], i["id"]) for i in full["items"]]
     rejected(catalog + "/snapshot?after=files/x&offset=2", provider, 400, "invalid_field")
     rejected(catalog + "/snapshot?after=broken", provider, 400, "invalid_field")
-    print("List validation, status codes, video ETags and snapshot continuation passed.")
+    print("List validation, status codes, read-only video access and snapshot continuation passed.")

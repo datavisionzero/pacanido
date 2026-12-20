@@ -1,4 +1,4 @@
-"""The library catalog in the admin console: browsing, reading, creating and editing metadata, from the companion shell runner."""
+"""The library catalog in the admin console: browsing and reading videos, files, source answers and records, from the companion shell runner."""
 import json
 import re
 import os
@@ -16,12 +16,10 @@ artifacts.mkdir(parents=True, exist_ok=True)
 token = None
 
 
-def api(path, method="GET", data=None, etag=None):
+def api(path, method="GET", data=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    if etag is not None:
-        headers["If-Match"] = f'"{etag}"'
     request = urllib.request.Request(base + path, method=method, headers=headers, data=None if data is None else json.dumps(data).encode())
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -50,15 +48,25 @@ root = "/admin/libraries/" + library
 files = wait_for(lambda: api(root + "/files?limit=100"), lambda r: r["total"] == 4 and all(i["analysisStatus"] == "ready" for i in r["items"]),
                  "The fixture was not scanned and analyzed")["items"]
 by_name = {item["relativePath"]: item["id"] for item in files}
-trip = api(root + "/videos", "POST", {"fields": {"title": "The Big Trip"}, "locked": False,
-                                       "files": [{"id": by_name["Trips/The.Big.Trip.2019.1080p.mp4"], "versionLabel": "1080p"}],
-                                       "associations": [{"kind": "tags", "name": "Holiday"}]})["id"]
+# No source is connected, so the file name plugin gives every file a placeholder video.
+videos = wait_for(lambda: api(root + "/catalog?filter=videos&limit=100"), lambda r: r["total"] == 4 and all(v["generated"] for v in r["items"]),
+                  "The files did not get their placeholder videos")["items"]
+by_title = {video["title"]: video for video in videos}
+assert "Lake Weekend (2021)" in by_title and "The Big Trip (2019)" in by_title, sorted(by_title)
+lake, trip = by_title["Lake Weekend (2021)"], by_title["The Big Trip (2019)"]
+lake_file = by_name["Loose/Lake.Weekend.2021.720p.mp4"]
+assert [version["id"] for version in lake["versions"]] == [lake_file], lake["versions"]
+profile = api(root + "/videos/" + lake["id"])["profile"]
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = like_current_chrome(browser.new_page(viewport={"width": 1440, "height": 1000}))
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    # The catalog only reads: any other request to the catalog routes of the library fails the test.
+    writes = []
+    page.on("request", lambda request: writes.append(request.method + " " + request.url)
+            if request.method != "GET" and re.search(r"/admin/libraries/[^/]+/(catalog|videos|files|records)", request.url) else None)
     page.goto(base)
     page.get_by_label("Username").fill("operator")
     page.get_by_label("Password", exact=True).fill(password)
@@ -71,104 +79,85 @@ with sync_playwright() as playwright:
     main = page.get_by_role("navigation", name="Main navigation")
     expect(main).to_have_count(0)
     expect(catalog.get_by_role("link", name="Videos")).to_have_attribute("aria-current", "page")
+    expect(catalog.get_by_role("link", name="Suggestions")).to_have_count(0)
 
-    # Videos and files without a video have separate lists.
-    expect(page.locator(".video-table tbody tr")).to_have_count(1)
-    expect(page.locator(".file-results-heading")).to_contain_text("1 video")
-    expect(page.locator(".video-table tbody tr").first).to_contain_text("Holiday")
-    page.get_by_role("link", name="Without video").click()
-    expect(page.locator(".entry")).to_have_count(3)
-    assert page.url.endswith("/unassigned"), page.url
+    # Every file has a video. Placeholders are marked and counted, and the list has nothing to select or change.
+    rows = page.locator(".video-table tbody tr")
+    expect(rows).to_have_count(4)
+    expect(page.locator(".file-results-heading")).to_contain_text("4 videos")
+    lake_row = rows.filter(has_text="Lake Weekend (2021)")
+    expect(lake_row).to_contain_text("Placeholder")
+    expect(lake_row).to_contain_text("Folder and file names")
+    filters = page.get_by_role("group", name="Show")
+    expect(filters.get_by_role("button", name=re.compile("^Placeholders"))).to_contain_text("4")
+    expect(filters.get_by_role("button", name=re.compile("^Probable matches"))).to_contain_text("0")
+    expect(filters.get_by_role("button", name=re.compile("^Locked"))).to_have_count(0)
+    expect(page.locator(".catalog input[type=checkbox]")).to_have_count(0)
     page.screenshot(path=str(artifacts / "catalog-list-desktop.png"), full_page=True)
+    filters.get_by_role("button", name=re.compile("^Probable matches")).click()
+    expect(page).to_have_url(re.compile(r"filter=probable"))
+    expect(page.locator(".file-empty")).to_contain_text("Nothing matches these filters")
+    page.get_by_role("button", name="Clear filters", exact=True).click()
+    expect(rows).to_have_count(4)
+    filters.get_by_role("button", name=re.compile("^Placeholders")).click()
+    expect(filters.get_by_role("button", name=re.compile("^Placeholders"))).to_have_attribute("aria-pressed", "true")
+    expect(rows).to_have_count(4)
+    catalog.get_by_role("link", name="Without video").click()
+    assert page.url.endswith("/unassigned"), page.url
+    expect(page.locator(".file-empty")).to_contain_text("Every file belongs to a video")
 
-    # Reading a file, then creating a video from it on its own page.
-    page.get_by_role("link", name="Lake.Weekend.2021.720p.mp4").click()
-    expect(page.get_by_role("heading", name="Lake.Weekend.2021.720p.mp4")).to_be_visible()
-    page.get_by_role("link", name="Create video").click()
-    title = page.get_by_label("Title")
-    expect(title).to_have_value("Lake Weekend (2021)")
-    expect(page.get_by_label("Label for Lake.Weekend.2021.720p.mp4")).to_have_value("720p")
-    title.fill("Weekend at the lake")
-    page.get_by_role("combobox", name="Tags").fill("Holi")
-    expect(page.get_by_role("option", name="Holiday")).to_be_visible()
-    page.keyboard.press("ArrowDown")
-    page.keyboard.press("Enter")
-    page.get_by_role("combobox", name="Tags").fill("Summer")
-    expect(page.get_by_role("option", name="Add new “Summer”")).to_be_visible()
-    page.keyboard.press("Enter")
-    page.get_by_role("combobox", name="Add to Participants").fill("Kim")
-    page.keyboard.press("Enter")
-    page.get_by_label("Quality").select_option(label="Good")
-    page.screenshot(path=str(artifacts / "catalog-create-desktop.png"), full_page=True)
-    page.get_by_role("button", name="Create video", exact=True).click()
-    expect(page.get_by_text("Video created.")).to_be_visible()
-    expect(page.get_by_role("heading", name="Weekend at the lake")).to_be_visible()
-    expect(page.locator(".detail")).to_contain_text("Participants")
-    created = page.url.split("/video/")[1]
-    video = api(root + "/videos/" + created)
-    assert video["owner"] is None and video["locked"], video
-    assert video["fields"]["customInteger1"] == 2, video["fields"]
-    assert sorted(a["name"] for a in video["associations"]) == ["Holiday", "Kim", "Summer"], video["associations"]
-    assert len(api(root + "/records/tags?q=holiday")["items"]) == 1, "The existing tag was duplicated"
-
-    # Editing is a separate page; leaving with unsaved changes asks first.
-    page.goto(base + "/#catalog/" + library + "/video/" + trip)
-    expect(page.get_by_role("heading", name="The Big Trip")).to_be_visible()
+    # A video is read, not edited: its owner, why it is a placeholder and what each source answered for its file.
+    catalog.get_by_role("link", name="Videos").click()
+    page.get_by_role("link", name=re.compile("Lake Weekend")).click()
+    expect(page).to_have_url(re.compile("/video/" + lake["id"] + "$"))
+    expect(page.get_by_role("heading", name="Lake Weekend (2021)")).to_be_visible()
+    detail = page.locator(".detail")
+    expect(detail).to_contain_text("Owner: Folder and file names")
+    expect(detail).to_contain_text("Placeholder")
+    expect(detail).to_contain_text("no source has recognized this file yet")
+    expect(detail).to_contain_text("1 playable version")
+    # The labels of the library's profile name its fields and credit roles.
+    expect(detail).to_contain_text("Participants")
+    expect(detail).to_contain_text("Quality")
+    answers = detail.locator(".version-matches")
+    expect(answers).to_contain_text("Folder and file names")
+    expect(answers).to_contain_text("Matched")
+    expect(detail.locator("input, select, textarea")).to_have_count(0)
+    for name in ["Edit metadata", "Lock", "Delete video", "Hand over", "Release version"]:
+        expect(detail.get_by_role("link", name=name)).to_have_count(0)
+        expect(detail.get_by_role("button", name=name)).to_have_count(0)
+    page.screenshot(path=str(artifacts / "catalog-video-desktop.png"), full_page=True)
+    # The former edit address shows the same page.
+    page.goto(base + "/#catalog/" + library + "/video/" + trip["id"] + "/edit")
+    expect(page.get_by_role("heading", name="The Big Trip (2019)")).to_be_visible()
     expect(page.get_by_label("Title")).to_have_count(0)
-    page.get_by_role("link", name="Edit metadata").click()
-    page.get_by_label("Description").fill("Three weeks in the Alps.")
-    expect(page.get_by_text("Unsaved changes")).to_be_visible()
     main_menu.click()
     main.get_by_role("button", name="Catalog").click()
     expect(catalog.get_by_role("link", name="Videos")).to_have_attribute("aria-current", "location")
-    expect(page.get_by_label("Description")).to_have_value("Three weeks in the Alps.")
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    page.locator(".meta-editor > a.back").click()
-    expect(page.get_by_label("Description")).to_have_value("Three weeks in the Alps.")
 
-    # Someone else saves meanwhile: the form reports the conflict instead of overwriting it.
-    current = api(root + "/videos/" + trip)
-    api(root + "/videos/" + trip, "PUT", {"fields": {"title": "The Big Trip", "recordedOn": "2019-07-01"}, "locked": False,
-                                         "associations": [{"recordId": a["recordId"]} for a in current["associations"]]}, current["revision"])
-    page.get_by_role("button", name="Remove Holiday").click()
-    page.get_by_role("button", name="Save changes").click()
-    expect(page.get_by_text("The video changed while you were editing.")).to_be_visible()
-    page.get_by_role("button", name="Save mine anyway").click()
-    expect(page.get_by_text("Changes saved. The video is locked.")).to_be_visible()
-    expect(page.locator(".detail")).to_contain_text("Three weeks in the Alps.")
-    page.screenshot(path=str(artifacts / "catalog-video-desktop.png"), full_page=True)
-    video = api(root + "/videos/" + trip)
-    assert video["locked"] and video["owner"] is None and video["associations"] == [], video
-    assert video["fields"].get("recordedOn") is None, "The form overwrites the whole video when saved anyway"
+    # A file has its own page with its video, its hash and the answer of every source.
+    page.goto(base + "/#catalog/" + library + "/file/" + lake_file)
+    expect(page.get_by_role("heading", name="Lake.Weekend.2021.720p.mp4")).to_be_visible()
+    detail = page.locator(".detail")
+    expect(detail).to_contain_text("Version of a video")
+    expect(detail.get_by_role("link", name="Lake Weekend (2021)")).to_have_attribute("href", re.compile("/video/" + lake["id"] + "$"))
+    expect(detail.locator(".version-matches")).to_contain_text("Matched")
+    expect(detail).to_contain_text("OSHash")
+    for name in ["Create video", "Add to existing video"]:
+        expect(detail.get_by_role("link", name=name)).to_have_count(0)
+        expect(detail.get_by_role("button", name=name)).to_have_count(0)
+    expect(detail.locator("input, select, textarea")).to_have_count(0)
 
-    # A field error from the server lands on the field.
-    page.get_by_role("link", name="Edit metadata").click()
-    page.get_by_label("Title").fill("   ")
-    page.get_by_role("button", name="Save changes").click()
-    expect(page.locator(".field.invalid")).to_have_count(1)
-    page.get_by_role("button", name="Cancel").click()
-    page.get_by_role("button", name="Discard changes").click()
-    expect(page.get_by_role("link", name="Edit metadata")).to_be_visible()
-
-    # Several videos change at once: select them, add a new studio and lock them.
+    # Filters stay in the address and return with the Catalog menu item.
     page.goto(base + "/#catalog/" + library)
-    expect(page.locator(".video-table tbody tr")).to_have_count(2)
-    page.get_by_label("Select all videos on this page").check()
-    expect(page.get_by_role("region", name="Selection")).to_contain_text("2 videos selected")
-    page.get_by_role("button", name="Edit metadata").click()
-    page.get_by_role("radiogroup", name="Studios").get_by_role("radio", name="Add", exact=True).check()
-    page.get_by_role("combobox", name="Studios to add").fill("Lakeside Films")
-    expect(page.get_by_role("option", name="Add new “Lakeside Films”")).to_be_visible()
-    page.keyboard.press("Enter")
-    page.get_by_role("button", name="Apply to 2 videos").click()
-    expect(page.get_by_text("2 videos changed.")).to_be_visible()
-    expect(page.locator(".video-table tbody tr").first).to_contain_text("Lakeside Films")
-    for id in [trip, created]:
-        video = api(root + "/videos/" + id)
-        assert video["locked"] and "Lakeside Films" in [a["name"] for a in video["associations"]], video
+    expect(rows).to_have_count(4)
     page.get_by_label("Missing").select_option(label="No studio")
-    expect(page.locator(".file-empty")).to_contain_text("Nothing matches these filters")
-
+    expect(page).to_have_url(re.compile(r"missing=studios"))
+    expect(rows).to_have_count(4)
+    page.get_by_label("Search").fill("weekend")
+    expect(rows).to_have_count(1)
+    expect(page.locator(".file-results-heading")).to_contain_text("1 video matching “weekend”")
+    expect(page).to_have_url(re.compile(r"q=weekend"))
     filtered = page.url
     main_menu.click()
     expect(catalog).to_have_count(0)
@@ -178,31 +167,39 @@ with sync_playwright() as playwright:
     expect(page).to_have_url(filtered)
     expect(page.get_by_label("Missing")).to_have_value("studios")
 
-    # Duplicate records are merged from their list.
-    for name in ["Hiking", "Hikes"]:
-        api(root + "/records/tags", "POST", {"name": name})
-    page.goto(base + "/#catalog/" + library + "/tags?q=hik")
-    expect(page.locator(".record-table tbody tr")).to_have_count(2)
-    page.get_by_label("Select all tags on this page").check()
-    page.get_by_role("button", name="Merge").click()
-    page.get_by_role("dialog").get_by_text("Hiking", exact=True).click()
-    page.get_by_role("button", name="Keep Hiking").click()
-    expect(page.get_by_text("1 tag merged into Hiking.")).to_be_visible()
-    expect(page.locator(".record-table tbody tr")).to_have_count(1)
+    # Shared records come with the metadata of a source. Without one their lists are empty and offer nothing to add.
+    page.goto(base + "/#catalog/" + library + "/tags")
+    expect(page.locator(".file-empty")).to_contain_text("No tags yet")
+    expect(page.locator(".file-empty")).to_contain_text("Sources add them with their metadata.")
+    expect(page.get_by_role("link", name=re.compile("^New"))).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile("^(New|Merge|Delete)"))).to_have_count(0)
 
-    # Shared records have their own read and edit pages.
+    # A record's page is read-only as well. The fixture has no source, so the console gets a person from here.
+    person = {"id": "p1", "name": "Kim", "handle": "kim", "alternativeNames": ["Kimmy"], "videoCount": 1, "relatedName": None}
+    page.route(re.compile(r"/admin/libraries/[^/]+/records/people\?"), lambda route: route.fulfill(
+        json={"items": [person], "total": 1, "offset": 0, "limit": 50, "profile": profile}))
+    page.route(re.compile(r"/admin/libraries/[^/]+/records/people/p1$"), lambda route: route.fulfill(
+        json={"record": {key: person[key] for key in ["id", "name", "handle", "alternativeNames"]}, "videoCount": 1,
+              "credits": [{"role": "Actor", "count": 1}], "parent": None, "owner": None, "children": [], "studios": [], "profile": profile}))
+    page.route(re.compile(r"/admin/libraries/[^/]+/catalog\?record=p1"), lambda route: route.fulfill(
+        json={"items": [lake], "total": 1, "offset": 0, "limit": 12, "summary": {}, "folders": [], "owners": [], "record": None, "profile": profile}))
     page.goto(base + "/#catalog/" + library + "/people")
-    page.get_by_role("link", name="Kim").click()
-    expect(page.locator(".detail")).to_contain_text("Weekend at the lake")
-    page.get_by_role("link", name="Edit", exact=True).click()
-    page.get_by_label("Handle").fill("kim")
-    page.get_by_role("button", name="Save changes").click()
-    expect(page.get_by_text("Changes saved.")).to_be_visible()
-    expect(page.locator(".detail")).to_contain_text("@kim")
+    expect(page.locator(".record-table tbody tr")).to_have_count(1)
+    expect(page.locator(".record-table input[type=checkbox]")).to_have_count(0)
+    page.get_by_role("link", name=re.compile("Kim")).click()
+    expect(page.get_by_role("heading", name="Kim", exact=True)).to_be_visible()
+    detail = page.locator(".detail")
+    expect(detail).to_contain_text("@kim")
+    expect(detail).to_contain_text("Participants · 1")
+    expect(detail).to_contain_text("Lake Weekend (2021)")
+    expect(detail.locator("input, select, textarea")).to_have_count(0)
+    for name in ["Edit", "Delete"]:
+        expect(detail.get_by_role("link", name=name, exact=True)).to_have_count(0)
+        expect(detail.get_by_role("button", name=name, exact=True)).to_have_count(0)
 
     page.set_viewport_size({"width": 375, "height": 812})
     page.goto(base + "/#catalog/" + library)
-    expect(page.locator(".video-table tbody tr").first).to_be_visible()
+    expect(rows.first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile catalog overflows"
     page.screenshot(path=str(artifacts / "catalog-list-mobile.png"), full_page=True)
     menu = page.get_by_role("button", name="Menu", exact=True)
@@ -210,11 +207,12 @@ with sync_playwright() as playwright:
     menu.click()
     catalog.get_by_role("link", name="People").click()
     expect(menu).to_have_attribute("aria-expanded", "false")
-    expect(page.get_by_role("link", name="Kim")).to_be_visible()
-    page.goto(base + "/#catalog/" + library + "/video/" + trip + "/edit")
-    expect(page.get_by_label("Title")).to_be_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile editor overflows"
+    expect(page.get_by_role("link", name=re.compile("Kim"))).to_be_visible()
+    page.goto(base + "/#catalog/" + library + "/video/" + trip["id"])
+    expect(page.get_by_role("heading", name="The Big Trip (2019)")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile video page overflows"
+    assert not writes, writes
     assert not errors, errors
     browser.close()
 api("/api/logout", "POST")
-print("Catalog browsing, file and video pages, creating and editing videos, conflicts, unsaved-change guard and records passed.")
+print("Catalog lists and filters, placeholder videos, read-only video, file and record pages, source answers and the mobile layout passed.")

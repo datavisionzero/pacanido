@@ -1,9 +1,29 @@
-import {Provenance} from './catalog-references.jsx';
 import React,{useEffect,useState} from 'react';
-import {Action,Badge,Button,Glyph,formatDate} from './actions.jsx';
-import {request,flash,takeFlash,catalogHash,listHash,openedFrom,schemas,linkKinds,roles,kinds,label,roleLabel,codeTable,codeMeaning,documented,externalSource,
-  duration,size,day,fileName,plural} from './catalog-model.jsx';
-import {ConfirmDialog,Status,Thumb} from './catalog-controls.jsx';
+import {Badge,Button,Glyph,formatDate} from './actions.jsx';
+import {request,catalogHash,listHash,schemas,linkKinds,roles,kinds,label,roleLabel,codeTable,codeMeaning,documented,
+  duration,size,day,fileName,plural} from './catalog-fields.jsx';
+
+/** Thumbnail of a stored preview image, with a symbol when there is none or it cannot be loaded. */
+export function Thumb({lib,image,icon='video',large=false}){
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{setFailed(false);},[image]);
+  return <span className={'thumb'+(large?' large':'')}>{image&&!failed?
+    <img src={'/admin/libraries/'+lib+'/previews/'+image+'?size='+(large?1280:320)} alt="" loading="lazy" onError={()=>setFailed(true)}/>:<Glyph icon={icon}/>}</span>;
+}
+
+const shareStates={current:'Up to date',incoming:'Waiting for the published record',dependency:'Waiting for a referenced record',blocked:'Could not be applied',
+  ambiguous:'Ambiguous on the share',missing:'Currently unavailable on the share',archived:'Archived on the share'};
+/** The record's ID on the library's share and how far the server got with it, when the server reports it. */
+export function ShareLink({share}){
+  if(!share)return null;
+  return <p className="hint path">Share record {share.remoteId} · {shareStates[share.state]||share.state}
+    {share.checkedAt?' · Last read '+formatDate(share.checkedAt):''}</p>;
+}
+
+/** Marks a video the file name plugin created and a match the source calls probable. */
+export function MatchBadges({entry}){
+  return <>{entry.generated&&<Badge tone="accent">Placeholder</Badge>}{entry.matchConfidence==='probable'&&<Badge tone="warn">Probable match</Badge>}</>;
+}
 
 /** A stored field value for reading; unset values say so instead of leaving a gap. */
 export function Value({profile,kind,def,value}){
@@ -27,38 +47,25 @@ export function FieldFacts({profile,kind,values,group,skip=[]}){
     <dd><Value profile={profile} kind={kind} def={def} value={values[def.key]}/></dd></div>)}</dl>;
 }
 
-/** Loads a detail document and reloads it after actions. */
+/** Loads a detail document. */
 function useDetail(path){
-  const [data,setData]=useState(null),[error,setError]=useState(null),[revision,setRevision]=useState(0);
+  const [data,setData]=useState(null),[error,setError]=useState(null);
   useEffect(()=>{
     let live=true;
     request(path).then(result=>{if(live){setData(result);setError(null);}}).catch(e=>{if(live)setError(e);});
     return ()=>{live=false;};
-  },[path,revision]);
-  return {data,error,reload:()=>setRevision(r=>r+1)};
-}
-
-function useActions(reload){
-  const [message,setMessage]=useState(()=>{const text=takeFlash();return text?{text}:null;}),[working,setWorking]=useState(false);
-  async function act(work,done){
-    setWorking(true);setMessage(null);
-    try{await work();setMessage({text:done});reload();}
-    catch(e){setMessage({text:e.message,tone:'error'});}
-    finally{setWorking(false);}
-  }
-  return {message,setMessage,working,act};
+  },[path]);
+  return {data,error};
 }
 
 export function Missing({error,back,noun}){
   return <div className="empty-page"><h2>{error.status===404?'This '+noun+' no longer exists':noun[0].toUpperCase()+noun.slice(1)+' could not be loaded'}</h2>
-    <p>{error.status===404?'It may have been deleted or merged.':error.message} <a href={back}>Back to the catalog</a></p></div>;
+    <p>{error.status===404?'It may have been removed or merged.':error.message} <a href={back}>Back to the catalog</a></p></div>;
 }
 
 export function VideoView({lib,id}){
   const libId=lib.id,path='libraries/'+libId+'/videos/'+id;
-  const {data:video,error,reload}=useDetail(path);
-  const {message,setMessage,working,act}=useActions(reload);
-  const [dialog,setDialog]=useState(null),[plugin,setPlugin]=useState('');
+  const {data:video,error}=useDetail(path);
   useEffect(()=>{window.scrollTo(0,0);},[id]);
   const back=listHash(libId);
   if(error)return <Missing error={error} back={back} noun="video"/>;
@@ -67,8 +74,6 @@ export function VideoView({lib,id}){
   const linked=kind=>video.associations.filter(a=>a.kind===kind);
   const cover=video.primaryPreviewImageId||video.previewImages[0]?.id;
   const playable=video.versions.filter(v=>v.available&&v.analysisStatus==='ready').length;
-  const self=catalogHash(libId,'video',id);
-  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept,matchGeneration:s.matchGeneration}}),accept?'Suggestion applied.':'Suggestion dismissed.');
   return <article className="detail" aria-labelledby="detail-title">
     <a className="back" href={back}><Glyph icon="back"/>Videos &amp; files</a>
     <header className="detail-hero">
@@ -76,25 +81,18 @@ export function VideoView({lib,id}){
       <div className="hero-body">
         <p className="eyebrow">Video</p>
         <h2 id="detail-title">{fields.title}</h2>
-        <Provenance lib={libId} kind="videos" id={id}/>
+        <ShareLink share={video.share}/>
         <div className="detail-badges">
           <Badge tone={video.owner?'neutral':'warn'}>{video.owner?'Owner: '+video.owner.name+(video.owner.kind==='key'?' (API key)':''):'No owner'}</Badge>
-          {video.locked&&<Badge tone="accent">Locked</Badge>}
+          <MatchBadges entry={video}/>
+          {video.matchConfidence==='exact'&&<Badge tone="ok">Exact match</Badge>}
           <Badge tone={playable?'ok':'warn'}>{playable?plural(playable,'playable version','playable versions'):'Not playable'}</Badge>
         </div>
-        <div className="actions">
-          <Button primary icon="edit" label="Edit metadata" href={self+'/edit'} onClick={()=>openedFrom(self)}/>
-          <Button type="button" icon={video.locked?'unlock':'lock'} label={video.locked?'Unlock':'Lock'} disabled={working}
-            onClick={()=>act(()=>request(path+'/lock',{method:'PUT',body:{locked:!video.locked}}),video.locked?'Video unlocked. Its owner can change it again.':'Video locked. Plugins and API keys leave it as it is.')}/>
-        </div>
-        <p className="hint">{video.locked?'Locked: plugins and API keys change this video only when they state the lock explicitly.':'Not locked: its owner may rewrite it. Editing locks it by default.'}</p>
+        <p className="hint">{video.generated?'A placeholder: no source has recognized this file yet, so the title comes from its name. A later match replaces the metadata and keeps favorites, ratings, playlists and history. See under Versions what each source answered.':
+          video.matchConfidence==='probable'?'The source calls this match probable. It is marked until the source confirms it as exact.':
+          'Metadata comes from the owner and is not edited here.'}</p>
       </div>
     </header>
-    <Status message={message}/>
-    {video.handover&&<p className="callout">{video.handover.state==='none'?
-      <>Handed over to {video.handover.pluginName}, but the plugin did not recognize any of its files, so the video stays as it is. Hand it over to another plugin or edit it yourself.</>:
-      <>Handed over to {video.handover.pluginName}: the plugin takes the video with its next result.</>}</p>}
-    {video.suggestions.length>0&&<Suggestions items={video.suggestions} working={working} decide={decide} video/>}
 
     <section className="detail-section"><h3>Description</h3>
       {fields.description?<p className="prose">{fields.description}</p>:<p className="unset">No description.</p>}</section>
@@ -127,28 +125,8 @@ export function VideoView({lib,id}){
         <p className="unset">No preview images yet. The server generates them when previews are enabled for the library.</p>}</section>
 
     <section className="detail-section"><h3>Versions <span className="count">{video.versions.length}</span></h3>
-      {video.versions.length?<ul className="versions">{video.versions.map(file=><Version key={file.id} lib={libId} file={file}
-        actions={<Button type="button" icon="close" label="Release version" disabled={working} onClick={()=>setDialog({release:file})}/>}/>)}</ul>:
-        <p className="unset">This video has no file. Add a file from its own page with “Add to existing video”.</p>}</section>
-
-    <section className="detail-section manage"><h3>Manage</h3>
-      {video.plugins.length>0&&<div className="manage-row"><div><strong>Hand over to a plugin</strong><p className="hint">The plugin takes this video over with its next result for one of the versions. A locked video must be unlocked first.</p></div>
-        <Button type="button" icon="hand" label="Hand over …" disabled={working||video.locked} onClick={()=>{setPlugin(video.plugins[0].id);setDialog({handover:true});}}/></div>}
-      <div className="manage-row danger-zone"><div><strong>Delete video</strong><p className="hint">The files stay in the library without a video. Ratings, viewing history and playlist entries for this video are deleted for every user.</p></div>
-        <Button type="button" danger icon="trash" label="Delete video …" disabled={working} onClick={()=>setDialog({remove:true})}/></div>
-    </section>
-
-    {dialog?.release&&<ConfirmDialog title="Release this version?" confirmLabel="Release version" onClose={()=>setDialog(null)}
-      onConfirm={async()=>{await request('libraries/'+libId+'/files/'+dialog.release.id+'/video',{method:'DELETE'});setDialog(null);setMessage({text:'Version released. The plugins match the file again.'});reload();}}>
-      <p><strong>{fileName(dialog.release.relativePath)}</strong> becomes a file without a video. The plugins of the library match it again, so it may end up in another video.</p></ConfirmDialog>}
-    {dialog?.handover&&<ConfirmDialog title="Hand over to a plugin" confirmLabel="Hand over" onClose={()=>setDialog(null)}
-      onConfirm={async()=>{await request('libraries/'+libId+'/handover',{method:'POST',body:{plugin,videos:[id]}});setDialog(null);setMessage({text:'Handed over. The plugin takes the video with its next result.'});reload();}}>
-      <label>Plugin<select value={plugin} onChange={e=>setPlugin(e.target.value)}>{video.plugins.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-      <p className="hint">The plugin replaces the metadata of “{fields.title}” with its own. If it finds nothing, the video stays as it is.</p></ConfirmDialog>}
-    {dialog?.remove&&<ConfirmDialog title={'Delete “'+fields.title+'”?'} danger confirmLabel="Delete video" onClose={()=>setDialog(null)}
-      onConfirm={async()=>{await request(path,{method:'DELETE',etag:video.revision});location.replace(back);}}>
-      <p>{video.versions.length?plural(video.versions.length,'file stays','files stay')+' in the library without a video, so the plugins may match '+(video.versions.length===1?'it':'them')+' again.':'The video has no files.'}</p>
-      <p>Ratings, favorites, viewing history and playlist entries for this video are deleted for every user. This cannot be undone.</p></ConfirmDialog>}
+      {video.versions.length?<ul className="versions">{video.versions.map(file=><Version key={file.id} lib={libId} file={file}/>)}</ul>:
+        <p className="unset">This video has no file.</p>}</section>
   </article>;
 }
 
@@ -162,24 +140,30 @@ export function ProfileSection({profile,kind,values}){
     {custom}{ids}</section>;
 }
 
-function Suggestions({items,working,decide,video=false}){
-  return <section className="detail-section suggestions"><h3>Plugin suggestions <span className="count">{items.length}</span></h3>
-    <p className="hint">{video?'A plugin recognized a version of this video but may not change it on its own. Applying a suggestion lets the plugin take over the whole video with its metadata.':
-      'A plugin recognized this file but waits for your decision. Applying creates the video from the plugin’s metadata.'}</p>
-    <ul className="suggestion-list">{items.map(s=><li key={s.plugin+s.file}>
-      <div><p className="eyebrow">{s.pluginName}{s.confidence&&' · '+s.confidence+' confidence'}</p><strong>{s.title||'Untitled'}</strong>
-        {s.description&&<p className="hint clamp">{s.description}</p>}
-        {(s.people.length>0||s.studios.length>0)&&<small>{[...s.studios,...s.people].join(', ')}</small>}
-        {s.note&&<small>{s.note}</small>}</div>
-      <div className="actions"><Button type="button" primary icon="save" label="Apply" disabled={working} onClick={()=>decide(s,true)}/>
-        <Button type="button" label="Dismiss" disabled={working} onClick={()=>decide(s,false)}/></div>
-    </li>)}</ul></section>;
+const matchStates={applied:'Matched',none:'No match',failed:'Failed',outranked:'Outranked'};
+const matchTones={applied:'ok',failed:'warn',outranked:'accent'};
+const hashErrors={file_too_small:'The file is smaller than 131,072 bytes, so it has no OSHash. Sources that match by hash cannot recognize it.'};
+
+/** What each source of the library answered for a file, in the library's order. It shows why a file is still a placeholder. */
+export function Matches({file}){
+  const matches=file.matches||[];
+  return <div className="version-matches">
+    <h4>Sources</h4>
+    {file.hashError&&<p className="callout">{hashErrors[file.hashError]||'No OSHash: '+file.hashError}</p>}
+    {!file.oshash&&!file.hashError&&<p className="hint">The OSHash is not calculated yet. Sources that match by hash answer after that.</p>}
+    {matches.length?<ul className="plain-list">{matches.map(m=><li key={m.plugin}>
+      <strong>{m.pluginName}</strong> <Badge tone={matchTones[m.state]||'neutral'}>{matchStates[m.state]||m.state}{m.state==='applied'&&m.confidence?' · '+m.confidence:''}</Badge>
+      {m.state==='outranked'&&<small> A source of the same or a higher priority holds the video. Tried again when the order changes.</small>}
+      {m.error&&<small> {m.error}</small>}
+      {m.at>0&&<small> · {formatDate(m.at)}</small>}</li>)}</ul>:
+      <p className="hint">No source has answered for this file yet.</p>}
+  </div>;
 }
 
 function track(stream){return [stream.language||'Unknown language',stream.codec,stream.title,stream.isDefault&&'default',stream.forced&&'forced'].filter(Boolean).join(' · ');}
 
 /** One file: what it is, where it lies and whether it plays, with a preview and its technical details. */
-function Version({lib,file,actions,open=false}){
+function Version({lib,file,open=false}){
   const [preview,setPreview]=useState(false),[failed,setFailed]=useState(false);
   const streams=file.analysis?.streams||[],video=streams.find(s=>s.type==='video');
   const audio=streams.filter(s=>s.type==='audio'),subtitles=streams.filter(s=>s.type==='subtitle');
@@ -197,8 +181,8 @@ function Version({lib,file,actions,open=false}){
       {failed&&<p className="callout" role="alert">This browser cannot play the file, or the file is no longer available.</p>}</div>:null)}
     <div className="actions">
       {file.available&&file.analysisStatus==='ready'&&<Button type="button" icon={preview?'close':'play'} label={preview?'Close preview':'Preview'} onClick={()=>{setPreview(!preview);setFailed(false);}}/>}
-      {actions}
     </div>
+    <Matches file={file}/>
     <details className="version-details" open={open}><summary>Technical details</summary>
       <dl className="facts detail-facts">{facts.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value?<span className="prose mono">{value}</span>:<span className="unset">Not available</span>}</dd></div>)}
         {file.missing&&file.missingSince>0&&<div><dt>Missing since</dt><dd>{formatDate(file.missingSince)}</dd></div>}</dl>
@@ -208,15 +192,12 @@ function Version({lib,file,actions,open=false}){
 }
 
 export function FileView({lib,id}){
-  const libId=lib.id,{data,error,reload}=useDetail('libraries/'+libId+'/files/'+id);
-  const {message,setMessage,working,act}=useActions(reload);
-  const [assign,setAssign]=useState(false);
+  const libId=lib.id,{data,error}=useDetail('libraries/'+libId+'/files/'+id);
   useEffect(()=>{window.scrollTo(0,0);},[id]);
   const back=listHash(libId);
   if(error)return <Missing error={error} back={back} noun="file"/>;
   if(!data)return <p role="status" className="hint">Loading file …</p>;
-  const {file,video}=data,self=catalogHash(libId,'file',id);
-  const decide=(s,accept)=>act(()=>request('plugins/suggestions/'+encodeURIComponent(s.plugin)+'/'+s.file,{method:'POST',body:{accept,matchGeneration:s.matchGeneration}}),accept?'Suggestion applied.':'Suggestion dismissed.');
+  const {file,video}=data;
   return <article className="detail" aria-labelledby="detail-title">
     <a className="back" href={back}><Glyph icon="back"/>Videos &amp; files</a>
     <header className="detail-hero file-hero">
@@ -226,36 +207,10 @@ export function FileView({lib,id}){
         <h2 id="detail-title">{fileName(file.relativePath)}</h2>
         <div className="detail-badges">{video?<Badge tone="accent">Version of a video</Badge>:<Badge>No video</Badge>}</div>
         {video?<p>This file is {file.versionLabel?<>the version “{file.versionLabel}” </>:'a version '}of <a href={catalogHash(libId,'video',video.id)}>{video.title}</a>.</p>:
-          <><p className="hint">No plugin has created a video for this file yet. You can create one yourself or add the file to an existing video.</p>
-          <div className="actions"><Button primary icon="add" label="Create video" href={self+'/new'} onClick={()=>openedFrom(self)}/>
-            <Button type="button" icon="video" label="Add to existing video …" onClick={()=>setAssign(true)}/></div></>}
+          <p className="hint">This file has no video yet. The file name plugin creates one once every other source of the library has answered. See below what each source answered.</p>}
       </div>
     </header>
-    <Status message={message}/>
-    {data.suggestions.length>0&&<Suggestions items={data.suggestions} working={working} decide={decide} video={!!video}/>}
     <section className="detail-section"><h3>File</h3>
       <ul className="versions"><Version lib={libId} file={file} open/></ul></section>
-    {assign&&<AssignDialog lib={libId} file={file} draft={data.draft} onClose={()=>setAssign(false)} onDone={videoId=>{flash('The file is now a version of this video.');location.hash=catalogHash(libId,'video',videoId);}}/>}
   </article>;
-}
-
-function AssignDialog({lib,file,draft,onClose,onDone}){
-  const [query,setQuery]=useState(draft.title||''),[results,setResults]=useState(null),[selected,setSelected]=useState(''),[labelText,setLabel]=useState(draft.versionLabel||'');
-  useEffect(()=>{
-    let live=true;
-    const timer=setTimeout(()=>request('libraries/'+lib+'/catalog?'+new URLSearchParams({filter:'videos',q:query.trim(),limit:'8'}))
-      .then(r=>{if(live)setResults(r.items);}).catch(()=>{if(live)setResults([]);}),200);
-    return ()=>{live=false;clearTimeout(timer);};
-  },[query]);
-  return <ConfirmDialog title="Add to an existing video" wide confirmLabel="Add as version" disabled={!selected} onClose={onClose}
-    onConfirm={async()=>{await request('libraries/'+lib+'/files/'+file.id+'/video',{method:'PUT',body:{videoId:selected,versionLabel:labelText.trim()||null}});onDone(selected);}}>
-    <p className="hint">{fileName(file.relativePath)} becomes another version of the video you choose. The video keeps its metadata.</p>
-    <label className="file-search">Find video<div><Glyph icon="search"/><input type="search" autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Title or file name"/></div></label>
-    <fieldset className="assign-results"><legend className="visually-hidden">Videos</legend>
-      {results==null?<p className="hint">Searching …</p>:results.length===0?<p className="hint">No video matches.</p>:results.map(v=>
-        <label key={v.id} className={'assign-option'+(selected===v.id?' selected':'')}><input type="radio" name="assign-video" value={v.id} checked={selected===v.id} onChange={()=>setSelected(v.id)}/>
-          <Thumb lib={lib} image={v.coverId}/><span><strong>{v.title}</strong><small>{plural(v.versions.length,'version','versions')}{v.locked?' · Locked':''}</small></span></label>)}
-    </fieldset>
-    <label>Version label<input value={labelText} maxLength={255} onChange={e=>setLabel(e.target.value)} placeholder="For example 1080p or Director’s cut"/></label>
-  </ConfirmDialog>;
 }

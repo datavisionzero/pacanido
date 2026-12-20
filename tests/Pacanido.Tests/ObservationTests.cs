@@ -18,7 +18,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     string contract = "1.0.0-draft.3";
     string[] permissions = ["read", "confirm"];
     readonly List<string> operations = [];
-    int probes, lookups;
+    int probes, lookups, batches;
     Action? onRecords;
     readonly TaskCompletionSource resolving = new(TaskCreationOptions.RunContinuationsAsynchronously);
     EndpointServer server = null!;
@@ -59,6 +59,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
                     return new { id, status = "match", match };
                 }).Reverse().ToArray() });
             case "contributions/v1/records/batch":
+                ++batches;
                 Assert.Equal("""{"items":["exvideo000000001"]}""", body);
                 onRecords?.Invoke();
                 if (mode == "incomplete_record") return Reply(new { items = new[] { new { id = Video } } });
@@ -78,7 +79,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
                     Assert.Equal(2, JsonNode.Parse(body!)!["items"]!.AsArray().Count);
                     return Reply(new { items = new[] { new { status = "disputed" }, new { status = "counted" } } });
                 }
-                Assert.Equal(Expected, body);
+                Assert.Equal(Expected.Replace(Version, version), body);
                 operations.Add(Assert.Single(req.Headers.GetValues("Idempotency-Key")));
                 if (mode == "lost") throw new HttpRequestException("private-detail");
                 if (mode == "maintenance") return new(HttpStatusCode.ServiceUnavailable) { Headers = { RetryAfter = new(TimeSpan.FromSeconds(300)) } };
@@ -90,7 +91,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         }
     }
 
-    async Task<EndpointServer> Start(bool batch = true, string endpoint = Endpoint)
+    async Task<EndpointServer> Start(bool batch = true, string endpoint = Endpoint, bool index = false)
     {
         server = await EndpointServer.Start(MatchObservations.Map, (s, store) =>
         {
@@ -105,12 +106,13 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
             INSERT INTO folders(id,library,path,reachable) VALUES('lib','lib',$path,1),('other','other',$path,1)
             """, ("path", server.Test.Directory));
         var source = new MetadataSource(new Uri(endpoint), new("1", "Share", "bearer", ["*"],
-            batch ? ["hashLookup", "batchLookup"] : ["hashLookup"], ["oshash"], batch ? 100 : null));
-        plugin = host.AddSource(source, "Share", "server-key", ["lib", "other"], false);
+            index ? ["sync", "videoFetch"] : batch ? ["hashLookup", "batchLookup"] : ["hashLookup"], index ? null : ["oshash"],
+            batch && !index ? 100 : null, SyncCollections: index ? ["hashIndex"] : null));
+        plugin = host.AddSource(source, "Share", "server-key", ["lib", "other"], index ? "index" : "remote");
         return server;
     }
 
-    string Add(string id, string library = "lib")
+    string Add(string id, string library = "lib", bool matched = true)
     {
         var path = Path.Combine(server.Test.Directory, id + ".mp4");
         var data = new byte[131072];
@@ -122,6 +124,16 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
             VALUES($id,$lib,$rel,$size,$modified,1,$hash,'fixture')
             """, ("id", id), ("lib", library), ("rel", Path.GetFileName(path)), ("size", data.Length),
             ("modified", File.GetLastWriteTimeUtc(path).Ticks), ("hash", Hash));
+        if (matched)
+        {
+            db.Run("""
+                INSERT OR IGNORE INTO videos(id,library,title,createdAt,owner) VALUES($lib,$lib,'Harbor','now',$owner);
+                UPDATE files SET video=$lib WHERE id=$id;
+                INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
+                    VALUES($lib,$plugin,'videos',$video,'Share',$lib)
+                """, ("lib", library), ("owner", plugin.ProviderId), ("id", id), ("plugin", plugin.Id), ("video", Video));
+            PluginMatching.Applied(db, plugin.Id, library, [id]);
+        }
         return path;
     }
 
@@ -140,14 +152,14 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ProbableLookupIsIndependentOfImport(bool batch)
+    public async Task ProbableLookupQueuesAnObservationWhenApplied(bool batch)
     {
         await using var fixture = await Start(batch);
         Assert.False((bool)(await Settings())["enabled"]!);
         await worker.RunOnce(default);
         Assert.Equal(0, probes);
         await Settings(true);
-        Add("private");
+        Add("private", matched: false);
         var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
         Assert.True(await runner.MatchFiles(plugin, default));
         Assert.Empty(operations);
@@ -155,8 +167,8 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         Assert.Single(operations);
         Assert.Equal(1, lookups);
         using var db = server.Test.Open();
-        Assert.Equal("suggested", db.Rows("SELECT state FROM pluginMatches").Single()["state"]);
-        Assert.Null(db.Rows("SELECT video FROM files").Single()["video"]);
+        Assert.Single(db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied' AND confidence='probable'"));
+        Assert.NotNull(db.Rows("SELECT video FROM files").Single()["video"]);
         Assert.False(await runner.MatchFiles(plugin, default));
         await worker.RunOnce(default);
         Assert.Single(operations);
@@ -362,12 +374,12 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         mode = "exact";
         status = "disputed";
         await Settings(true);
-        Add("one");
+        Add("one", matched: false);
         using var db = server.Test.Open();
         var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
         for (int pass = 0; pass < 2; pass++)
         {
-            db.Run("DELETE FROM pluginMatches WHERE file='one'");
+            db.Run("DELETE FROM pluginMatches WHERE file='one'; UPDATE files SET video=NULL WHERE id='one'");
             Assert.True(await runner.MatchFiles(plugin, default));
             await worker.RunOnce(default);
             Assert.Equal(1, (int)(await Settings())["results"]!["disputed"]!);
@@ -377,21 +389,21 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     }
 
     [Fact]
-    public async Task FilenamePlaceholderDoesNotHideAProbableHashMatch()
+    public async Task BackfillSkipsUnmatchedFilesWithoutAnyLookup()
     {
         await using var fixture = await Start();
-        await Settings(true);
-        Add("one");
-        await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(plugin, default);
+        Add("private", matched: false);
         using var db = server.Test.Open();
         var owner = PluginHost.Register(db, FileNames.Manifest);
         db.Run("""
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('local','lib','Title','now',$owner);
             UPDATE files SET video='local'
             """, ("owner", owner));
+        await Settings(true);
         await worker.RunOnce(default);
-        Assert.Single(operations);
-        Assert.Equal(owner, db.Rows("SELECT owner FROM videos").Single()["owner"]);
+        Assert.Empty(operations);
+        Assert.Equal(0, lookups);
+        Assert.Equal(0, (int)(await Settings())["pending"]!);
     }
 
     [Fact]
@@ -436,17 +448,81 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal(HttpStatusCode.Conflict, (await server.Send(HttpMethod.Put, Route(), EndpointServer.AdminToken,
             new { enabled = true, endpoint = "https://elsewhere.test/api/" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await server.Send(HttpMethod.Put, Route(), EndpointServer.AdminToken,
-            new { enabled = true, endpoint = Endpoint, apiKey = "editor" })).StatusCode);
+            new { enabled = true, endpoint = Endpoint, apiKey = "other-key" })).StatusCode);
         Assert.Equal(0, probes);
         mode = "old";
         Assert.Equal("unsupported", (string?)(await Settings(true))["permission"]);
         mode = "deny";
         Assert.Equal("denied", (string?)(await Settings(true))["permission"]);
-        Add("one");
+        Add("one", matched: false);
         await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(plugin, default);
         await worker.RunOnce(default);
         Assert.Equal(1, lookups);
         Assert.Equal(2, probes);
         Assert.Empty(operations);
+    }
+
+    void SeedIndex(SqliteConnection db) =>
+        db.Run("""
+            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt)
+                VALUES(1,'lib',$plugin,'hashIndex',0,15,'idle',1);
+            INSERT INTO sourceRecords(id,job,pending,remoteId,name,bytes) VALUES(1,1,0,$video,'Harbor',1);
+            INSERT INTO sourceHashes VALUES(1,$version,'oshash',$hash)
+            """, ("plugin", plugin.Id), ("video", Video), ("version", Version), ("hash", Hash));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnIndexCorrectionCanReplaceOnlyTheVersionId(bool alreadySent)
+    {
+        await using var fixture = await Start(index: true);
+        using var db = server.Test.Open();
+        SeedIndex(db);
+        Add("file");
+        await Settings(true);
+        var original = db.Rows("SELECT seq FROM observationQueue").Single()["seq"];
+        if (alreadySent)
+        {
+            await worker.RunOnce(default);
+            Assert.Single(operations);
+            SourceMatching.Published(db, 1);
+            Assert.Empty(db.Rows("SELECT * FROM observationQueue"));
+        }
+        version = "exver00003";
+        db.Run("UPDATE sourceHashes SET version=$version", ("version", version));
+        SourceMatching.Published(db, 1);
+        var queued = db.Rows("SELECT seq, version FROM observationQueue").Single();
+        Assert.Equal(version, queued["version"]);
+        Assert.NotEqual(original, queued["seq"]);
+        await worker.RunOnce(default);
+        SourceMatching.Published(db, 1);
+        Assert.Empty(db.Rows("SELECT * FROM observationQueue"));
+        Assert.Equal(alreadySent ? 2 : 1, operations.Count);
+        Assert.Equal((0, 0), (lookups, batches));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task IndexUsesOnlyAnAppliedPublishedVersion(bool enabledFirst, bool withdrawn)
+    {
+        await using var fixture = await Start(index: true);
+        using var db = server.Test.Open();
+        SeedIndex(db);
+        Add("private", matched: false);
+        if (enabledFirst) await Settings(true);
+        Add("matched");
+        if (enabledFirst) MatchObservations.Enqueue(db, "lib", plugin.Id, "matched");
+        else await Settings(true);
+        Assert.Equal(1, (int)(await Settings())["pending"]!);
+        db.Run("UPDATE sourceSync SET intervalMinutes=5");
+        if (withdrawn) db.Run("DELETE FROM sourceRecords");
+        await worker.RunOnce(default);
+        Assert.True((bool)(await Settings())["enabled"]!);
+        Assert.Equal(0, (int)(await Settings())["pending"]!);
+        Assert.Equal(withdrawn ? 0 : 1, operations.Count);
+        Assert.Equal(0, lookups);
+        Assert.Equal(0, batches);
     }
 }

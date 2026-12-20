@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Metadata source API",
-    "version": "1.0.0-draft.8",
+    "version": "1.0.0-draft.9",
     "description": "External catalog service called by a metadata client. Retain the configured base path. Use either anonymous access or a service-issued Bearer key for all operations."
   },
   "security": [
@@ -1287,6 +1287,14 @@
                 },
                 "id": {
                   "$ref": "#/components/schemas/RecordId"
+                },
+                "confidence": {
+                  "type": "string",
+                  "description": "How sure the service is that a file with these hashes is this video. Absent means exact.",
+                  "enum": [
+                    "exact",
+                    "probable"
+                  ]
                 }
               },
               "additionalProperties": false

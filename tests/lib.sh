@@ -27,3 +27,21 @@ run_db_fixture() {
         -e PACANIDO_TEST_PASSWORD -e PACANIDO_TEST_DATA=/data -e PACANIDO_TEST_MEDIA=/media \
         -e PACANIDO_BASE_URL=http://127.0.0.1:8080 --entrypoint python3 "$2" /fixture.py
 }
+
+# Use the container's loopback interface. The source disappears with the server.
+start_sample_source() {
+    docker exec -i "$1" sh -c 'cat > /tmp/sample.py' <tests/sample.py
+    docker exec -d "$1" python3 /tmp/sample.py
+    docker exec -i "$1" python3 - <<'PY'
+import time
+from urllib.request import urlopen
+for attempt in range(50):
+    try:
+        with urlopen("http://127.0.0.1:19091/v1/capabilities", timeout=1) as response:
+            break
+    except OSError:
+        time.sleep(.1)
+else:
+    raise RuntimeError("The test metadata source did not start")
+PY
+}
