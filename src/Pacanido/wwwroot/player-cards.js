@@ -16,6 +16,13 @@ function cardValue(row, key) {
   return String(value).trim();
 }
 
+// What a card and the details say about where a video's metadata comes from. An exact match says nothing.
+export function matchMarker(row) {
+  if (row.generated) return {label: 'Placeholder', title: 'Placeholder made from the file name, until a source matches the file.'};
+  if (row.matchConfidence === 'probable') return {label: 'Probable match', title: 'Probable match. The source is not certain that this file is this video.'};
+  return null;
+}
+
 function remember(key, value) {
   try { localStorage.setItem(key, value); } catch { /* Private browsing may disable storage. */ }
 }
@@ -137,6 +144,15 @@ export function createCards({api, prefix, stored, report, image, play, quick, pr
       badge.title = row.availableVersions+' versions';
       thumb.append(badge);
       button.setAttribute('aria-description',badge.title);
+    }
+    const marker = matchMarker(row);
+    if (marker) {
+      const badge = document.createElement('span');
+      badge.className = 'match-marker';
+      badge.textContent = marker.label;
+      badge.title = marker.title;
+      thumb.append(badge);
+      button.setAttribute('aria-description',[button.getAttribute('aria-description'),marker.title].filter(Boolean).join('. '));
     }
     const position = resume || progress(row.id);
     if (position?.durationMs > 0) {

@@ -1,10 +1,12 @@
 using Microsoft.Data.Sqlite;
 
-sealed record SyncSettings(int IntervalHours = 0, bool Images = false, bool Rebuild = false);
+sealed record SyncSettings(int IntervalMinutes = 0, bool Images = false, bool Rebuild = false);
 
 static class SourceCache
 {
     const string Root = "/admin/libraries/{library}/metadata-sources/{id}/cache";
+    /// <summary>The shortest schedule and the schedule a bound share starts with, in minutes.</summary>
+    internal const int MinInterval = 5, DefaultInterval = 15;
 
     static string Authorize(HttpContext ctx, SqliteConnection db, string library, string id)
     {
@@ -28,7 +30,7 @@ static class SourceCache
             using var db = store.Open();
             Authorize(ctx, db, library, id);
             return db.Rows("""
-                SELECT s.collection,s.state,s.intervalHours,s.images,s.completedAt,s.due,s.processed,s.error,
+                SELECT s.collection,s.state,s.intervalMinutes,s.images,s.completedAt,s.due,s.processed,s.error,
                     (SELECT count(*) FROM sourceRecords WHERE job=s.id AND pending=0) AS records,
                     (SELECT coalesce(sum(bytes),0) FROM sourceRecords WHERE job=s.id) AS bytes
                 FROM sourceSync s WHERE s.library=$lib AND s.plugin=$id ORDER BY s.collection
@@ -44,21 +46,21 @@ static class SourceCache
             if (source == null || !host.Enabled(id) || !source.Capabilities.CanSync(collection) || !source.SupportsProfile(db, profile)
                 || input.Images && (collection is not ("people" or "videos") || !source.Capabilities.Capabilities.Contains("artwork")))
                 throw new ApiError(400, "unsupported_collection", "Check the enabled source, collection, profile and image support.");
-            if (input.IntervalHours is < 0 or > 8760)
-                throw new ApiError(400, "invalid_field", "Use 0 for manual sync or 1–8760 hours.");
-            if (input.IntervalHours != 0 && db.Rows("SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id AND matchMode='offline'",
+            if (input.IntervalMinutes is not (0 or >= MinInterval and <= 525_600))
+                throw new ApiError(400, "invalid_field", "Use 0 for manual sync or 5–525600 minutes.", "intervalMinutes");
+            if (input.IntervalMinutes != 0 && db.Rows("SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id AND matchMode='offline'",
                 ("lib", library), ("id", id)).Count != 0)
                 throw new ApiError(400, "offline_schedule", "Use manual sync in offline mode.");
             var args = new (string, object?)[] { ("lib", library), ("plugin", id), ("kind", collection), ("images", input.Images),
-                ("interval", input.IntervalHours), ("now", Scanner.Now), ("rebuild", input.Rebuild) };
+                ("interval", input.IntervalMinutes), ("now", Scanner.Now), ("rebuild", input.Rebuild) };
             db.Run("""
-                INSERT INTO sourceSync(library,plugin,collection,images,intervalHours,state,due)
+                INSERT INTO sourceSync(library,plugin,collection,images,intervalMinutes,state,due)
                 VALUES($lib,$plugin,$kind,$images,$interval,'syncing',$now)
                 ON CONFLICT(library,plugin,collection) DO UPDATE SET
                     checkpoint=CASE WHEN NOT $rebuild AND images=$images THEN checkpoint END,
                     cursor=CASE WHEN NOT $rebuild AND images=$images THEN cursor END,
                     processed=CASE WHEN NOT $rebuild AND images=$images AND cursor IS NOT NULL THEN processed ELSE 0 END,
-                    images=$images,intervalHours=$interval,state='syncing',due=$now,error=NULL,attempts=0,recovering=0,revision=revision+1;
+                    images=$images,intervalMinutes=$interval,state='syncing',due=$now,error=NULL,attempts=0,recovering=0,revision=revision+1;
                 DELETE FROM sourceRecords WHERE pending=1 AND job IN
                     (SELECT id FROM sourceSync WHERE library=$lib AND plugin=$plugin AND collection=$kind AND cursor IS NULL)
                 """, args);
@@ -83,7 +85,8 @@ static class SourceCache
             using var tx = db.BeginTransaction();
             Authorize(ctx, db, library, id);
             var job = Job(db, library, id, collection);
-            SourceMatching.Published(db, job);
+            // Deleting the cache invalidates in-flight matches, but publishes no new facts.
+            if (collection is "hashIndex" or "videos") SourceMatching.Reset(db, library, id);
             db.Run("DELETE FROM sourceSync WHERE id=$job", ("job", job));
             tx.Commit();
             return Results.NoContent();

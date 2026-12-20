@@ -1,5 +1,5 @@
 #!/bin/sh
-# Plugin catalog, installation, restart, hash lookup matching, suggestions and removal.
+# Plugin catalog, installation, restart, hash lookup matching, ownership and removal.
 # The lookup service and plugin repository are a static web server on a private Docker network.
 set -eu
 . "$(dirname "$0")/lib.sh"

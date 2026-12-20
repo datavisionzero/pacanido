@@ -2,17 +2,12 @@
 
 Run with PACANIDO_TEST_SCRIPT=tests/record-external-ids.py sh tests/docker-playback.sh.
 """
-import json
 import os
-import sys
-from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 from uuid import uuid4
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from provider import api
+from sample import api, match_sample
 
 base = os.environ["PACANIDO_BASE_URL"]
 admin = api(base, "/api/login", "POST", {
@@ -24,11 +19,11 @@ token = provider["token"]
 libraries = [api(base, "/admin/libraries", "POST", {
     "name": name + suffix, "folders": ["/media"]
 }, admin)["id"] for name in ("ID lookup ", "Other IDs ")]
-profile_id = "org.pacanido.ids." + suffix
+profile_id = "org.pacanido.ids"
 prefix = "/api/provider/libraries/" + libraries[0]
 for library in libraries:
     api(base, f"/admin/libraries/{library}/grants/provider/{provider['id']}", "PUT",
-        {"enabled": True, "writable": True}, admin)
+        {"enabled": True}, admin)
 # Profiles live in the catalog of the admin console; the administrator selects one for each library.
 api(base, "/admin/profiles", "POST", {"id": profile_id, "name": "ID lookup", "definition": {
     "externalIds": {"people.externalId1": "PRDB", "people.externalId2": "Other source"}
@@ -38,14 +33,9 @@ for library in libraries:
 assert api(base, prefix + "/profile", token=token)["definition"]["externalIds"]["people.externalId1"] == "PRDB"
 
 
-def create(kind, name, first=None, second=None, library=None):
-    body = {"name": name}
-    if first is not None:
-        body["externalId1"] = first
-    if second is not None:
-        body["externalId2"] = second
-    path = f"/api/provider/libraries/{library or libraries[0]}/records/{kind}"
-    return api(base, path, "POST", body, token)
+source = "http://127.0.0.1:19091/ids"
+match_sample(base, libraries[0], admin, token, source)
+match_sample(base, libraries[1], admin, token, source)
 
 
 def lookup(kind="people", pairs=(), credential=token, library=None, audience="provider"):
@@ -66,12 +56,13 @@ def reject(status, **kwargs):
         raise AssertionError(f"Expected HTTP {status}")
 
 
-first = create("people", "Same name", "00042", "AbC")
-second = create("people", "Same name", "42", "abc")
-third = create("people", "Literal null", "null")
-create("people", "Without ID")
-create("people", "Different library", "00042", library=libraries[1])
+people = lookup()
+assert len(people) == 4, people
+first, second, third = [next(p for p in people if p.get("externalId1") == value)
+                        for value in ("00042", "42", "null")]
+assert first["id"] != second["id"] and first["name"] == second["name"] == "Same name"
 assert ids(lookup(pairs=[("externalId1", "00042")])) == {first["id"]}
+assert first["id"] not in ids(lookup(pairs=[("externalId1", "00042")], library=libraries[1]))
 assert ids(lookup(pairs=[("externalId1", "42")])) == {second["id"]}
 assert ids(lookup(pairs=[("externalId2", "AbC")])) == {first["id"]}
 assert ids(lookup(pairs=[("externalId2", "abc")])) == {second["id"]}
@@ -83,18 +74,11 @@ assert ids(lookup(pairs=[("externalId1", "00042"), ("externalId2", "AbC")])) == 
 assert lookup(pairs=[("externalId1", "00042"), ("externalId2", "abc")]) == []
 assert len(lookup(pairs=[("externalId1", "00042"), ("externalId1", "42"), ("limit", "1")])) == 1
 
-path = base + prefix + "/records/people/" + first["id"]
-with urlopen(Request(path, headers={"Authorization": "Bearer " + token})) as response:
-    etag = response.headers["ETag"]
-with urlopen(Request(path, method="PATCH", data=json.dumps({"name": "Renamed person"}).encode(),
-                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "If-Match": etag})) as response:
-    response.read()
-assert lookup(pairs=[("externalId1", "00042")])[0]["name"] == "Renamed person"
-assert lookup(pairs=[("externalId1", "00042"), ("search", "Same name")]) == []
-assert ids(lookup(pairs=[("externalId1", "00042"), ("search", "renamed")])) == {first["id"]}
+assert lookup(pairs=[("externalId1", "00042"), ("search", "other")]) == []
+assert ids(lookup(pairs=[("externalId1", "00042"), ("search", "same")])) == {first["id"]}
 
 for kind in ("studios", "categories"):
-    record = create(kind, "External source", "00042")
+    record, = lookup(kind=kind)
     assert ids(lookup(kind=kind, pairs=[("externalId1", "00042")])) == {record["id"]}
 for kind in ("sources", "tags", "genres"):
     reject(400, kind=kind, pairs=[("externalId1", "00042")])
@@ -113,4 +97,4 @@ assert ids(lookup(pairs=[("externalId1", "00042")])) == {first["id"]}
 api(base, f"/admin/libraries/{libraries[1]}/grants/provider/{provider['id']}", "PUT", {"enabled": False}, admin)
 reject(403, pairs=[("externalId1", "00042")], library=libraries[1])
 reject(401, pairs=[("externalId1", "00042")], credential=None)
-print("Exact external IDs, rename stability, duplicate names, slot validation, pagination and library access passed.")
+print("Exact external IDs, duplicate names, slot validation, pagination and library access passed.")

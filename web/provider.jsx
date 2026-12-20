@@ -22,8 +22,8 @@ export function NewProvider({state,api,run}){
   }}>
     <label>Name<input required name="name"/><small>For example the name of the script or agent that uses the key.</small></label>
     {state.libraries.length>0&&<fieldset className="options"><legend>Libraries</legend>
-      {state.libraries.map(l=><label key={l.id}>{l.name}<select name={'lib-'+l.id} defaultValue="write"><option value="none">No access</option><option value="read">Read</option><option value="write">Read and write</option></select></label>)}
-      <small>Videos the key creates belong to it. It changes videos of other owners only when it takes them over explicitly.</small></fieldset>}
+      {state.libraries.map(l=><label key={l.id}>{l.name}<select name={'lib-'+l.id} defaultValue="read"><option value="none">No access</option><option value="read">Read</option><option value="write">Read and upload sprites</option></select></label>)}
+      <small>Keys can read the catalog. Only grant sprite uploads to tools that generate timeline previews.</small></fieldset>}
     <Button primary icon="key" label="Issue API key"/>
   </form>;
 }
@@ -40,13 +40,13 @@ export function Provider({provider,state,api,run,saveGrant}){
         <div><dt>Last used</dt><dd>{provider.lastUsed?formatDate(provider.lastUsed):'Never'}</dd></div>
       </dl>
     </Section>
-    <Section title="Library access" hint="Read lets the key read metadata. Read and write lets it create videos and assign discovered files.">
+    <Section title="Library access" hint="Choose which libraries the key can read and where it can upload generated sprite sheets.">
       <LibraryAccess kind="provider" account={provider.id} state={state} grants={state.grants}
         save={(library,level)=>saveGrant(library,'provider',provider.id,level)}/>
     </Section>
     <Section title={provider.active?'Disable API key':'Enable API key'}
-      hint={provider.active?'Requests with this key are rejected while it is disabled. Its videos keep their metadata but lose their owner, so plugins can take them over.':'Enabling restores the access granted in each library. Videos it owned before stay without owner until it takes them over again.'}>
-      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={async()=>{if(!provider.active||await ask({title:'Disable '+provider.name+'?',body:'Requests with this key are rejected and its videos lose their owner.',confirm:'Disable API key',danger:true}))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
+      hint={provider.active?'Requests with this key are rejected while it is disabled.':'Enabling restores the access granted in each library.'}>
+      <Button icon="power" label={provider.active?'Disable API key':'Enable API key'} onClick={async()=>{if(!provider.active||await ask({title:'Disable '+provider.name+'?',body:'Requests with this key will be rejected.',confirm:'Disable API key',danger:true}))run(()=>api(path+'/enabled','PUT',{enabled:!provider.active}),provider.active?'API key disabled.':'API key enabled.');}}/>
     </Section>
     <Section danger title="Replace key" hint="The current key stops working immediately. Update the script or agent with the new key afterwards.">
       {issued&&<IssuedKey token={issued.token}/>}

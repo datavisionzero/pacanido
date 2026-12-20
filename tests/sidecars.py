@@ -1,23 +1,17 @@
-"""Exercise staged artwork, atomic validation, idempotency and portable export."""
-import json
-from pathlib import Path
-from urllib.request import Request,urlopen
+"""Check the read-only export and the absence of public import and staging."""
+from urllib.error import HTTPError
 
-def check(base,library,token,api):
-    root="/api/provider/libraries/"+library
-    directory=Path(__file__).resolve().parents[1]/"samples/library"
-    document=json.loads((directory/"signal.pacanido.json").read_text())
-    plan={"document":document,"assets":{},"versions":{}}
-    for asset in ["artwork/operator.png","artwork/signal.jpg"]:
-        req=Request(base+root+"/staged",data=(directory/asset).read_bytes(),headers={"Authorization":"Bearer "+token})
-        with urlopen(req) as response: plan["assets"][asset]=json.load(response)["id"]
-    # Simulate an operator explicitly accepting unmatched versions at this destination.
-    plan["acceptMissing"]=True
-    preview=api(base,root+"/imports?validateOnly=true","POST",plan,token)
-    assert preview["unresolved"]==["versions.0","versions.1"]
-    req=Request(base+root+"/imports",data=json.dumps(plan).encode(),headers={"Idempotency-Key":"sidecar-test","Content-Type":"application/json","Authorization":"Bearer "+token})
-    with urlopen(req) as response: result=json.load(response)
-    with urlopen(req) as response: assert json.load(response)==result
-    export=api(base,root+"/videos/"+result["mapping"]["v1"]+"/export",token=token)
-    assert export["people"][0]["name"]=="Signal operator" and export["credits"][0]["role"]=="Director"
-    assert len(export["previewImages"])==1
+
+def check(base, library, token, api, video):
+    root = "/api/provider/libraries/" + library
+    export = api(base, root + "/videos/" + video + "/export", token=token)
+    assert export["people"][0]["name"] == "Signal director" and export["credits"][0]["role"] == "Director"
+    assert len(export["previewImages"]) == 1
+    assert {v["versionLabel"] for v in export["versions"]} == {"320 px", "480 px"}
+    for path in ("/imports", "/staged"):
+        try:
+            api(base, root + path, "POST", {}, token)
+        except HTTPError as error:
+            assert error.code == 404, (path, error.code)
+        else:
+            raise AssertionError(path)

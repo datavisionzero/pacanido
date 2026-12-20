@@ -1,5 +1,5 @@
 #!/bin/sh
-# File name plugin, ownership, takeover, locks, handover and the profile catalog.
+# File name plugin, directory grouping, ownership and the profile catalog.
 # All database edits and filesystem changes target an isolated temporary fixture.
 set -eu
 . "$(dirname "$0")/lib.sh"

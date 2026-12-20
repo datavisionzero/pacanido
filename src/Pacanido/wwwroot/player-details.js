@@ -1,3 +1,5 @@
+import {matchMarker} from './player-cards.js';
+
 const el = id => document.getElementById(id);
 const seekSteps = [5, 10, 15, 30, 60];
 
@@ -164,11 +166,15 @@ export function createDetails({api, prefix, video, navigate, playlists, report, 
   function clear() {
     current = null;
     el('watch-credits').replaceChildren();
+    el('watch-match').hidden = true;
   }
   function show(row, details, feedback) {
     clear();
     const entry = current = {row, feedback, path: prefix() + '/videos/' + encodeURIComponent(row.id)};
     renderFeedback();
+    const marker = matchMarker(details);
+    el('watch-match').hidden = !marker;
+    el('watch-match').textContent = marker?.title ?? '';
     for (const [field, label] of [['publishedOn', 'Published'], ['recordedOn', 'Recorded']]) {
       if (details[field]) addCredit(label, new Date(details[field]).toLocaleDateString(undefined, {timeZone: 'UTC', dateStyle: 'medium'}));
     }

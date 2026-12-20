@@ -84,10 +84,11 @@ function LibraryCache({api,run,path,plugin,info,mode}){
     {!plugin.enabled&&<p className="hint">Updates stop while the source is disabled.</p>}
     {!offered.includes(kind)?<p className="hint">This service no longer offers updates for this collection.</p>:
       job?.state!=='syncing'&&<form key={kind+':'+version} onSubmit={onSubmit(form=>change('','PUT',{
-        intervalHours:Number(form.get('interval')),images:form.has('images'),rebuild:form.has('rebuild')
+        intervalMinutes:Number(form.get('interval')),images:form.has('images'),rebuild:form.has('rebuild')
       },'Catalog update requested.'))}>
-        {mode!=='offline'&&<label>Update schedule<select name="interval" defaultValue={job?.intervalHours||0}>
-          <option value="0">Manual</option><option value="1">Hourly</option><option value="24">Daily</option><option value="168">Weekly</option>
+        {mode!=='offline'&&<label>Update schedule<select name="interval" defaultValue={job?.intervalMinutes||0}>
+          <option value="0">Manual</option><option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="60">Hourly</option><option value="1440">Daily</option><option value="10080">Weekly</option>
+          {job?.intervalMinutes>0&&![5,15,60,1440,10080].includes(job.intervalMinutes)&&<option value={job.intervalMinutes}>Every {job.intervalMinutes} minutes</option>}
         </select></label>}
         {info.capabilities.includes('artwork')&&['people','videos'].includes(kind)&&<label>
           <input type="checkbox" name="images" defaultChecked={!!job?.images}/><span>Include {kind==='people'?'portraits':'covers'}

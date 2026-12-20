@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -14,28 +13,21 @@ public class LifecycleAndSyncTests
         """);
 
     [Fact]
-    public async Task DeletingAVideoLetsThePluginsMatchItsFilesAgain()
+    public void RemovingAVideoLetsThePluginsMatchItsFilesAgain()
     {
-        await using var server = await EndpointServer.Start((app, store) => VideoLifecycle.Map(app, store));
-        using var db = server.Seed();
+        using var test = new TestStore();
+        using var db = test.Open();
+        db.Run("""
+            INSERT INTO providers(id,name,token) VALUES('prov','Provider','t');
+            INSERT INTO libraries(id,name) VALUES('lib','Library');
+            """);
         Seed(db);
-        var revision = (long)db.Rows("SELECT revision FROM videos WHERE id='v'")[0]["revision"]!;
-        var response = await server.Send(HttpMethod.Delete, "/api/provider/libraries/lib/videos/v", EndpointServer.ProviderToken, null, "\"" + revision + "\"");
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Null(db.Rows("SELECT video FROM files WHERE id='f'")[0]["video"]);
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='f'"));
-    }
-
-    [Fact]
-    public async Task ReleasingAFileLetsThePluginsMatchItAgain()
-    {
-        await using var server = await EndpointServer.Start((app, store) => VideoLifecycle.Map(app, store));
-        using var db = server.Seed();
-        Seed(db);
-        var revision = (long)db.Rows("SELECT revision FROM files WHERE id='f'")[0]["revision"]!;
-        var response = await server.Send(HttpMethod.Put, "/api/provider/libraries/lib/files/f/assignment", EndpointServer.ProviderToken,
-            new { videoId = (string?)null, versionLabel = (string?)null }, "\"" + revision + "\"");
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        using (var tx = db.BeginTransaction())
+        {
+            VideoLifecycle.Remove(db, "v");
+            tx.Commit();
+        }
+        Assert.Empty(db.Rows("SELECT 1 FROM videos WHERE id='v'"));
         Assert.Null(db.Rows("SELECT video FROM files WHERE id='f'")[0]["video"]);
         Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='f'"));
     }

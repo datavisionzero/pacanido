@@ -1,10 +1,23 @@
-/** pacanido HTTP API v1 client. */
+/** pacanido HTTP API client. */
+export type MatchConfidence = 'exact' | 'probable' | null;
+export interface Library { id: string; name: string; profileId: string; hasShare: boolean }
+export interface Video { id: string; title: string; generated: boolean; matchConfidence: MatchConfidence }
+export interface Version {
+  id: string; versionLabel: string | null; positionMs: number; directory: string;
+  generated: boolean; matchConfidence: MatchConfidence;
+}
+export interface Directory {
+  name: string; path: string; videoCount: number; directVideoCount: number; hasSubdirectories: boolean;
+}
+export interface VideoQuery {
+  search?: string; directory?: string; includeSubdirectories?: boolean; offset?: number; limit?: number;
+}
 export class ApiError extends Error {
   status:number; code:string; field?:string;
   constructor(status:number,code:string,message:string,field?:string) { super(message); this.status=status; this.code=code; this.field=field; }
 }
 export class Pacanido {
-  static readonly apiMajor = 1;
+  static readonly apiMajor = 3;
   readonly base:string; private token?:string;
   constructor(base:string,token?:string) {this.base=base;this.token=token;}
   private async request<T>(path: string, method='GET', body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -27,17 +40,27 @@ export class Pacanido {
     this.token=session.token;
   }
   files(library:string,oshash:string,signal?:AbortSignal) {
-    return this.request<{id:string;revision:number}[]>('/api/provider/libraries/'+encodeURIComponent(library)+'/files?'+new URLSearchParams({oshash}),'GET',undefined,signal);
+    return this.request<{id:string;revision:number;videoId:string|null}[]>('/api/provider/libraries/'+encodeURIComponent(library)+'/files?'+new URLSearchParams({oshash}),'GET',undefined,signal);
   }
-  /** Creates a video owned by this API key. Pass locked:true to keep later plugin results from replacing it. */
-  createVideo(library:string,title:string,files:{id:string;revision:number;versionLabel?:string}[],options:{locked?:boolean}={},signal?:AbortSignal) {
-    return this.request<{id:string}>('/api/provider/libraries/'+encodeURIComponent(library)+'/videos','POST',{title,files,...options},signal);
+  providerVideo(library: string, video: string, signal?: AbortSignal) {
+    return this.request<Video>('/api/provider/libraries/'+encodeURIComponent(library)+'/videos/'+encodeURIComponent(video),'GET',undefined,signal);
   }
-  videos(library:string,search:string,signal?:AbortSignal) {
-    return this.request<{id:string;title:string}[]>('/api/media/libraries/'+encodeURIComponent(library)+'/videos?'+new URLSearchParams({search}),'GET',undefined,signal);
+  libraries(signal?: AbortSignal) {
+    return this.request<Library[]>('/api/media/libraries','GET',undefined,signal);
+  }
+  directories(library: string, parent = '', signal?: AbortSignal) {
+    return this.request<{path:string;items:Directory[]}>('/api/media/libraries/'+encodeURIComponent(library)+'/directories?'+new URLSearchParams({parent}),'GET',undefined,signal);
+  }
+  videos(library: string, query: VideoQuery = {}, signal?: AbortSignal) {
+    const params = new URLSearchParams();
+    for (const [key,value] of Object.entries(query)) if (value !== undefined) params.set(key,String(value));
+    return this.request<Video[]>('/api/media/libraries/'+encodeURIComponent(library)+'/videos?'+params,'GET',undefined,signal);
+  }
+  video(library: string, video: string, signal?: AbortSignal) {
+    return this.request<Video>('/api/media/libraries/'+encodeURIComponent(library)+'/videos/'+encodeURIComponent(video),'GET',undefined,signal);
   }
   versions(library:string,video:string,signal?:AbortSignal) {
-    return this.request<{id:string;positionMs:number}[]>('/api/media/libraries/'+encodeURIComponent(library)+'/videos/'+encodeURIComponent(video)+'/versions','GET',undefined,signal);
+    return this.request<Version[]>('/api/media/libraries/'+encodeURIComponent(library)+'/videos/'+encodeURIComponent(video)+'/versions','GET',undefined,signal);
   }
   play(library:string,file:string,signal?:AbortSignal) {
     return this.request<{url:string;sessionId:string;positionMs:number}>('/api/media/libraries/'+encodeURIComponent(library)+'/files/'+encodeURIComponent(file)+'/play','POST',undefined,signal);

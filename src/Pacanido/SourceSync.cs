@@ -111,7 +111,7 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
             else
                 db.Run("""
                     UPDATE sourceSync SET state='failed',error=$error,recovering=0,
-                        due=CASE WHEN intervalHours>0 THEN $now+3600*intervalHours END WHERE id=$id
+                        due=CASE WHEN intervalMinutes>0 THEN $now+60*intervalMinutes END WHERE id=$id
                     """, ("error", e.Message), ("now", Scanner.Now), ("id", job.Id));
             tx.Commit();
         }
@@ -139,8 +139,7 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
         }
         if (page.Next == null)
         {
-            if (job.Checkpoint == null || page.Records.Count > 0 || job.Cursor != null)
-                SourceMatching.Published(db, job.Id);
+            var changed = job.Checkpoint == null || page.Records.Count > 0 || job.Cursor != null;
             // Replace the previous snapshot, or only records touched by a change set. Remove tombstones before publishing.
             if (job.Checkpoint == null)
                 db.Run("DELETE FROM sourceRecords WHERE job=$id AND pending=0", ("id", job.Id));
@@ -153,8 +152,10 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
                 DELETE FROM sourceRecords WHERE job=$id AND pending=1 AND name IS NULL;
                 UPDATE sourceRecords SET pending=0 WHERE job=$id AND pending=1;
                 UPDATE sourceSync SET checkpoint=$checkpoint,state='idle',completedAt=$now,recovering=0,
-                    due=CASE WHEN intervalHours>0 THEN $now+3600*intervalHours END WHERE id=$id
+                    due=CASE WHEN intervalMinutes>0 THEN $now+60*intervalMinutes END WHERE id=$id
                 """, ("id", job.Id), ("checkpoint", page.Checkpoint), ("now", Scanner.Now));
+            // Matches are judged against the published state, never against a half-read one.
+            if (changed) SourceMatching.Published(db, job.Id);
         }
         db.Run("""
             UPDATE sourceSync SET cursor=$next,processed=processed+$count,revision=revision+1,error=NULL,attempts=0 WHERE id=$id

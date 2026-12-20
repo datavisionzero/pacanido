@@ -429,9 +429,10 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
     {
         using var db = store.Open();
         using var tx = db.BeginTransaction();
-        StartInternal(db, plugin, new FileNames.Matcher(store));
-        // The file name fallback can only be switched off per library.
+        StartInternal(db, plugin, new FileNames.Matcher());
+        // The file name fallback is part of every library and cannot be switched off.
         db.Run("UPDATE plugins SET enabled=1,disabledReason=NULL WHERE id=$id", ("id", plugin.Id));
+        foreach (var library in db.Rows("SELECT id FROM libraries")) FileNames.Enable(db, (string)library["id"]!);
         tx.Commit();
     }
 
@@ -454,7 +455,7 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
         return plugin;
     }
 
-    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, bool autoApply, ISourceMigration? migration = null, string? matchMode = null)
+    public LoadedPlugin AddSource(MetadataSource source, string name, string? key, string[] libraries, string? matchMode = null)
     {
         lock (sourceLock)
         {
@@ -466,35 +467,16 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
             if (key != null) secrets["apiKey"] = key;
             db.Run("""
                 INSERT INTO metadataSources(plugin,connection) VALUES($id,$source);
-                UPDATE plugins SET settings=$settings,autoApply=$auto WHERE id=$id
-                """, ("id", id), ("source", JsonSerializer.Serialize(source)), ("settings", secrets.ToJsonString()), ("auto", autoApply));
-            if (migration != null) migration.Transfer(db, plugin);
-            else foreach (var library in libraries.Distinct()) PluginAdmin.EnableForLibrary(db, plugin, library, true, matchMode);
+                UPDATE plugins SET settings=$settings WHERE id=$id
+                """, ("id", id), ("source", JsonSerializer.Serialize(source)), ("settings", secrets.ToJsonString()));
+            foreach (var library in libraries.Distinct()) PluginAdmin.EnableForLibrary(db, plugin, library, true, matchMode);
             tx.Commit();
             activePlugins = [.. activePlugins, plugin];
             return plugin;
         }
     }
 
-    public async Task<LoadedPlugin> UseExistingSource(string id, LibrarySourceSwitch change, CancellationToken cancel)
-    {
-        var target = Find(id);
-        if (target?.Source == null || !target.Loaded || !Enabled(id))
-            throw new ApiError(409, "source_unavailable", "Choose a running API source.");
-        // Check the saved credentials without refreshing shared settings in other libraries.
-        var verified = await MetadataSource.Discover(http, target.Source.Endpoint.AbsoluteUri, MetadataSource.Key(this, id), cancel);
-        lock (sourceLock)
-        {
-            if (Find(id) != target) throw new ApiError(409, "source_changed", "Reload the connection before switching.");
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            change.Transfer(db, target, verified);
-            tx.Commit();
-            return target;
-        }
-    }
-
-    public async Task<MetadataSource> RefreshSource(string id, string? newKey, bool? autoApply, CancellationToken cancel)
+    public async Task<MetadataSource> RefreshSource(string id, string? newKey, CancellationToken cancel)
     {
         var old = Find(id);
         if (old?.Source == null) throw new ApiError(404, "unknown_source", "Metadata source was not found.");
@@ -510,14 +492,13 @@ sealed class PluginHost(Database store, ILoggerFactory logs, IHttpClientFactory 
                 throw new ApiError(409, "profile_unsupported", "The updated service does not fit an enabled library. " + problem);
             if (libraries.Any(l => !source.Capabilities.Modes.Contains((string)l["matchMode"]!)))
                 throw new ApiError(409, "source_changed", "A matching mode is no longer available. Switch affected libraries to reference only first.");
-            if (old.Source.RestrictHash != null) source = source.Restrict(old.Source.RestrictHash);
             var plugin = StartSource(db, id, old.Manifest.Name, source, old);
             var settings = new JsonObject();
             if (key != null) settings["apiKey"] = key;
             db.Run("""
                 UPDATE metadataSources SET connection=$connection WHERE plugin=$id;
-                UPDATE plugins SET settings=$settings,autoApply=coalesce($auto,autoApply) WHERE id=$id
-                """, ("connection", JsonSerializer.Serialize(source)), ("id", id), ("settings", settings.ToJsonString()), ("auto", autoApply));
+                UPDATE plugins SET settings=$settings WHERE id=$id
+                """, ("connection", JsonSerializer.Serialize(source)), ("id", id), ("settings", settings.ToJsonString()));
             tx.Commit();
             SettingsChanged(id);
             activePlugins = activePlugins.Select(p => p == old ? plugin : p).ToArray();

@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 using Pacanido.Plugins;
 
 /// <summary>Public connection information. The API key lives in the instance's secret settings.</summary>
-sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabilities, long? VerifiedAt = null, string? RestrictHash = null)
+sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabilities, long? VerifiedAt = null)
 {
     public const string Client = "metadata-source";
     public const string Prefix = "org.pacanido.remote.";
@@ -80,12 +80,37 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         return new(uri, info, Scanner.Now);
     }
 
+    // A share allows each member a number of requests a day. The console shows how many the server
+    // has sent, per service address and UTC day. Counts are kept in memory and stored by the worker.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Address, string Day), long> sent = new();
+    static string Address(Uri uri) => uri.GetLeftPart(UriPartial.Authority);
+    static string Day => DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    internal static void Count(Uri uri) => sent.AddOrUpdate((Address(uri), Day), 1, (_, n) => n + 1);
+
+    internal static void StoreRequests(SqliteConnection db)
+    {
+        foreach (var key in sent.Keys.ToArray())
+            if (sent.TryRemove(key, out var count))
+                db.Run("INSERT INTO sourceRequests VALUES($address,$day,$count) ON CONFLICT(address,day) DO UPDATE SET count=count+$count",
+                    ("address", key.Address), ("day", key.Day), ("count", count));
+        db.Run("DELETE FROM sourceRequests WHERE day<$day", ("day", DateTime.UtcNow.AddDays(-7).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>The requests sent today to the service at this address.</summary>
+    internal static long Requests(SqliteConnection db, string endpoint)
+    {
+        var address = Address(new Uri(endpoint));
+        var stored = db.Rows("SELECT count FROM sourceRequests WHERE address=$address AND day=$day", ("address", address), ("day", Day)).FirstOrDefault()?["count"];
+        return (stored as long? ?? 0) + sent.GetValueOrDefault((address, Day));
+    }
+
     static async Task<JsonObject?> Send(IHttpClientFactory factory, HttpRequestMessage request, string? key, long limit, CancellationToken cancel, bool lookup = false, bool single = false, bool sync = false, bool contribution = false)
     {
         using var client = factory.CreateClient(Client);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         if (key != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        Count(request.RequestUri!);
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -130,7 +155,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         if (doc.ContainsKey("profileRevision") && (doc["profileRevision"] is not JsonValue rev
             || !rev.TryGetValue<long>(out var revision) || revision < 1 || Text(doc["profileId"]) == null))
             throw Invalid("Expected a profile ID and positive profile revision.");
-        // The remote service cannot select local paths, add other versions or change a lock.
+        // The remote service cannot select local paths or add other versions.
         version.Remove("fileName");
         version.Remove("relativeDirectory");
         return new MatchResult
@@ -141,8 +166,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
                 "exact" => MatchConfidence.Exact,
                 "probable" => MatchConfidence.Probable,
                 _ => throw Invalid("Expected exact or probable confidence.")
-            },
-            Note = Text(result["note"])
+            }
         };
     }
 }
@@ -175,4 +199,4 @@ sealed record SourceCapabilities(string ApiVersion, string Name, string Authenti
     internal bool HasCatalog => Capabilities.Contains("catalog") || Capabilities.Contains("search");
     internal static bool SupportedCollection(string? kind) => kind is "people" or "studios" or "categories" or "genres" or "tags" or "sources";
 }
-sealed record AddSource(string? Endpoint, string? ApiKey, string? Name, string[]? Libraries, bool AutoApply = false, string? MatchMode = null);
+sealed record AddSource(string? Endpoint, string? ApiKey, string? Name, string[]? Libraries, string? MatchMode = null);

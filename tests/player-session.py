@@ -50,6 +50,10 @@ with sync_playwright() as p:
     page.reload()
     expect(page.locator("#library")).to_be_visible()
     expect(switch).to_have_text("Library 01")
+    # A library without a share opens in its folders. Discover is one click away and is kept for the library.
+    expect(page.locator('[data-page="folders"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#folders .folder-path")).to_have_text("All folders")
+    page.locator('[data-page="browse"]').click()
     search = page.get_by_role("searchbox")
     search.fill("keep on cancel")
     switch.click()
@@ -71,7 +75,10 @@ with sync_playwright() as p:
     choices.last.click()
     expect(dialog).to_be_hidden()
     expect(switch).to_have_text(long_name)
-    expect(search).to_have_value("")
+    expect(page.locator('#filters input[type="search"]')).to_have_value("")
+    # The other library has no choice yet and opens in its folders, also on a narrow phone.
+    expect(page.locator('[data-page="folders"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#folders .folder-path")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     switch.click()
     expect(choices.last).to_have_attribute("aria-current", "true")

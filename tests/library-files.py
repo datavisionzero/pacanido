@@ -116,7 +116,7 @@ assert body == (media / "present.mp4").read_bytes()[:32]
 request(root + "/files/other-eligible/content", token=admin, status=404)
 request(root + "/files/eligible/content", token=admin, status=409)
 preview = request(root + "/cleanup", token=admin)
-assert preview["eligible"] == 1 and preview["protected"] == 7 and preview["blocked"] == 6, preview
+assert preview["eligible"] == 1 and preview["protected"] == 6 and preview["videos"] == 1 and preview["blocked"] == 6, preview
 cookie_login = Request(base + "/admin/login", method="POST",
                       headers={"Content-Type": "application/json", "X-Pacanido-Request": "admin"},
                       data=json.dumps({"username": "operator", "password": os.environ["PACANIDO_TEST_PASSWORD"]}).encode())
@@ -142,10 +142,17 @@ preview = request(root + "/cleanup", token=admin)
 request(root + "/cleanup", "POST", {"token": preview["token"], "confirm": True}, admin, status=409)
 (media / "eligible.mp4").unlink()
 preview = request(root + "/cleanup", token=admin)
+(media / "assigned.mp4").write_bytes(b"Assigned version returned after preview")
+request(root + "/cleanup", "POST", {"token": preview["token"], "confirm": True}, admin, status=409)
+assert request(root + "/cleanup", token=admin)["videos"] == 0
+(media / "assigned.mp4").unlink()
+preview = request(root + "/cleanup", token=admin)
 before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in media.iterdir() if p.is_file()}
 result = request(root + "/cleanup", "POST", {"token": preview["token"], "confirm": True}, admin)
-assert result == {"removed": 1}
+assert result == {"removed": 1, "removedVideos": 1}
 with connect() as db:
+    assert not db.execute("SELECT 1 FROM videos WHERE id='video'").fetchone()
+    assert not db.execute("SELECT 1 FROM files WHERE id='assigned'").fetchone()
     assert db.execute("SELECT count(*) FROM files WHERE id='eligible'").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM files WHERE id='other-eligible'").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM subtitles WHERE file='eligible'").fetchone()[0] == 0
@@ -153,7 +160,12 @@ with connect() as db:
     assert db.execute("SELECT data FROM changes WHERE id='eligible' ORDER BY seq DESC LIMIT 1").fetchone() == (None,)
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
 assert before == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in media.iterdir() if p.is_file()}
-assert request(root + "/cleanup", token=admin)["eligible"] == 0
+# The generated preview belonged to the deleted video. Its source file was protected at preview time.
+again = request(root + "/cleanup", token=admin)
+assert again["eligible"] == 1 and again["videos"] == 0, again
+assert request(root + "/cleanup", "POST", {"token": again["token"], "confirm": True}, admin) == {"removed": 1, "removedVideos": 0}
+with connect() as db:
+    assert not db.execute("SELECT 1 FROM files WHERE id='preview'").fetchone()
 (media / "nested").mkdir()
 with connect() as db:
     now = int(time.time())

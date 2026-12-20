@@ -3,13 +3,10 @@ import json
 import os
 import secrets
 import subprocess
-import sys
-import time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / "examples"))
-from provider import api
+from sample import api, match_sample
 
 base = os.environ["PACANIDO_BASE_URL"]
 admin = api(base, "/api/login", "POST", {"username":"operator","password":os.environ["PACANIDO_TEST_PASSWORD"]})["token"]
@@ -23,17 +20,13 @@ for lang in ("dotnet","typescript","swift","kotlin"):
     lib = api(base,"/admin/libraries","POST",{"name":lang,"folders":["/media"]},admin)["id"]
     grants = "/admin/libraries/"+lib+"/grants/"
     api(base,grants+"user/"+user,"PUT",{"enabled":True},admin)
-    api(base,grants+"provider/"+provider["id"],"PUT",{"enabled":True,"writable":True},admin)
+    api(base,grants+"provider/"+provider["id"],"PUT",{"enabled":True},admin)
     catalogs[lang] = lib
 
 for lang,lib in catalogs.items():
-    for _ in range(150):
-        rows = api(base,"/api/provider/libraries/"+lib+"/files?oshash="+oshash,token=provider["token"])
-        if rows and rows[0]["analysisStatus"]=="ready":
-            break
-        time.sleep(1)
-    else:
-        raise RuntimeError("Sample analysis did not finish")
+    match_sample(base, lib, admin, provider["token"])
+    caps = api(base, "/api/provider/libraries/"+lib+"/capabilities", token=provider["token"])
+    assert caps["apiMajor"] == 3
     env = dict(PACANIDO_BASE_URL=base, PACANIDO_LIBRARY=lib,
                PACANIDO_PROVIDER_KEY=provider["token"], PACANIDO_OSHASH=oshash,
                PACANIDO_USERNAME="sdk-viewer",PACANIDO_PASSWORD=password)

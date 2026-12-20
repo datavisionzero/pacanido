@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 from urllib.request import Request,urlopen
-from provider import api
 
 parser=argparse.ArgumentParser(description=__doc__)
 for field in ("base","library","video"):parser.add_argument(field)
@@ -12,7 +11,8 @@ parser.add_argument("destination",type=Path)
 args=parser.parse_args()
 root="/api/provider/libraries/"+args.library
 token=os.environ["PACANIDO_PROVIDER_KEY"]
-document=api(args.base,root+"/videos/"+args.video+"/export",token=token)
+with urlopen(Request(args.base+root+"/videos/"+args.video+"/export", headers={"Authorization":"Bearer "+token})) as response:
+    document=json.load(response)
 assets={p["path"] for p in document.get("previewImages",[])}
 assets.update(p["portrait"] for p in document.get("people",[]) if "portrait" in p)
 assets.update(i["path"] for version in document["versions"] for sheet in version.get("spriteSheets",[]) for i in sheet["images"])

@@ -1,28 +1,53 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Observation = MetadataSource.Observation;
 
 sealed partial class MatchObservations
 {
-    static string? MatchedVideo(JsonObject doc, string hash) =>
-        (string?)doc["versions"]?[0]?["hashes"]?["oshash"] == hash &&
-        (string?)doc["video"]?["id"] is string video && MetadataSource.PermanentId(video, 16) ? video : null;
+    static string Receipt(string identity, Observation item) =>
+        Access.Digest($"{identity}/{item.VideoId}/{item.VersionId}/{item.Oshash}");
 
-    // Called only for a validated file lookup, independent of automatic import and confidence.
-    internal static void Enqueue(SqliteConnection db, SourceMatching scope, string file, string hash, JsonObject doc)
+    // A correction can give an existing video and hash a different version ID. Reuse
+    // consent, but never queue a known receipt again just because the index changed.
+    internal static void Recheck(SqliteConnection db, string library, string plugin, string file,
+        string identity, SourceMatching.Candidate match)
     {
-        if (MatchedVideo(doc, hash) is not string remote) return;
-        db.Run("""
-            INSERT INTO observationQueue(token,file,hash,localVideo,remote)
-            SELECT g.token,f.id,f.oshash,f.video,$remote FROM observationGrants g
-            JOIN libraryPlugins lp USING(library,plugin) JOIN folders d ON d.library=g.library JOIN files f ON f.folder=d.id
-            WHERE g.library=$lib AND g.plugin=$id AND g.identity IS NOT NULL AND lp.matchGeneration=$generation
-                AND lp.matchMode='remote' AND f.id=$file AND f.oshash=$hash AND NOT f.missing AND d.reachable AND NOT d.removed
-            ON CONFLICT(token,file) DO UPDATE SET remote=$remote,localVideo=excluded.localVideo,hash=$hash
-                WHERE observationQueue.batch IS NULL
-            """, ("lib", scope.Library), ("id", scope.Plugin), ("generation", scope.Generation),
-            ("file", file), ("hash", hash), ("remote", remote));
+        if (!match.Shared.TryGetValue("oshash", out var hash)) return;
+        var digest = Receipt(identity, new(match.Id, match.Version, hash));
+        if (db.Rows("SELECT 1 FROM observationReceipts WHERE digest=$digest", ("digest", digest)).Count == 0)
+            Enqueue(db, library, plugin, file);
+    }
+
+    // Backfill and live matches take the same path. Never look up an unknown file to send an
+    // observation. Index matches already carry the share's version ID in the published snapshot.
+    internal static void Enqueue(SqliteConnection db, string library, string plugin, string? file = null)
+    {
+        // A new sequence number prevents an in-flight batch for the old version from
+        // consuming the replacement queue entry when the request finishes.
+        var only = file == null ? "" : "AND f.id=$file";
+        db.Run($$"""
+            INSERT INTO observationQueue(token,file,hash,localVideo,remote,version)
+            SELECT g.token,f.id,f.oshash,f.video,b.remoteId,h.version FROM observationGrants g
+            JOIN libraryPlugins lp USING(library,plugin)
+            JOIN pluginMatches m ON m.plugin=g.plugin AND m.state='applied'
+            JOIN files f ON f.id=m.file AND f.video=m.video
+            JOIN videos v ON v.id=f.video AND v.library=g.library
+            JOIN plugins p ON p.id=g.plugin AND p.provider=v.owner
+            JOIN folders d ON d.id=f.folder AND d.library=g.library
+            JOIN sourceLinks b ON b.library=g.library AND b.plugin=g.plugin AND b.kind='videos' AND b.video=f.video
+            LEFT JOIN sourceSync s ON lp.matchMode='index' AND s.library=g.library AND s.plugin=g.plugin
+                AND s.collection='hashIndex' AND s.completedAt IS NOT NULL
+            LEFT JOIN sourceRecords r ON r.job=s.id AND r.remoteId=b.remoteId AND NOT r.pending
+            LEFT JOIN sourceHashes h ON h.record=r.id AND h.algorithm='oshash' AND h.value=f.oshash
+            WHERE g.library=$lib AND g.plugin=$id AND g.identity IS NOT NULL {{only}}
+                AND f.oshash IS NOT NULL AND NOT f.missing AND d.reachable AND NOT d.removed
+                AND (lp.matchMode='remote' OR h.version IS NOT NULL)
+            ON CONFLICT(token,file) DO UPDATE SET seq=excluded.seq,remote=excluded.remote,localVideo=excluded.localVideo,
+                hash=excluded.hash,version=excluded.version,batch=NULL
+                WHERE observationQueue.remote IS NOT excluded.remote OR observationQueue.hash IS NOT excluded.hash
+                   OR observationQueue.localVideo IS NOT excluded.localVideo
+                   OR (excluded.version IS NOT NULL AND observationQueue.version IS NOT excluded.version)
+            """, ("lib", library), ("id", plugin), ("file", file));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -96,7 +121,7 @@ sealed partial class MatchObservations
     static void Retry(SqliteConnection db, Grant grant, string error, TimeSpan? wait = null)
     {
         // A broken peer must not keep retrying malformed responses forever.
-        if (grant.Attempts >= 5 && error is "invalid_response" or "incomplete_lookup")
+        if (grant.Attempts >= 5 && error == "invalid_response")
         {
             Revoke(db, grant, "invalid_response");
             return;
@@ -114,33 +139,38 @@ sealed partial class MatchObservations
         public long Seq => (long)row["seq"]!;
         public string File => (string)row["file"]!;
         public string Hash => (string)row["hash"]!;
-        public string? Video = (string?)row["remote"];
+        public string Video => (string)row["remote"]!;
         public string? Version = (string?)row["version"];
         public Observation Item => new(Video!, Version!, Hash);
 
         public bool Present(SqliteConnection db, Grant grant)
         {
+            if (!MetadataSource.PermanentId(Video, 16)) return false;
             var data = db.Rows("""
-                SELECT d.path,f.rel,f.size,f.modified FROM observationQueue q JOIN files f ON f.id=q.file
-                JOIN folders d ON d.id=f.folder LEFT JOIN pluginMatches m ON m.file=f.id AND m.plugin=$plugin
+                SELECT d.path,f.rel,f.size,f.modified,f.sha256 FROM observationQueue q
+                JOIN files f ON f.id=q.file AND f.video=q.localVideo
+                JOIN folders d ON d.id=f.folder JOIN videos v ON v.id=f.video
+                JOIN plugins p ON p.id=$plugin AND v.owner=p.provider
+                JOIN pluginMatches m ON m.file=f.id AND m.plugin=p.id AND m.state='applied' AND m.video=f.video
+                JOIN sourceLinks b ON b.library=d.library AND b.plugin=p.id AND b.kind='videos' AND b.video=f.video
                 WHERE q.seq=$seq AND q.token=$token AND d.library=$lib AND NOT f.missing AND NOT d.removed AND d.reachable
-                AND f.oshash=$hash AND q.hash=$hash AND (q.remote IS NULL OR q.remote=$video)
-                -- A pending suggestion can acquire a filename placeholder or be accepted before delivery.
-                AND (f.video IS q.localVideo OR (q.localVideo IS NULL AND (
-                    EXISTS(SELECT 1 FROM videos v JOIN plugins p ON p.provider=v.owner WHERE v.id=f.video AND p.id=$names)
-                    OR EXISTS(SELECT 1 FROM sourceLinks b WHERE b.library=$lib AND b.plugin=$plugin AND b.kind='videos'
-                        AND b.remoteId=$video AND b.video=f.video))))
-                AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=f.id)
+                AND f.oshash=$hash AND q.hash=$hash AND q.remote=$video AND b.remoteId=$video
                 AND NOT EXISTS(SELECT 1 FROM observationQueue other WHERE other.token=q.token AND other.hash=q.hash AND other.remote<>$video)
-                AND m.state IS NOT 'dismissed' AND (m.state IS NOT 'applied' OR m.video IS f.video)
-                AND ($video IS NULL OR m.state IS NOT 'suggested' OR
-                    (json_extract(m.result,'$.document.video.id')=$video AND json_extract(m.result,'$.document.versions[0].hashes.oshash')=$hash))
-                AND NOT EXISTS(SELECT 1 FROM sourceLinks b WHERE b.library=$lib AND b.plugin=$plugin AND b.kind='videos'
-                    AND $video IS NOT NULL AND ((b.video=f.video AND b.remoteId<>$video)
-                    OR (b.remoteId=$video AND f.video IS NOT NULL AND b.video<>f.video)))
                 """, ("seq", Seq), ("lib", grant.Library), ("plugin", grant.Plugin), ("token", grant.Token),
-                ("hash", Hash), ("video", Video), ("names", FileNames.Id)).FirstOrDefault();
+                ("hash", Hash), ("video", Video)).FirstOrDefault();
             if (data == null) return false;
+            if (grant.Mode == "index")
+            {
+                if (!MetadataSource.PermanentId(Version, 10)) return false;
+                var hashes = new Dictionary<string, string> { ["oshash"] = Hash };
+                if (data["sha256"] is string sha) hashes["sha256"] = sha;
+                try
+                {
+                    var hit = new SourceMatching(grant.Library, grant.Plugin, "index", "").Find(db, hashes);
+                    if (hit?.Id != Video || hit.Version != Version) return false;
+                }
+                catch (ApiError) { return false; }
+            }
             try
             {
                 var path = LibraryFiles.Within((string)data["path"]!, (string)data["rel"]!);
@@ -157,35 +187,19 @@ sealed partial class MatchObservations
     async Task Process(SqliteConnection db, Grant grant, CancellationToken cancel)
     {
         var source = grant.Source;
-        var matcher = new MetadataSource.Matcher(source, host, grant.Plugin, grant.Key);
         // Keep the original batch separate from later arrivals across a restart or a lost response.
         var rows = db.Rows("""
             SELECT * FROM observationQueue WHERE token=$token AND batch IS
                 (SELECT batch FROM observationQueue WHERE token=$token ORDER BY seq LIMIT 1)
-            ORDER BY seq LIMIT $limit
-            """, ("token", grant.Token), ("limit", Math.Min(50, matcher.Limit)));
+            ORDER BY seq LIMIT 50
+            """, ("token", grant.Token));
         if (rows.Count == 0) return;
         var candidates = rows.Select(r => new Candidate(r)).Where(c => c.Present(db, grant)).ToList();
-        var retry = new HashSet<long>();
-        var unknown = candidates.Where(c => c.Video == null).ToArray();
-        // Initial pass uses the normal read protocol, without invoking import or changing match records.
-        if (unknown.Length != 0)
-        {
-            if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
-            var answers = await matcher.Lookup(unknown.Select(c => new MetadataSource.LookupFile(c.File, grant.Profile,
-                null, new Dictionary<string, string> { ["oshash"] = c.Hash })).ToArray(), cancel);
-            foreach (var (candidate, answer) in unknown.Zip(answers))
-            {
-                if (answer.Retry || answer.Error != null) retry.Add(candidate.Seq);
-                if (answer.Match != null) candidate.Video = MatchedVideo(answer.Match.Document, candidate.Hash);
-            }
-        }
-        candidates.RemoveAll(c => c.Video == null);
         var conflicts = candidates.GroupBy(c => c.Hash).Where(g => g.Select(c => c.Video).Distinct().Count() > 1)
             .Select(g => g.Key).ToHashSet();
         candidates.RemoveAll(c => conflicts.Contains(c.Hash));
         var ids = candidates.Select(c => c.Video!).Distinct().ToArray();
-        if (ids.Length > 0)
+        if (ids.Length > 0 && grant.Mode == "remote")
         {
             if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
             var records = await source.PublishedVersions(host.Http, grant.Key, ids, cancel);
@@ -202,12 +216,11 @@ sealed partial class MatchObservations
             });
         }
 
-        string Receipt(Observation item) => Access.Digest($"{grant.Identity}/{item.VideoId}/{item.VersionId}/{item.Oshash}");
         var results = new List<string>();
         var send = new List<Observation>();
         foreach (var item in candidates.Select(c => c.Item).Distinct())
         {
-            var prior = db.Rows("SELECT status FROM observationReceipts WHERE digest=$digest", ("digest", Receipt(item))).FirstOrDefault();
+            var prior = db.Rows("SELECT status FROM observationReceipts WHERE digest=$digest", ("digest", Receipt(grant.Identity!, item))).FirstOrDefault();
             if (prior == null) send.Add(item);
             else results.Add(prior["status"] is "counted" ? "already_counted" : (string)prior["status"]!);
         }
@@ -235,17 +248,15 @@ sealed partial class MatchObservations
         using var finish = db.BeginTransaction();
         if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
         foreach (var (item, status) in send.Zip(statuses))
-            db.Run("INSERT OR IGNORE INTO observationReceipts VALUES($digest,$status)", ("digest", Receipt(item)), ("status", status));
-        foreach (var row in rows.Where(r => !retry.Contains((long)r["seq"]!)))
+            db.Run("INSERT OR IGNORE INTO observationReceipts VALUES($digest,$status)", ("digest", Receipt(grant.Identity!, item)), ("status", status));
+        foreach (var row in rows)
             db.Run("DELETE FROM observationQueue WHERE seq=$seq AND (remote IS $old OR batch IS NOT NULL)",
                 ("seq", row["seq"]), ("old", row["remote"]));
-        results.AddRange(Enumerable.Repeat("skipped", rows.Count - retry.Count - candidates.Count));
+        results.AddRange(Enumerable.Repeat("skipped", rows.Count - candidates.Count));
         db.Run("""
             UPDATE observationGrants SET results=$results,lastAt=$now,error=NULL,due=$now,
-                attempts=CASE WHEN $retry THEN attempts ELSE 0 END WHERE token=$token
-            """, ("results", JsonSerializer.Serialize(results.CountBy(s => s).ToDictionary())), ("now", Scanner.Now),
-            ("retry", retry.Count > 0), ("token", grant.Token));
-        if (retry.Count > 0) Retry(db, grant, "incomplete_lookup", TimeSpan.FromSeconds(Math.Max(0, matcher.RetryAt - Scanner.Now)));
+                attempts=0 WHERE token=$token
+            """, ("results", JsonSerializer.Serialize(results.CountBy(s => s).ToDictionary())), ("now", Scanner.Now), ("token", grant.Token));
         finish.Commit();
     }
 }

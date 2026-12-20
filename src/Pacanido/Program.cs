@@ -45,7 +45,6 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.N
 PublicContract.Add(builder.Services);
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<Scanner>();
-builder.Services.AddHostedService<FileOperations>();
 builder.Services.AddHttpClient();
 builder.Services.AddHttpClient(MetadataSource.Client)
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -143,17 +142,13 @@ app.MapGet("/api/discovery", () =>
 });
 Admin.Map(app, store);
 Setup.Map(app, store);
-Ownership.Map(app, store);
 PluginAdmin.Map(app, store);
 SourceCache.Map(app, store);
-SourceReview.Map(app, store);
 MatchObservations.Map(app, store);
 Metashare.Map(app, store);
 Folders.Map(app, store);
-MissingFiles.Map(app, store);
 LibraryFiles.Map(app, store);
 AdminCatalog.Map(app, store);
-Editor.Map(app, store);
 Processing.Map(app, store);
 Accounts.Map(app, store);
 Pairing.Map(app, store);
@@ -207,6 +202,8 @@ app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
     if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
     db.Run("INSERT INTO libraries(id,name,sha256,profile) VALUES($id,$name,$sha,$profile)", ("id", id), ("name", Access.Name(body.Name, "name")), ("sha", body.Sha256), ("profile", profile));
     foreach (var path in paths) db.Run("INSERT INTO folders(id,library,path) VALUES($id,$lib,$path)", ("id", Guid.NewGuid().ToString()), ("lib", id), ("path", path));
+    // Every file is playable from the start: the file name plugin creates a video until a source recognizes the file.
+    FileNames.Enable(db, id);
     tx.Commit();
     return new { id };
 });
@@ -230,7 +227,6 @@ Profiles.Map(app, store);
 Sidecars.Map(app, store);
 Metadata.Map(app, store);
 VideoMetadata.Map(app, store);
-VideoLifecycle.Map(app, store);
 Playback.Map(app, store);
 Preferences.Map(app, store);
 Subtitles.Map(app, store);
@@ -239,7 +235,6 @@ History.Map(app, store);
 Sync.Map(app, store);
 Artwork.Map(app, store);
 AssetDownload.Map(app, store);
-Covers.Map(app, store);
 GeneratedImages.Map(app, store);
 SpriteUploads.Map(app, store);
 // Plugins load last, so their endpoints cannot shadow the server's own.

@@ -54,7 +54,7 @@ sealed partial record MetadataSource
         // Position is the only correlation. A truncated response cannot acknowledge even its first item safely.
         if (doc?["items"] is not JsonArray rows || rows.Count != items.Length) throw Invalid("Incomplete observation batch.");
         // Every status ends delivery for its association. A status a later 1.x adds
-        // counts as unavailable, so the editor contract keeps its closed result set.
+        // counts as unavailable, so the result set stays closed.
         return rows.Select(row =>
         {
             var status = row is JsonObject item ? Text(item["status"]) : null;

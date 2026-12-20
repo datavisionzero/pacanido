@@ -3,29 +3,90 @@ using Microsoft.Data.Sqlite;
 using Pacanido.Plugins;
 
 // A result belongs to one grant and one published index. Switching mode or replacing the
-// index invalidates in-flight work, including a suggestion accepted during a sync.
+// index invalidates in-flight work.
 sealed record SourceMatching(string Library, string Plugin, string Mode, string Generation)
 {
-    internal static void Reset(SqliteConnection db, string library, string plugin, bool stopMatching = false)
+    internal static void Reset(SqliteConnection db, string library, string plugin)
     {
         db.Run("""
             UPDATE libraryPlugins SET matchGeneration=lower(hex(randomblob(16))) WHERE library=$lib AND plugin=$plugin;
-            DELETE FROM pluginMatches WHERE plugin=$plugin AND state IN ('none','failed','suggested') AND file IN
-                (SELECT f.id FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib);
-            DELETE FROM handovers WHERE $stop AND plugin=$plugin AND video IN (SELECT id FROM videos WHERE library=$lib);
-            UPDATE handovers SET state='pending' WHERE NOT $stop AND plugin=$plugin AND state='none'
-                AND video IN (SELECT id FROM videos WHERE library=$lib AND NOT locked)
-            """, ("lib", library), ("plugin", plugin), ("stop", stopMatching));
+            DELETE FROM pluginMatches WHERE plugin=$plugin AND state IN ('none','failed','outranked') AND file IN
+                (SELECT f.id FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib)
+            """, ("lib", library), ("plugin", plugin));
         PluginRunner.Wake();
     }
 
+    /// <summary>
+    /// Runs when a snapshot or change set has been published completely. Unanswered files are asked again,
+    /// and every applied match is compared with what the source publishes now.
+    /// </summary>
     internal static void Published(SqliteConnection db, long job)
     {
         var row = db.Rows("""
-            SELECT s.library,s.plugin FROM sourceSync s JOIN libraryPlugins lp ON lp.library=s.library AND lp.plugin=s.plugin
+            SELECT s.library,s.plugin,lp.matchMode,s.completedAt FROM sourceSync s JOIN libraryPlugins lp ON lp.library=s.library AND lp.plugin=s.plugin
             WHERE s.id=$job AND ((s.collection='videos' AND lp.matchMode='offline') OR (s.collection='hashIndex' AND lp.matchMode='index'))
             """, ("job", job)).FirstOrDefault();
-        if (row != null) Reset(db, (string)row["library"]!, (string)row["plugin"]!);
+        if (row == null) return;
+        Reset(db, (string)row["library"]!, (string)row["plugin"]!);
+        // A job that never completed has published nothing a match could be compared with.
+        if (row["completedAt"] != null) Reevaluate(db, (string)row["library"]!, (string)row["plugin"]!, (string)row["matchMode"]!);
+    }
+
+    // A version can be offline when a correction arrives. On its return use only the last
+    // complete copy in the current mode. An empty cache is no evidence of a withdrawal.
+    internal static void Returned(SqliteConnection db, string file)
+    {
+        foreach (var row in db.Rows("""
+            SELECT d.library,m.plugin,lp.matchMode FROM pluginMatches m
+            JOIN files f ON f.id=m.file AND m.video=f.video JOIN folders d ON d.id=f.folder
+            JOIN libraryPlugins lp ON lp.library=d.library AND lp.plugin=m.plugin
+            JOIN plugins p ON p.id=lp.plugin AND p.enabled
+            JOIN sourceSync s ON s.library=lp.library AND s.plugin=lp.plugin AND s.completedAt IS NOT NULL
+            WHERE m.file=$file AND m.state='applied' AND
+                ((s.collection='videos' AND lp.matchMode='offline') OR (s.collection='hashIndex' AND lp.matchMode='index'))
+            """, ("file", file)))
+            Reevaluate(db, (string)row["library"]!, (string)row["plugin"]!, (string)row["matchMode"]!, file);
+    }
+
+    // Read the original assignments together. When several versions leave at once the last
+    // one visited has no special claim to the video's feedback or playlist entries.
+    static void Reevaluate(SqliteConnection db, string library, string plugin, string mode, string? returned = null)
+    {
+        var scope = new SourceMatching(library, plugin, mode, "");
+        var only = returned == null ? "" : " AND f.id=$returned";
+        foreach (var row in db.Rows("""
+            SELECT f.id,f.video,f.oshash,f.sha256,m.confidence,l.remoteId,g.identity AS observer,
+                NOT EXISTS(SELECT 1 FROM files sibling WHERE sibling.video=f.video AND sibling.id<>f.id) AS lone
+            FROM pluginMatches m JOIN files f ON f.id=m.file JOIN folders d ON d.id=f.folder
+            JOIN videos v ON v.id=f.video JOIN plugins p ON p.id=m.plugin
+            JOIN sourceLinks l ON l.video=f.video AND l.library=d.library AND l.plugin=m.plugin AND l.kind='videos'
+            LEFT JOIN observationGrants g ON g.library=d.library AND g.plugin=m.plugin
+            WHERE m.plugin=$plugin AND m.state='applied' AND m.video=f.video AND v.owner=p.provider
+                AND d.library=$lib AND NOT f.missing AND NOT d.removed
+                AND NOT EXISTS(SELECT 1 FROM sourceLinks other WHERE other.video=l.video AND other.library=l.library
+                    AND other.plugin=l.plugin AND other.kind=l.kind AND other.remoteId<>l.remoteId)
+            """ + only, ("lib", library), ("plugin", plugin), ("returned", returned)))
+        {
+            string file = (string)row["id"]!, video = (string)row["video"]!;
+            var hashes = new Dictionary<string, string>();
+            if (row["oshash"] is string os) hashes.Add("oshash", os);
+            if (row["sha256"] is string sha) hashes.Add("sha256", sha);
+            if (hashes.Count == 0) continue;
+            Candidate? hit;
+            // Conflicting hashes give no reliable new assignment.
+            try { hit = scope.Find(db, hashes); }
+            catch (ApiError error) when (error.Code is "ambiguous_hash" or "conflicting_hash") { continue; }
+            if (hit?.Id == (string)row["remoteId"]!)
+            {
+                if (!Equals(row["confidence"], hit.Confidence))
+                    db.Run("UPDATE pluginMatches SET confidence=$confidence WHERE plugin=$plugin AND file=$file",
+                        ("confidence", hit.Confidence), ("plugin", plugin), ("file", file));
+                if (mode == "index" && row["observer"] is string identity)
+                    MatchObservations.Recheck(db, library, plugin, file, identity, hit);
+                continue;
+            }
+            VideoLifecycle.Release(db, file, video, (long)row["lone"]! != 0);
+        }
     }
 
     public bool Current(SqliteConnection db) => db.Rows("""
@@ -33,16 +94,7 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
         AND lp.matchMode=$mode AND lp.matchMode IN ('remote','index','offline') AND lp.matchGeneration=$generation
         """, ("lib", Library), ("plugin", Plugin), ("mode", Mode), ("generation", Generation)).Count != 0;
 
-    public static SourceMatching From(string library, string plugin, JsonObject result) =>
-        new(library, plugin, (string?)result["matchMode"] ?? "remote", (string?)result["matchGeneration"] ?? "");
-
-    public void Stamp(JsonObject result)
-    {
-        result["matchMode"] = Mode;
-        result["matchGeneration"] = Generation;
-    }
-
-    internal sealed record Candidate(long Record, string Id, string Version, Dictionary<string, string> Shared);
+    internal sealed record Candidate(long Record, string Id, string Version, Dictionary<string, string> Shared, string Confidence);
 
     internal Candidate? Find(SqliteConnection db, IReadOnlyDictionary<string, string> hashes)
     {
@@ -56,7 +108,7 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
             """, ("lib", Library), ("plugin", Plugin), ("collection", Mode == "index" ? "hashIndex" : "videos"),
             ("os", hashes.GetValueOrDefault("oshash")), ("sha", hashes.GetValueOrDefault("sha256")));
         if (hits.Count == 0) return null;
-        if (hits.Count > 1) throw new ApiError(409, "ambiguous_hash", "The hashes identify multiple records or versions. Review the file manually.");
+        if (hits.Count > 1) throw new ApiError(409, "ambiguous_hash", "The hashes identify multiple records or versions. Report the conflicting hashes to the source.");
         var row = hits[0];
         var shared = new Dictionary<string, string>();
         foreach (var hash in db.Rows("SELECT algorithm,value FROM sourceHashes WHERE record=$id AND version=$version",
@@ -67,7 +119,12 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
             if (value != (string)hash["value"]!) throw new ApiError(409, "conflicting_hash", "The file and the indexed version have conflicting hashes.");
             shared.Add(algorithm, value);
         }
-        return new((long)row["id"]!, (string)row["remoteId"]!, (string)row["version"]!, shared);
+        // An index states how sure the source is of each version. A catalog video is what the source published.
+        var confidence = Mode != "index" ? null : (string?)db.Rows("""
+            SELECT json_extract(v.value,'$.confidence') AS confidence FROM sourcePayloads p, json_each(p.payload,'$.versions') v
+            WHERE p.record=$id AND json_extract(v.value,'$.id')=$version
+            """, ("id", row["id"]), ("version", row["version"])).FirstOrDefault()?["confidence"];
+        return new((long)row["id"]!, (string)row["remoteId"]!, (string)row["version"]!, shared, confidence == "probable" ? "probable" : "exact");
     }
 
     // Only the locally retained primary preview and portraits are available offline.
@@ -132,8 +189,7 @@ sealed partial record MetadataSource
         var selected = new JsonObject { ["hashes"] = System.Text.Json.JsonSerializer.SerializeToNode(hit.Shared) };
         if (version["versionLabel"] != null) selected["versionLabel"] = version["versionLabel"]!.DeepClone();
         doc["versions"] = new JsonArray(selected);
-        return ParseMatch(new JsonObject { ["document"] = doc, ["confidence"] = "exact",
-            ["note"] = scope.Mode == "offline" ? "Matched from the local video catalog." : "Matched by local index and verified by video ID." },
+        return ParseMatch(new JsonObject { ["document"] = doc, ["confidence"] = hit.Confidence },
             hit.Shared, file.ProfileId);
     }
 }

@@ -1,35 +1,36 @@
 <h1><img src="design/bildfenster/pacanido-panel.png" alt="pacanido Server" width="320"></h1>
 
-A self-hosted video catalog and Direct Play server. Pacanido 0.4.4 includes a .NET 10 server, SQLite storage, a React administration console, a browser player and a sample metadata provider. See the [0.4.x compatibility policy](#updates-and-compatibility) and [product vision](VISION.md).
+A self-hosted video catalog and Direct Play server with a .NET 10 server, SQLite storage, a React administration console and a browser player. See the [product vision](VISION.md) and [API changes](#updates-and-compatibility).
 
-**Using a metadata service?** [Connect a source](#metadata-sources) to search its catalog, match files by hash or work offline.
+**Metadata is edited on Metashare.** The server creates playable placeholders from file names and matches files by hash against a share or another [metadata source](#metadata-sources). The console shows the results. See the Metashare-first plan (`metashare-first-plan.md` in the Editor repository), [server tasks](metashare-first-server.md), [share setup](docs/metashare.md) and [unreleased changes](docs/releases/metashare-first.md).
+
+**Using a metadata service?** [Connect a source](#metadata-sources) to match files by hash, keep a local reference catalog or work offline.
 
 **Running a metadata service?** [Implement the Metadata Source API](contracts/metadata-source-v1.md) to make your catalog available to pacanido users. You can start with two HTTP endpoints.
 
 ## Install Pacanido
 
-The [GitHub release](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.4) includes the developer kit and offline image archives. From the repository root or the extracted developer kit, start the published Linux image for x86-64 or ARM64:
+The Metashare-first changes are in the source tree. To try them with the sample media and a separate data volume, run these commands from the repository root.
 
 ```sh
-docker compose up -d
+docker build -t pacanido:metashare-first .
+docker run -d --name pacanido-test -p 127.0.0.1:8080:8080 \
+  -v pacanido-test-data:/data -v "$PWD/samples/library:/media:ro" pacanido:metashare-first
 ```
+
+The [published release](https://github.com/datavisionzero/pacanido/releases/tag/v0.4.4) includes the developer kit and offline image archives. `docker compose up -d` starts the images pinned in Compose. Check their version before following the new setup guide.
 
 On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack and change the media folder line to the folder with your videos. [Install Pacanido on a NAS](docs/nas.md) has step-by-step guides for Synology, QNAP, UGREEN, TrueNAS, Portainer and Unraid, and describes the image tags.
 
 The server runs as user and group 1000:1000 unless you set `PUID` and `PGID`. See [Files and permissions on a NAS](#files-and-permissions-on-a-nas).
 
-To build the image locally from the repository root:
-
-```sh
-docker build -t ghcr.io/datavisionzero/pacanido:0.4.4 .
-docker compose up -d
-```
+For a local Compose build, change the `image` setting of the `pacanido` service to `pacanido:metashare-first` and start it with `docker compose up -d pacanido`.
 
 Open http://localhost:8080, or the host's LAN address with port 8080, within 30 minutes of the server start and create the administrator with a passphrase of at least 15 characters. Until an administrator exists, whoever opens the console first can create it. After 30 minutes the setup closes; restart the container to open it again. To require a code instead, set `PACANIDO_SETUP_CODE` in the container environment. The console then asks for this value and the setup does not close. You can also create the administrator at the console with `docker compose exec pacanido dotnet Pacanido.dll create-admin operator`.
 
-Sign in and add a library named **Signals** with the mounted folder **/media**. To name the videos after their folders and files, open the library's **Metadata** tab, choose **Enable…** next to **Folder and file names**, check the preview and enable it. For the sample provider below, create a viewer account and an API key with read and write access to Signals; copy the key when it appears. Under access, give the viewer read access to Signals. The administrator has separate library grants.
+Sign in and add a library named **Signals** with the mounted folder **/media**. The built-in source **Folder and file names** is part of every library and gives each file a video named after it, so the sample clips appear without further setup. To choose how paths become titles, open the library's **Metadata** tab and choose **Configure** next to it. Create a viewer account and, under access, give the viewer read access to Signals. The administrator has separate library grants.
 
-The default mount contains two versions of the same 24-second clip (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose publishes port 8080 on all host interfaces, so other devices on the LAN can reach the server. Set `PACANIDO_HTTP_PORT` for another host port, or `PACANIDO_HTTP_BIND_IP=127.0.0.1` to keep the server on this machine. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
+The default mount contains the same 24-second clip in two encodings (H.264/AAC in MP4 and VP9/Opus in WebM). For another media collection set `PACANIDO_MEDIA_SOURCE` to its host directory. Compose publishes port 8080 on all host interfaces, so other devices on the LAN can reach the server. Set `PACANIDO_HTTP_PORT` for another host port, or `PACANIDO_HTTP_BIND_IP=127.0.0.1` to keep the server on this machine. For the Android phone app and other HTTPS clients, follow [HTTPS at home](deploy/caddy/README.md). Android TV also supports the private LAN address directly.
 
 ### Files and permissions on a NAS
 
@@ -55,32 +56,32 @@ This mode needs no domain, certificate or Tailscale. Login and session credentia
 
 Clients on the same multicast-capable LAN can browse `_pacanido._tcp`. Allow mDNS (UDP 5353) on the LAN interface. To check from a second Linux device, run `avahi-browse -rt _pacanido._tcp`. The [client contract](contracts/README.md#lan-server-discovery) describes endpoint selection and pairing.
 
-## Import the sample and play it
+## Play the sample
 
-Set `PACANIDO_PROVIDER_KEY` in your shell to the key you copied. Request `GET /api/provider/libraries` with this key as a Bearer credential to select a library by name and obtain its UUID and `writable` grant. A valid key without grants returns an empty list. On a newly created writable library run:
+The scanner waits 60 seconds to see that a new file is stable, then analyzes and hashes it. After that the catalog lists two videos, **signal-320** and **signal-480**. Both are placeholders: the title comes from the file name, and nothing else is known about them. Choose **Open player**, sign in as the viewer and play one. Pause and open the same video in another signed-in browser to resume.
 
-```sh
-python3 examples/provider.py http://localhost:8080 LIBRARY_UUID
-```
-
-The example registers its profile, waits for the scanner's 60-second stability check, looks up both OSHashes, creates the video, assigns both files and uploads a preview. Open **Open library player**, sign in as the viewer, select a version and play it. Pause and open the same version in another signed-in browser to resume.
+A placeholder stays until a metadata source recognizes the file by its hash. To try that without a share, run the [example service](examples/metadata-source/README.md), which knows the MP4 as *Signal study*. To use published metadata, [bind the library to a Metashare share](docs/metashare.md).
 
 The original sample clips, artwork, subtitles and sidecar are freely redistributable under the repository's MIT license. [The sample manifest](samples/manifest.json) lists sizes and SHA-256 values, with OSHash for both clips. The server image includes FFmpeg and FFprobe. After installation the running server and browser use local assets.
 
 ## Automated verification
 
 ```sh
-docker build -t pacanido:0.4.4 .
-sh tests/docker-playback.sh
+docker build -t pacanido:metashare-first .
+sh tests/docker-playback.sh pacanido:metashare-first
 ```
 
-This creates an isolated container with a temporary writable layer and the sample media mounted read-only. It tests access grants, the sample provider, two versions, a byte-range request, resume from another login, logout revocation, demo playback, the scheduled demo reset, isolation from the regular user's playlist and disabling demo mode. Allow about two minutes. Test passwords are generated for each run.
+This creates an isolated container with a temporary writable layer and the sample media mounted read-only. It tests access grants, playback with a byte-range request, resume from another login, logout revocation, demo playback, the scheduled demo reset, isolation from the regular user's playlist and disabling demo mode. Allow about two minutes. Test passwords are generated for each run.
 
 On a dedicated demo server, set `PACANIDO_DEMO_ADMIN_PREVIEW=true` to let the active demo account view the administration console. This exposes the server-wide status, including account names, folder paths and processing errors, to demo visitors. The console offers a one-click demo login. Administrator privileges are still required for configuration changes.
 
-## Browse and edit the catalog
+## Browse the catalog
 
-Select **Catalog** in the administration console and choose the library. The catalog has separate lists for videos, files without a video, all files, and the people, studios, categories, genres, tags and sources of the library. The video list shows each video's studios, people, tags and owner; filter it by locked, unowned or unplayable videos and by missing studios, people, tags, genres, categories or source, and search titles, file names, paths and hashes. Select videos with their checkboxes, or every video that matches the filters, to add, replace or remove studios, people, tags, genres and categories, set or clear the source, and lock or unlock them in one step. In the lists of people, studios and the other records, select entries to delete them or to merge duplicates into the one you keep. Each video, file, person, studio, category, genre, tag and source has a read-only page; **Edit metadata** or **Edit** opens a separate form. Saving keeps the video's owner and locks the video by default, so plugins and API keys do not overwrite the correction. A file without a video can become a new video or a version of an existing one.
+Select **Catalog** in the administration console and choose the library. The catalog has separate lists for videos, files without a video, all files, and the people, studios, categories, genres, tags and sources of the library. Every page is read-only.
+
+The video list shows each video's studios, people, tags and owner and marks it as **Placeholder**, **Probable match** or **Exact match**. Filter it by placeholders, probable matches, unowned or unplayable videos, by media folder and owner, and by missing studios, people, tags, genres, categories or source. Search titles, alternative titles, file names, paths and hashes. A video page lists its versions and, for each file, what every source answered: matched, no match, outranked or failed. In a library bound to a share, a linked record also shows its ID on the share and whether the published record has been taken over.
+
+To correct a title, a person, a studio or a wrong match, change the record on the share or at the source. The server follows at its next check.
 
 ## Browse and play videos
 
@@ -96,16 +97,16 @@ Open **/player.html** and sign in with a viewer account. Select a library in the
 
 Select **Catalog** in the administration console, then **All files**. Search paths and filter by media folder, availability, assignment or processing errors. File details show hashes, size, analysis and catalog assignment. Administrators can preview available, analyzed files directly, including files that are not assigned to a catalog video; playback support depends on the browser and the file's codecs.
 
-**Clean up missing files** previews obsolete database entries before asking for confirmation. Cleanup only removes confirmed-missing, unassigned entries without protected references or playback data. Unavailable folders and scans in progress block their entries from cleanup. If the candidates change, refresh the preview before confirming. Source files on the media share are never deleted. This is a manual operation; updating the server does not run cleanup.
+**Clean up missing files** previews obsolete database entries before asking for confirmation. One confirmed run removes confirmed-missing file entries without protected references or playback data. It also removes every video that has no present file left, together with its ratings, favorites, playlist entries and history. Until then such a video is hidden from viewers and keeps its data, and it is listed again when one of its files returns. Unavailable folders and scans in progress block their entries from cleanup. If the candidates change, refresh the preview before confirming. Source files on the media share are never deleted. This is a manual operation; updating the server does not run cleanup.
 
 ## Updates and compatibility
 
-The current stable server series is **0.4.x**. Version 0.4.4 keeps database schema 25 on upgrades from 0.4.2 and 0.4.3. A direct upgrade from 0.3.0 migrates schema 23 to 25. The public media and provider APIs and plugin API 1.1.0 stay compatible. Patch releases in this series fix bugs and security issues. Larger features go into the next minor series.
+This checkout includes breaking changes. See the [unreleased notes](docs/releases/metashare-first.md) before upgrading. Keep a complete backup of the stopped data volume. A fresh installation is the simplest way to try the new server.
 
-- **Data.** You can upgrade directly from any stable 0.4.x version to a later 0.4.x version. The server migrates the database at startup. Downgrades require a backup from before the update.
-- **Media and provider APIs.** Clients written against the [public HTTP contract](contracts/openapi-v1.json) shipped with the first stable version of this series continue to work throughout 0.4.x. Existing operations, required inputs and field meanings stay compatible. Clients should ignore additional optional response fields. The [sidecar schema](contracts/sidecar-v1.schema.json) remains at version 1.
-- **Plugins.** Plugins built against the documented [plugin API](PLUGINS.md) supported by 0.4.4 remain compatible throughout 0.4.x. Plugin-specific requirements still apply.
-- **Separate interfaces.** The [Metadata Source API](contracts/metadata-source-v1.md#compatibility-and-releases) remains a draft. The [editor contract](contracts/editor.md) and [SDKs](sdk/README.md) have their own versions. Internal administration routes outside the editor contract can change. Check the release notes before changing minor series.
+- **Data.** Schema 27 discards the old editing queues, decisions, locks and pending operations. The server takes a database copy before changing a previous installation. Restore a complete backup to go back.
+- **Media and provider APIs.** Use the [version 3.0.0 contract](contracts/openapi-v1.json) and start a fresh snapshot. The [sidecar schema](contracts/sidecar-v1.schema.json) remains at version 1. The Editor connects directly to Metashare.
+- **Plugins.** Build matchers with the [plugin API](PLUGINS.md) from this tree. They return a match result for the server to import. Provider keys can read metadata and optionally upload generated sprites.
+- **Separate interfaces.** The [Metadata Source API](contracts/metadata-source-v1.md#compatibility-and-releases) remains a draft. The [SDKs](sdk/README.md) have their own versions. Administration routes under `/admin` are internal and can change.
 
 To update Compose, [back up the stopped data volume](#backup-and-restore), change both server and discovery image tags to the same exact version, then run `docker compose pull` and `docker compose up -d`. Preserve the existing volume and media paths. To roll back, stop the new server, restore the complete backup and start the previous image.
 
@@ -122,8 +123,10 @@ Open the database only through the server. The server replaces SQLite's `NOCASE`
 | What you want to build | Interface | How it connects |
 | --- | --- | --- |
 | A service that offers metadata to pacanido users | [Metadata Source API v1 draft](contracts/metadata-source-v1.md) | pacanido calls your HTTPS service. |
-| An application that reads or updates a pacanido library | [Provider API](contracts/README.md#provider-workflow) | Your application calls pacanido with a provider key. |
+| An application that reads a pacanido library, exports sidecars or supplies sprite sheets | [Provider API](contracts/README.md#provider-workflow) | Your application calls pacanido with a provider key. |
 | A .NET extension for matching, hashing or scheduled tasks | [Plugin API](PLUGINS.md#writing-a-plugin) | Your code runs inside the pacanido server. |
+
+No interface of the server edits metadata. Titles, people, studios and covers are written on a Metashare share or arrive with the match of a metadata source or plugin.
 
 ### Implement the Metadata Source API
 
@@ -131,88 +134,74 @@ Start with [discovery and a single lookup](contracts/metadata-source-v1.md#getti
 
 Use the [OpenAPI document](contracts/metadata-source-v1.json) with its [sidecar schema](contracts/sidecar-v1.schema.json). [Run the Python example](examples/metadata-source/README.md) and [check your service](contracts/metadata-source-v1.md#implement-and-test-a-service) with the [conformance tests](tests/metadata-source-contract.py).
 
-### Editor, provider and media clients
+### Provider and media clients
 
-Native administrators can use the [editor API](contracts/editor.md) to review catalog edits and reconcile changes on read-only media shares. The [editor contract](contracts/editor-v1.json) is served at `/openapi/editor-v1.json`.
+The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json), version 3.0.0, and the [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
 
-The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json) and [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
+A video has at most one owner: the metadata source or plugin whose match wrote it. A video that an API key wrote under 0.4.x keeps that key as its owner. Video lists and details carry `generated`, which marks a placeholder made from the file name, and `matchConfidence`, which is `exact`, `probable` or null. Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
 
-Every video belongs to one plugin or API key, which alone changes it unless another takes it over explicitly; locked videos keep manual corrections. Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
-
-Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. Use `examples/import-sidecar.py` to stage the assets, match the files by OSHash and validate an import. Pass `--bindings` for explicit reuse or update decisions and `--commit` to apply a plan. The destination library must already have the matching profile.
+Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. The API no longer imports sidecars, creates videos or changes records.
 
 ## Metadata sources
 
-Building a service? See the [Metadata Source API guide](contracts/metadata-source-v1.md).
+Building a service? See the [Metadata Source API guide](contracts/metadata-source-v1.md). Using a Metashare share? See [Use a Metashare share](docs/metashare.md).
 
-Open **Metadata sources → Add source → Connect an API source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority on each library's **Metadata** tab. Review matches under **Catalog → Suggestions** or opt into automatic imports for exact matches. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
+Open **Metadata sources → Add source → Connect an API source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority on each library's **Metadata** tab. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
 
-To replace a plugin in one library, open **Libraries → [library] → Metadata**, choose **Configure** next to the plugin and then **Switch to API…**. Choose an existing connection or enter the API endpoint and key. For a new connection, check the automatic import option, which starts with the plugin's setting. Existing connections keep their own import policy. Choose **Verify and switch** to check the service and enable remote lookup at the plugin's priority. This sends supported file hashes to the service.
+Every match is applied, an exact one and a probable one alike. Clients and the catalog mark a probable match. A source replaces the placeholder of **Folder and file names** and the videos of sources below it in the library's order. Its match for a video that a source of the same or a higher priority holds is recorded as outranked. The server tries such a match again when the order changes, when a source is enabled or disabled for the library and when you choose **Check unmatched files again**. Nothing waits for a review, and there is nothing to accept or dismiss.
 
-The plugin stays installed for other libraries. Switching removes its settings for this library only. Resolve any open suggestions from that plugin in this library first. Matching runs in the background. Existing videos keep their metadata until a match is accepted. Locked videos stay locked. If verification fails, the library keeps its original configuration.
+The server recognizes people and studios through a source link or a unique `externalId1`. Two people or studios with the same name can be separate records. Alternative names are searchable and never establish identity.
 
-If only the primary name matches a person or studio, review the suggestion before reusing the record. An alternative name never establishes a link. If different person IDs in one API result would map to the same person by name, the match waits under **Catalog → Suggestions**. Accepting it creates separate records for the people who lack an ID match. Check the existing records first to avoid duplicates.
-
-Choose **File matching** for each source on its **Libraries** tab. **Connect an API source** starts with **Reference only** selected. Existing connections keep their previous behavior. The available modes depend on the service.
+Choose **File matching** for each source on its **Libraries** tab. **Connect an API source** starts with **Reference only** selected. The available modes depend on the service.
 
 | Mode | What to sync first | Requests during matching and import |
 | --- | --- | --- |
-| Reference only | Optional collections for the editor | None. Automatic matching is off. |
+| Reference only | Optional collections to browse | None. File matching is off. |
 | Remote lookup | Nothing | Sends supported OSHash and SHA-256 values individually or in batches. May request artwork by ID during import. |
 | Local hash index | Hash index | Compares hashes locally. Fetches a complete video by ID only for a unique match. This reveals the selected video to the service. Skips artwork. |
 | Offline copy | Videos and versions | None. Uses the last completed copy, including any cached covers and portraits. |
 
-Open the source and use **Libraries → Local reference catalog → Save and sync now** for the selected collection. For offline artwork, enable covers for videos and sync **People** with portraits. Changing to offline pauses active downloads and makes all schedules for that source and library manual. To update the copy, explicitly start a sync while connected. Connection checks, live searches, previews and syncs still contact the service. Sync sends collection names, limits and cursors, plus separate requests for optional artwork. Other libraries and sources retain their own settings.
+Open the source and use **Libraries → Local reference catalog → Save and sync now** for the selected collection. For offline artwork, enable covers for videos and sync **People** with portraits. Changing to offline pauses active downloads and makes all schedules for that source and library manual. To update the copy, explicitly start a sync while connected. Connection checks, previews and syncs still contact the service. Sync sends collection names, limits and cursors, plus separate requests for optional artwork. Other libraries and sources retain their own settings.
 
-A local miss never triggers remote hash lookup. If the service only indexes SHA-256, enable SHA-256 in the library. Matching requires one unambiguous version and agreement on every shared hash. When the index and fetched video disagree, refresh the index. Publishing changed records rechecks eligible files and replaces outstanding suggestions. Applied or dismissed results, locks and source priorities are preserved.
+A local miss never triggers remote hash lookup. If the service only indexes SHA-256, enable SHA-256 in the library. Matching requires one unambiguous version and agreement on every shared hash. When the index and fetched video disagree, refresh the index.
+
+Each completed update of the hash index or of the offline video copy is compared with the matches applied from that source. A file whose hash still names its video stays and takes the confidence the source publishes now. Any other file is released from its video and matched again. It joins the video its hash names now or shows as a placeholder. If it was the only file of its video, the favorites, ratings, playback history and playlist entries of that video follow the file to its next video. Files without a match are asked again. An interrupted update, a rejected key or a cleared local copy changes nothing. This is how a wrong match is corrected: at the source, with no action on the server.
 
 Remote lookup asks the service once for each file. A service may learn a file's hash later, so each source has the setting **Check files without a match again**: never, every week or every month. It applies to libraries that use Remote lookup and starts with never. A local hash index and an offline copy notice new hashes with every synchronization, so prefer them for a catalog that often lists videos before their files. **Check unmatched files again** asks at once.
 
 Open a connection to verify its credentials and refresh capabilities on its **Overview**. **Browse → Service catalog** previews available records: it sends search terms to the service and leaves your library unchanged.
 
-For a service advertising `sync`, choose a collection under **Local reference catalog** in the card of each library on the **Libraries** tab. Select manual, hourly, daily or weekly updates and choose **Save and sync now**. Repeat for each collection you want. People and videos can include portraits and covers if the service supports artwork. **Browse → Local records** works with the service offline. Use a partial name, an exact source or external ID, or a full video file hash. These records stay out of library lists and playback.
+For a service advertising `sync`, choose a collection under **Local reference catalog** in the card of each library on the **Libraries** tab. Select manual updates or a schedule between every five minutes and weekly, and choose **Save and sync now**. Repeat for each collection you want. People and videos can include portraits and covers if the service supports artwork. **Browse → Local records** works with the service offline. Use a partial name, an exact source or external ID, or a full video file hash. These records stay out of library lists and playback.
 
 Each update keeps the last complete copy available. Pause to preserve progress and suspend the schedule. Resume to continue from the last saved page, or request a fresh snapshot to start over. The size shown counts JSON and image bytes, including pending pages. Allow extra space for indexes, large updates and backups. The SQLite database includes these copies, schedules and cursors. Clearing a collection frees space for reuse within SQLite.
 
-Disabling the whole source suspends downloads and keeps local copies. Removing its library access clears that library's copies and schedules. Removing the source clears them for every library. Existing library metadata remains available.
+Disabling the whole source suspends downloads and keeps local copies. Removing its library access clears that library's copies and schedules. Removing the source clears them for every library. Existing library metadata remains available, and the videos of a removed source have no owner.
 
-In the video editor or when creating a video for an unassigned file, expand **Find metadata in a source**. Select a local copy or a live service, then choose a collection. Only a live query sends search terms to the service. Select **Review** to compare identities, field values and credits. Choose whether to create a record or reuse a possible match. Existing shared fields are kept unless you explicitly select replacements. Previews show available portraits and covers. Choosing **Use in draft** leaves the library untouched until you save the video. Reopen the search if a selection expires or another editor changes a selected record.
+A service can list a video before anyone has a file of it. Such a record shows **No file version** among the local records and matches no file. When the service later adds a version, a file with that hash matches at the next synchronization, or at the next lookup in remote mode.
 
-A service can list a video before anyone has a file of it. Such a video shows **No file version**: you can find it, review it and use its metadata in a draft, and no file is matched to it automatically. When the service later adds a version, the link stays. A file matching that version joins the linked video. If that video is locked or belongs to another owner, the match waits under **Catalog → Suggestions**.
+An applied match links its service video to the library video. A file that matches another version of that service video later becomes a version of the same library video instead of a second video. If **Folder and file names** gave that file a video of its own in the meantime, this placeholder is merged into the linked video, which takes over its favorites, ratings, playlist entries and playback history.
 
-An imported match links its service video to the library video in the same way. A file that matches another version of that service video later becomes a version of the same library video instead of a second video. If the file name plugin gave that file a video of its own in the meantime, that video is merged into the linked one, which keeps its favorites, ratings, playlist entries and playback history. Matches imported by earlier versions carry no link. Use the service video in the editor of such a video if you expect further versions.
-
-Each link keeps the service identity and remote record ID through local changes and merges. Deleting the source or a cached record leaves existing library records and their history intact. Native editors can [link published IDs and reconcile source links](contracts/editor-sources.md#link-a-published-contribution) when the server advertises `sourceLinks`.
+Each link keeps the service identity and remote record ID. Removing the source or a cached record leaves existing library records and their history intact.
 
 See [local matching and selective fetch](contracts/metadata-source-v1.md#local-matching-and-selective-fetch) for the index and offline formats, and the [roadmap](ROADMAP.md) for the scenarios covered by integration tests.
 
 ### Alternative titles, names and studio logos
 
-Open a video, person or studio in **Catalog**, choose **Edit** and select **Add alternative**. The first title or name stays the primary display and sort value. Search finds each matching record once. Different people and studios may share alternative names. Select the intended record by identity when reviewing imports.
+A video can carry alternative titles, a person or studio alternative names, and a studio a logo. They arrive with the published record of a share or with the document of a source. The first title or name stays the primary display and sort value. Search finds each matching record once. Different people and studios may share alternative names. The [media API](contracts/README.md#browsing-and-playback) serves the local images.
 
-Open a studio to upload, replace or remove its logo. Selecting a file saves it immediately. Pacanido checks the studio revision and validates static JPEG, PNG and WebP files up to 16 MiB. The [editor contract](contracts/editor-catalog.md) describes changes and the [media API](contracts/README.md#browsing-and-playback) serves the local images.
+Keep the database and assets together in a protected backup. The database includes private Metashare credentials.
 
-Schema 25 backs up an older database before migration and builds local search tables from the existing catalog and cached reference documents. Keep the database and assets together in a protected backup. The database includes private Metashare credentials.
+### Bind a library to a Metashare share
 
-### Library mode and Metashare synchronization
+A library takes its metadata from one share or from none. Connect the share as an API source with a member key that has **Read**. Then open **Libraries → your library → Settings → Metashare**, select the connection, preview the binding and confirm it. The share must report Contribution API 1.0.0-draft.3, 1.0.0 or a later 1.x release.
 
-New and upgraded libraries start in **Personal** mode. To follow published records, connect a Metashare API source with a separate server Read key. You can leave the library selection empty during connection setup. Open **Libraries → your library → Settings → Library mode**, select **Metashare** and the exact source, then preview and confirm. The share must report Contribution API 1.0.0-draft.3, 1.0.0 or a later 1.x release. Ask the operator to update an older share first. Preview downloads the published profile automatically when the share offers it to the server key. Otherwise supply the official pacanido JSON export for a new or revised custom profile. Review the publisher revision, existing values, affected libraries and any additional submission requirements before confirming.
+Binding installs the profile the share publishes and turns on file matching against the share. From then on the published records replace local metadata, and the server follows every later change, also while no other application runs. [Use a Metashare share](docs/metashare.md) describes the key, the binding, placeholders, rechecks, match observations and the share's daily request allowance.
 
-The server checks linked videos and shared records even while the Mac editor is closed. It downloads published changes and artwork after alignment, preserves local work and exposes differences for review. The editor owns submissions and the member key. Returning to Personal stops these checks and retains metadata and comparison history. Lookup and match observation settings remain independent. See the [editor integration and recovery guide](contracts/editor-metashare.md).
-
-**Currently unavailable** means the server cannot confirm publication. Only an explicit archive status displays **Archived**. The catalog keeps the local record, links, artwork and edits. The record view shows the last successful read and the next scheduled library check. A loss of Read access pauses synchronization. Restore access and review the connection again. A Read key can identify a retained archive only after the share supplied a proof to that key while the record was visible. A new key requires a new visible read.
+Metashare 0.1.0-rc.3 and development revision `a4554e6` do not expose the hash index. With these versions the server uses Remote lookup, which asks once for each file. A file that is published after that is found when you choose **Check unmatched files again**, or with the weekly or monthly recheck.
 
 ### Automatic match observations for Metashare
 
-This is off by default. Give the pacanido connection its own Metashare key with **Read** for lookup. To share file observations, grant that key **Confirm** as well. Keep the editor’s personal key in the editor.
-
-1. In **Libraries → your library → Metadata**, choose **Configure** on the connected Metashare source. Select **Remote lookup**.
-2. Under **Metashare match observations**, check the destination and choose **Enable observations**. Confirm once for this library and connection. An older service or a key without permission leaves observations off. Ordinary lookup continues.
-3. Return here for the permission check, pending count and last batch results. **Turn off observations** stops pending reports. It cannot retract observations already received by the share. Disabling the connection, removing library access or leaving Remote lookup also clears consent.
-
-The server checks existing files and new matches even when no editor is installed. It can repeat OSHash lookups for the initial pass. For each matching file it verifies the published version and reports only the share’s video ID, version ID and OSHash. Both probable and exact matches qualify. This evidence counts toward trust and means a file was present. It makes no claim of personal review. Import, suggestions, ownership and locks keep their usual rules.
-
-Metashare counts a member once per association across keys, copies, libraries, clients and prior confirmations. The supplier cannot add a vote. For a wrong match, report it in Metashare with a reason and optionally the correct video. A reported conflict stays excluded from automatic observations. See the [editor interface and recovery rules](contracts/editor-sources.md#automatic-match-observations).
+Observations are off by default. With explicit consent the server reports a file it holds for a published version, which counts toward the share's trust in that match. Use a member key with **Read** and **Confirm** and choose **Remote lookup** or **Local hash index**. See [match observations](docs/metashare.md#match-observations).
 
 ## Plugins
 
@@ -234,14 +223,14 @@ NAS templates and app catalogs refer to the square icon at `https://raw.githubus
 
 ## Builds and tests
 
-To test Metashare, pacanido and the native Mac Editor together, follow the [local integration guide](tests/joint/README.md). The [verification record](tests/joint/evidence.md) lists the tested revisions, results and limits of each run.
+Run `sh tests/share-run.sh SERVER_IMAGE METASHARE_IMAGE` against a disposable Metashare share. The [integration guide](tests/joint/README.md) describes the prerequisites and the separate timed check for shares offering a hash index. See [acceptance checks](ACCEPTANCE.md) for the full suite.
 
 | GitHub Actions workflow | When it runs | What it does |
 | --- | --- | --- |
-| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build, OpenAPI checks and an editor integration test with read-only media. |
+| Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build and the OpenAPI check. |
 | Nightly acceptance | Daily at 01:17 UTC on `main`, or manually | Builds both release archives. Runs the complete package suite with real scanner delays, migration and restart tests. |
 | Package release | Manually for a selected ref, or called by Nightly and Release | Packages AMD64 and ARM64 in parallel. Checks catalog integration, file and plugin integration, Chromium with proxy restore and SDKs against the packaged AMD64 image. Keeps both archives for seven days. |
-| Release | Explicitly dispatched on `main` for an existing tag | Reuses a verified pair of packages or calls Package release. Checks the main Test result, publishes nine verified assets and calls Publish release images. |
+| Release | Explicitly dispatched on `main` for an existing tag | Reuses a verified pair of packages or calls Package release. Checks the main Test result, publishes eight verified assets and calls Publish release images. |
 | Publish release images | Called by Release, or manually for recovery | Checks the published assets, versions and revisions and pushes both platforms to GHCR. |
 
 ### Publish a release
@@ -252,7 +241,7 @@ To test Metashare, pacanido and the native Mac Editor together, follow the [loca
 
 Release looks for a successful Nightly on `main` or a manually dispatched Package release on `main` or the tag. Both unexpired artifacts must come from the same run in this repository at the exact commit. If none qualify, or with `-f rebuild=true`, Release builds and tests fresh packages. A version bump changes the commit and therefore requires a new package run.
 
-Publication waits for the successful **Test** push run on the same commit. It verifies both SHA-256 manifests, OpenAPI documents, image architectures and OCI labels. The draft gets generated notes, links to the checks and any version-specific notes. Release verifies GitHub's uploaded asset digests before making it public. Only stable versions update the minor series and `latest`. Prereleases update `next`.
+Publication waits for the successful **Test** push run on the same commit. It verifies both SHA-256 manifests, the OpenAPI document, image architectures and OCI labels. The draft gets generated notes, links to the checks and any version-specific notes. Release verifies GitHub's uploaded asset digests before making it public. Only stable versions update the minor series and `latest`. Prereleases update `next`.
 
 For a transient failure use **Re-run failed jobs** on the same run (`gh run rerun RUN_ID --failed`). A partial draft can resume with matching files. Conflicting assets stop publication. If only GHCR failed, rerun the images job or dispatch `publish-images.yml` for the published tag. After a code change start a fresh run and keep published tags immutable.
 
@@ -264,7 +253,7 @@ For fresh synthetic media, release jobs backdate the observation timestamp insid
 
 ## Package a release locally
 
-On an x86-64 Linux host with Docker, .NET 10, FFmpeg (including FFprobe), Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares both live OpenAPI documents with the contracts. It writes the image archive, developer kit, plugin packages, API documents and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
+On an x86-64 Linux host with Docker, .NET 10, FFmpeg (including FFprobe), Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares the live OpenAPI document with the contract. It writes the image archive, developer kit, plugin packages, API document and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 

@@ -90,4 +90,30 @@ public class SourcePageTests
     [InlineData("""{"id":"a"}""", "hashIndex")]
     public void VersionsWithoutHashesStayInvalid(string record, string collection) =>
         Assert.Throws<ApiError>(() => MetadataSource.ReadRecord(collection, JsonNode.Parse(record), Profiles.Standard));
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(",\"confidence\":\"exact\"", true)]
+    [InlineData(",\"confidence\":\"probable\"", true)]
+    [InlineData(",\"confidence\":\"possible\"", false)]
+    [InlineData(",\"confidence\":\"Exact\"", false)]
+    [InlineData(",\"confidence\":\"\"", false)]
+    [InlineData(",\"confidence\":null", false)]
+    [InlineData(",\"confidence\":1", false)]
+    [InlineData(",\"confirmations\":2", false)]
+    [InlineData(",\"versionLabel\":\"HD\"", false)]
+    [InlineData(",\"confidence\":\"exact\",\"observedAt\":\"2026-01-01\"", false)]
+    public void IndexVersionsCarryHashesAndAKnownConfidenceOnly(string member, bool valid)
+    {
+        var item = JsonNode.Parse("{\"id\":\"a\",\"versions\":[{\"id\":\"v\",\"hashes\":{\"oshash\":\"0123456789abcdef\"}" + member + "}]}");
+        if (!valid)
+        {
+            Assert.Equal("invalid_source", Assert.Throws<ApiError>(() => MetadataSource.ReadRecord("hashIndex", item, Profiles.Standard)).Code);
+            return;
+        }
+        var record = MetadataSource.ReadRecord("hashIndex", item, Profiles.Standard);
+        Assert.Equal(("v", "oshash", "0123456789abcdef"), Assert.Single(record.Hashes));
+        // The stored record keeps what the source stated, for the match that reads it later.
+        Assert.True(JsonNode.DeepEquals(item, JsonNode.Parse(record.Payload!)));
+    }
 }

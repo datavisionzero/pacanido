@@ -35,7 +35,7 @@ public sealed class ExampleMatcher(IPluginContext context, IHttpClientFactory cl
                 ? new JsonArray(new JsonObject { ["id"] = "studio", ["name"] = studio.GetValue<string>() }) : new JsonArray(),
             ["associatedIds"] = found["studio"] is JsonValue ? new JsonArray("studio") : new JsonArray()
         };
-        var result = new MatchResult { Document = document, Confidence = MatchConfidence.Exact, Note = "Found by OSHash" };
+        var result = new MatchResult { Document = document, Confidence = MatchConfidence.Exact };
         if ((string?)found["image"] is { } image && Uri.TryCreate(image, UriKind.Absolute, out var url))
         {
             document["previewImages"] = new JsonArray(new JsonObject { ["id"] = "cover", ["path"] = "cover" });

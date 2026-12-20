@@ -5,7 +5,7 @@ using Xunit;
 
 public class PluginManifestTests
 {
-    const string Valid = """{"id":"org.example.lookup","name":"Lookup","version":"1.2.0","pluginApi":1,"assembly":"Example.Lookup.dll","settings":[{"key":"url","label":"URL","type":"url"}]}""";
+    const string Valid = """{"id":"org.example.lookup","name":"Lookup","version":"1.2.0","pluginApi":2,"assembly":"Example.Lookup.dll","settings":[{"key":"url","label":"URL","type":"url"}]}""";
 
     [Fact]
     public void ValidManifestIsRead()
@@ -17,11 +17,11 @@ public class PluginManifestTests
     }
 
     [Theory]
-    [InlineData("""{"id":"Lookup","name":"x","version":"1.0.0","pluginApi":1,"assembly":"a.dll"}""")]
-    [InlineData("""{"id":"org.example","name":"x","version":"1.0","pluginApi":1,"assembly":"a.dll"}""")]
-    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":1,"assembly":"../a.dll"}""")]
-    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":1,"assembly":"a.dll","settings":[{"key":"a","label":"A","type":"color"}]}""")]
-    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":1,"assembly":"a.dll","settings":[{"key":"a","label":"A"},{"key":"a","label":"B"}]}""")]
+    [InlineData("""{"id":"Lookup","name":"x","version":"1.0.0","pluginApi":2,"assembly":"a.dll"}""")]
+    [InlineData("""{"id":"org.example","name":"x","version":"1.0","pluginApi":2,"assembly":"a.dll"}""")]
+    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":2,"assembly":"../a.dll"}""")]
+    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":2,"assembly":"a.dll","settings":[{"key":"a","label":"A","type":"color"}]}""")]
+    [InlineData("""{"id":"org.example","name":"x","version":"1.0.0","pluginApi":2,"assembly":"a.dll","settings":[{"key":"a","label":"A"},{"key":"a","label":"B"}]}""")]
     [InlineData("""not json""")]
     public void InvalidManifestIsRejected(string json) =>
         Assert.Equal("invalid_plugin", Assert.Throws<ApiError>(() => PluginManifest.Parse(json)).Code);
@@ -29,9 +29,9 @@ public class PluginManifestTests
     [Fact]
     public void OtherPluginApiOrNewerServerIsIncompatible()
     {
-        Assert.NotNull(PluginManifest.Parse(Valid.Replace("\"pluginApi\":1", "\"pluginApi\":2")).Incompatibility());
-        Assert.NotNull(PluginManifest.Parse(Valid.Replace("\"pluginApi\":1", "\"pluginApi\":1,\"minServerVersion\":\"99.0.0\"")).Incompatibility());
-        Assert.Null(PluginManifest.Parse(Valid.Replace("\"pluginApi\":1", "\"pluginApi\":1,\"minServerVersion\":\"0.1.0-rc.1\"")).Incompatibility());
+        Assert.NotNull(PluginManifest.Parse(Valid.Replace("\"pluginApi\":2", "\"pluginApi\":1")).Incompatibility());
+        Assert.NotNull(PluginManifest.Parse(Valid.Replace("\"pluginApi\":2", "\"pluginApi\":2,\"minServerVersion\":\"99.0.0\"")).Incompatibility());
+        Assert.Null(PluginManifest.Parse(Valid.Replace("\"pluginApi\":2", "\"pluginApi\":2,\"minServerVersion\":\"0.1.0-rc.1\"")).Incompatibility());
     }
 
     [Theory]
@@ -48,8 +48,8 @@ public class PluginManifestTests
     public void NewestCompatibleIndexVersionIsChosen()
     {
         var entry = JsonNode.Parse("""
-            {"versions":[{"version":"1.0.0","pluginApi":1},{"version":"1.10.0","pluginApi":1},{"version":"1.9.0","pluginApi":1},
-              {"version":"3.0.0","pluginApi":2},{"version":"2.0.0","pluginApi":1,"minServerVersion":"99.0.0"}]}
+            {"versions":[{"version":"1.0.0","pluginApi":2},{"version":"1.10.0","pluginApi":2},{"version":"1.9.0","pluginApi":2},
+              {"version":"3.0.0","pluginApi":1},{"version":"2.0.0","pluginApi":2,"minServerVersion":"99.0.0"}]}
             """)!.AsObject();
         Assert.Equal("1.10.0", (string?)PluginAdmin.Latest(entry)!["version"]);
     }
@@ -111,7 +111,7 @@ public class PluginPackageTests : IDisposable
         buffer.Position = 0;
         return buffer;
     }
-    const string Manifest = """{"id":"org.example.lookup","name":"Lookup","version":"1.0.0","pluginApi":1,"assembly":"Lookup.dll"}""";
+    const string Manifest = """{"id":"org.example.lookup","name":"Lookup","version":"1.0.0","pluginApi":2,"assembly":"Lookup.dll"}""";
 
     [Fact]
     public void PackageIsStagedUntilTheNextStart()

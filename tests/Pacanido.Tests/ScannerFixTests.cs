@@ -38,7 +38,7 @@ public class ScannerFixTests
     }
 
     [Fact]
-    public void ANewEditorVersionCanDisappearBeforeItsFirstScan()
+    public void ANewVersionCanDisappearBeforeItsFirstScan()
     {
         using var test = new TestStore();
         using var db = test.Open();

@@ -1,14 +1,12 @@
 """Exercise a fresh server using only its public and administration HTTP interfaces."""
 import os
 import secrets
-import sys
 from pathlib import Path
 from urllib.parse import urljoin
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
-from provider import api, import_sample
+from sample import api, match_sample
 
 base = os.environ["PACANIDO_BASE_URL"]
 admin = api(base, "/api/login", "POST", {"username":"operator","password":os.environ["PACANIDO_TEST_PASSWORD"]})["token"]
@@ -17,11 +15,11 @@ viewer_login = dict(username="viewer",password=secrets.token_urlsafe(24))
 user = api(base, "/admin/users", "POST", viewer_login, admin)["id"]
 provider = api(base, "/admin/providers", "POST", {"name":"Signal catalog"}, admin)
 grant = f"/admin/libraries/{library}/grants/"
-api(base, grant+"provider/"+provider["id"], "PUT", {"enabled":True,"writable":True}, admin)
+api(base, grant+"provider/"+provider["id"], "PUT", {"enabled":True}, admin)
 first = api(base, "/api/login", "POST", viewer_login)["token"]
 assert api(base, "/api/media/libraries", token=first) == []
 api(base, grant+"user/"+user, "PUT", {"enabled":True}, admin)
-video = import_sample(base, library, provider["token"])["id"]
+video = match_sample(base, library, admin, provider["token"])
 from metadata import check
 check(base,library,provider["token"],first,video)
 prefix = "/api/media/libraries/"+library
@@ -33,6 +31,7 @@ assert api(base,"/openapi/v1.json")["info"]["version"]
 
 versions = api(base, prefix+"/videos/"+video+"/versions", token=first)
 assert len(versions) == 2
+assert all(not v["generated"] and v["matchConfidence"] == "exact" and v["directory"] == "" for v in versions)
 file = versions[0]["id"]
 play = api(base, prefix+"/files/"+file+"/play", "POST", token=first)
 with urlopen(Request(urljoin(base,play["url"]), headers={"Range":"bytes=5-19"})) as response:
@@ -92,13 +91,6 @@ denied(prefix+"/playlists",visitor)
 print("Scheduled demo reset, visitor isolation, regular playlist retention and demo disable passed.")
 if os.environ.get("PACANIDO_BROWSER_TEST")=="1":
     import subprocess
-    catalog = f"/api/provider/libraries/{library}"
-    studio = api(base, catalog + "/records/studios", "POST", {"name":"Signal Studio"}, provider["token"])
-    path = catalog + "/videos/" + video
-    revision = api(base, path, token=provider["token"])["revision"]
-    with urlopen(Request(base + path + "/associations/" + studio["id"], method="PUT",
-                         headers={"Authorization":"Bearer "+provider["token"],"If-Match":f'"{revision}"'})) as response:
-        response.read()
     browser_login={"username":"browser-viewer","password":secrets.token_urlsafe(24)}
     browser_user=api(base,"/admin/users","POST",browser_login,admin)["id"]
     api(base,grant+"user/"+browser_user,"PUT",{"enabled":True},admin)
@@ -108,11 +100,11 @@ from metadata import check_studios
 new_login = {"username": "studio-viewer", "password": secrets.token_urlsafe(24)}
 new_user = api(base, "/admin/users", "POST", new_login, admin)["id"]
 api(base, grant+"user/"+new_user, "PUT", {"enabled": True}, admin)
-check_studios(base, library, provider["token"], second, api(base, "/api/login", "POST", new_login)["token"], video)
+check_studios(base, library, second, api(base, "/api/login", "POST", new_login)["token"])
 from rules import check as check_rules
 check_rules(base, api, library, provider["token"], second, video)
 from sidecars import check as check_sidecars
-check_sidecars(base,library,provider["token"],api)
+check_sidecars(base,library,provider["token"],api,video)
 from processing import check as check_processing
 check_processing(base,api,library,video,second,admin)
 from accounts import check as check_accounts

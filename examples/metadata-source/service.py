@@ -52,7 +52,7 @@ def batch(items):
 
 def collection_items(collection):
     if collection == "hashIndex":
-        return [{"id": fixture["video"]["id"], "versions": [{"id": "320", "hashes": fixture["hashes"]}]}]
+        return [{"id": fixture["video"]["id"], "versions": [{"id": "320", "hashes": fixture["hashes"], "confidence": "exact"}]}]
     if collection != "videos":
         return fixture[collection]
     doc = lookup(fixture["hashes"])["document"]

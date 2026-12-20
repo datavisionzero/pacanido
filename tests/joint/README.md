@@ -1,65 +1,33 @@
-# Joint Metashare acceptance on macOS
+# Server and Metashare integration
 
-Run from the pacanido test checkout. Supply the three implementing repositories as arguments. Each input defaults to its own HEAD. The runner resolves commits once, prints the full IDs and extracts Git archives under a private temporary directory. It ignores uncommitted changes. The test checkout is never used as an implicit server input.
+Run from the root of the server repository. The test only needs Docker, Python 3 and local images. Use a disposable share. The harness creates its own accounts, keys, database and media copy. It publishes only to the temporary local service. No Editor installation, real member key or production data is used.
 
-## Reproduce the December 17 run
-
-Set `SERVER_SRC`, `METASHARE_SRC` and `EDITOR_SRC` to the corresponding Git checkout roots. Use a logged-in Mac with Xcode, Swift 6, Python 3, Node 24, npm, .NET SDK 10.0.405, SQLite, FFmpeg, ffprobe and Docker on PATH. The local NuGet and npm caches must contain the pinned dependencies. Install the matching Playwright Chromium headless shell and have `postgres:18-alpine` and `rustfs/rustfs:1.0.4` available locally before starting. The runner disables registry downloads. For native runs the invoking terminal needs macOS Accessibility access and an unlocked desktop.
-
-```bash
-export SERVER_REV=1edd5f416f2d714912d88eba8ccdde0c8ad07c2d
-export METASHARE_REV=28223b392039de4992a5d98dab159ce7a29a1281
-export EDITOR_REV=31381f976d3d928bd9111b1a3a591e63e5db973b
-
-joint_acceptance() {
-    tests/joint/run.sh "$SERVER_SRC" "$METASHARE_SRC" "$EDITOR_SRC"
-}
-NATIVE=1 joint_acceptance
-ALIAS_UI=1 joint_acceptance
-MEDIA=1 joint_acceptance
-PREVIEWS=1 joint_acceptance
-CONTEXTS=1 joint_acceptance
-BASELINE_ONLY=1 joint_acceptance
-SYNTHETIC_ONLY=1 joint_acceptance
-LEGACY=mac SERVER_REV=f3c2201a1ebaa7909b7e940916c17fa8da973c37 joint_acceptance
-LEGACY=server SERVER_REV=f3c2201a1ebaa7909b7e940916c17fa8da973c37 joint_acceptance
-LEGACY=share METASHARE_REV=a97fdac209e4e1d057ed180c357feade9997b221 joint_acceptance
+```sh
+docker build -t pacanido:metashare-first .
+docker build -t pacanido-browser-test -f tests/Browser.Dockerfile .
+sh tests/share-run.sh pacanido:metashare-first metashare:0.1.0-rc.3
 ```
 
-Use one mode at a time. An ordinary invocation uses the production Swift client through the Editor's test driver and opens no native app. Review and correction use separate Chromium contexts signed in through the web API.
+Pass your local Metashare image tag as the second argument. Docker also needs `postgres:18-alpine`. The [shell runner](../share-run.sh) creates an isolated network with loopback-only ports and removes the containers, network and temporary files on exit. The server and share use the same network namespace so the HTTP endpoint is on loopback.
 
-| Mode | Scope |
-| --- | --- |
-| `NATIVE=1` | Drive the initial no-file contribution in an Xcode Debug app through macOS Accessibility. Follow-up conflicts and rejection use the Swift driver. |
-| `ALIAS_UI=1` | Confirm the profile, save three aliases and check negative and positive searches in the native app. Read back the saved values via the admin API. |
-| `MEDIA=1` | Generate an MP4, disable local preview and sprite generation, wait for the real scanner and verify assignment, playable version and original bytes. |
-| `PREVIEWS=1` | Repeat the media run with preview generation enabled after the first validated proposal. Require exactly one revision increment, refusal of the stale submit, an empty feed and a successful fresh review. |
-| `CONTEXTS=1` | Use two separate TestHosts, databases and buckets with overlapping remote IDs. |
-| `BASELINE_ONLY=1` | Run the Editor's own integration suite against pacanido, including multipart studio assignment and undo. No Metashare instance is involved. |
-| `SYNTHETIC_ONLY=1` | Run the server Metashare tests with synthetic HTTP responses. |
-| `LEGACY=mac` | Connect the current native app to the specified older server, check unavailable controls and confirm a saved title via playback. |
-| `LEGACY=server` or `LEGACY=share` | Exercise only the specified service compatibility checks. Select a corresponding older revision explicitly. |
+The [test client](../share-run.py) checks the following sequence.
 
-## Same-window search diagnostic
+1. Scan both sample encodings and verify their placeholder titles, IDs and versions.
+2. Connect a member key, preview the profile and bind the library. Verify that neither hash has a match and that observations are off.
+3. Publish two videos, one studio and one person through the Contribution API using a separate member key. In Remote lookup, run one recheck. For a service with the index and video fetch, wait for the next scheduled update without touching the server.
+4. Verify the retained video IDs, published records, shared credits and exact markers. Open the binding preview in Chromium, verify cancellation, enable observations for the known matches, check the share's response and turn off consent.
+5. Sign in to the web player in Chromium and verify both titles.
+6. Mark one video as a favorite and give it a rating. The only member is also the publisher, so the share administrator removes the wrong version through direct moderation. Verify that the share archives the video and returns `missing` in `records/batch` and, with a previous read proof, `archived` in `records/changes`. In index mode the next scheduled update must restore the placeholder with its viewer data and leave the other video intact. In Remote lookup there is no index publication to release a file.
 
-```bash
-NATIVE=1 NATIVE_SEARCH=1 joint_acceptance
+## Timed index and withdrawal check
+
+Metashare 0.1.0-rc.3 and revision `a4554e6` offer Remote lookup. Use the local test service to verify the **server** side of the index contract independently of a Metashare release. This test needs .NET 10, Python 3, FFmpeg and FFprobe.
+
+```sh
+dotnet build src/Pacanido
+python3 -u tests/metadata-sources.py --scheduled
 ```
 
-This optional diagnostic extends the native run. It edits and searches the three aliases, clears the search with the toolbar control, selects the video and checks the title and enabled contribution button in the same window. If a sheet offers both Discard and Cancel after clearing the search, the helper selects Cancel. It never discards edits. A temporary loopback HTTP forwarding port counts the Mac's binding status GETs separately from the harness. It forwards requests to the real server, without recording request or response content. The helper also checks for the connection review message if a control is missing. See the [automation observations](evidence.md#automation-limits) before interpreting this diagnostic.
+Allow a little over 30 minutes. The test starts the actual server, binds a library and waits for two 15-minute jobs. A publication makes one placeholder a probable match. Withdrawal of that hash restores a placeholder with the viewer's favorite and rating. The test checks the outgoing observations and fails on a remote hash lookup. The normal `python3 tests/metadata-sources.py` run advances the test database's due dates and also exercises confidence promotion, journal entries, restart, unavailable records and reassignment to another video and version.
 
-## Historical studio failure
-
-To reproduce the earlier failure only, keep the same services and run the following command after defining the function above. This intentionally selects the earlier Editor and expects a failing suite. The regular baseline uses the corrected version.
-
-```bash
-EDITOR_REV=c5954e488508c8426f5e58ee1daa76903f53eddd BASELINE_ONLY=1 joint_acceptance
-```
-
-## Interpretation and isolation
-
-- Treat only the final completion message with exit 0 as a passing joint run. Exit 2 with OPEN lines means optional capabilities needed for the full run were absent. Baseline mode prints its Swift summary and skips. A missing build dependency, browser, automation permission or failure to locate a control requires investigation before drawing a product conclusion.
-- The pacanido server and the private Metashare TestHost run as local processes. The only change in the disposable TestHost entry point supplies a loopback socket factory for Kestrel. The web application is built from the same Metashare snapshot. Storage uses a private bucket in a dedicated RustFS container. PostgreSQL and RustFS publish ephemeral loopback ports. Each run creates separate admin, viewer, reviewer, contributor and reader identities. Only the reader key reaches the pacanido metadata source.
-- The native app uses a random fixture bundle ID, the real sandbox and a separate Keychain service. The helper targets that PID, reads labels from the app resources and accepts credentials on stdin. The driver receives a private input file. No recording, trace or persistent report contains payloads or proofs. The server keeps its own proof in temporary application state. Cleanup removes run data and containers. macOS can retain a protected empty sandbox registration outside the temporary directory.
-- Direct publisher setup and subsequent remote edits use the Contribution API. The harness changes only the scheduler deadline in the temporary SQLite database to avoid waiting 15 minutes per check. It waits for the hosted worker, including a live cycle without restarting. It never writes metadata, links or decisions directly to the database. Network failure stops the actual share, preserving its database and storage for restart.
-- See [the verification record](evidence.md) for what was actually observed. These focused checks cover portions of E0, E1, E2, E5 and E7. Full milestone and release acceptance remain separate.
+When a Metashare image exposes `sync` with `hashIndex` and `videoFetch`, run `tests/share-run.sh` with that image. The runner selects the index automatically and allows 15 minutes plus processing time for each of the two publications.

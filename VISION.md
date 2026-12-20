@@ -10,32 +10,38 @@ External applications use two APIs that share the same library metadata model.
 
 | API | Authentication | Purpose |
 | --- | --- | --- |
-| Metadata management | Named API keys | Inspect catalog records, media file information, and hashes in the libraries granted to the key. Keys with write access can manage shared metadata, upload artwork, and associate files with videos. pacanido validates submissions against the library's profile. |
+| Provider | Named API keys | Read catalog records, media file information and hashes for granted libraries and export a portable JSON document. An additional grant permits uploads of generated sprite sheets. |
 | Media access and user feedback | User login | Browse authorized libraries, retrieve artwork, and play a selected file version. Clients can manage personal video playlists, watched status, and playback history, and record favorites, likes, dislikes, and star ratings for videos and people. |
 
-An API key identifies the external application making a request. The library's profile, which the administrator selects, identifies the metadata standard that all submissions follow. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
+An API key identifies the external application making a request. The library's profile, which the administrator selects, identifies the metadata standard that the library's metadata follows. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
+
+Metadata is not edited on the server. A library receives it from its metadata sources: a Metashare share to which the library is bound, other services that implement the open protocol, installed plugins, and the built-in file name source. People correct metadata where it is published, and the server follows.
 
 ### Metadata sources
 
-An administrator adds an external metadata source by entering its base URL, an API key if required, and the libraries that may use it. pacanido discovers the service's protocol version, authentication, supported profiles and capabilities. The built-in client works without installing software or restarting the server. Two connections to the same service have separate identities, credentials, priorities, suggestions, error counts and synchronization positions.
+An administrator adds an external metadata source by entering its base URL, an API key if required, and the libraries that may use it. pacanido discovers the service's protocol version, authentication, supported profiles and capabilities. The built-in client works without installing software or restarting the server. Two connections to the same service have separate identities, credentials, priorities, error counts and synchronization positions.
 
 The [open metadata source protocol](contracts/metadata-source-v1.md) is the preferred integration for external catalogs. Services can implement it in any language. The protocol defines how to request data. The library profile defines what that data means. The contract, examples and compatibility tests should be usable independently of the server. [ROADMAP.md](ROADMAP.md) tracks which capabilities are available.
 
 Each library can choose how it uses a source.
 
-- **Remote matching.** Send supported file hashes individually or in batches. The administrator can review matches before import. File contents, names and directory paths stay local.
+- **Remote matching.** Send supported file hashes individually or in batches. Every match is applied, and a probable one is marked as such. File contents, names and directory paths stay local.
 - **Local hash index.** Compare hashes on the server and request only the video ID of an unambiguous match. The service learns which record was requested.
 - **Offline copy.** Match and import from a complete video catalog with optional cached artwork. Updates are manual. Neither matching nor import contacts the service.
-- **Reference only.** Keep a source available in the editor with automatic matching turned off.
-- **Catalog and editor.** Select which people, studios, categories, genres, tags, video sources, videos, versions, hashes and images to synchronize. Search the local catalog or query a service directly, even for an unrecognized file. A catalog video needs no file version or hash: it can be found and used by hand, and starts matching files once the service adds a version under the same ID. A service can specialize in a single collection such as people.
+- **Reference only.** Keep the source's catalog on the server for browsing, with automatic matching turned off.
+- **Catalog.** Select which people, studios, categories, genres, tags, video sources, videos, versions, hashes and images to synchronize, and browse or search the local copy in the administration app. A catalog video needs no file version or hash. It starts matching files once the service adds a version under the same ID. A service can specialize in a single collection such as people.
 
-A synchronized catalog lives separately from library records. Administrators control the collections, update schedules and optional artwork for each source and library. A completed copy remains searchable offline while an update is in progress. Only complete updates become visible. Choosing a person in the editor creates or reuses a library record and links it to the video. Keep the source identity and stable external record ID so subsequent updates can be reviewed and namesakes remain distinct. Incremental synchronization must preserve manual corrections and existing links when a source changes or disappears.
+A synchronized catalog lives separately from library records. Administrators control the collections, update schedules and optional artwork for each source and library. A completed copy remains searchable offline while an update is in progress. Only complete updates become visible. A match creates or reuses library records and links each to the source's record by the source identity and the stable external record ID, so later updates reach the same record and namesakes remain distinct. Incremental synchronization must preserve existing links when a source changes or disappears.
 
 Plugins remain available for local files, additional hash algorithms, scheduled work, administration endpoints and integrations with proprietary services. The built-in folder and file name plugin provides the last fallback. Administrators can install trusted .NET packages from the [plugin catalog](PLUGINS.md). A separate adapter service can also translate a proprietary API into the open protocol.
 
-The existing metadata management API lets applications call pacanido with a named key and explicit library grants. For the source protocol, pacanido calls the external service with credentials issued by that service. All imports follow the same validation, revision, ownership and synchronization rules. A provider is a configured metadata source or an application with a pacanido API key.
+The provider API lets applications read from pacanido with a named key and explicit library grants. For the source protocol, pacanido calls the external service with credentials issued by that service. Everything a source supplies follows the same validation, revision, ownership and synchronization rules. A provider is a configured metadata source, a plugin or an application with a pacanido API key.
 
 ### Playback
+
+Every video with a present file can appear in the catalog and in a folder view. A folder is the relative directory of a file under a library root. Moving a file changes the grouping after the next scan. Directory names create no records. Each group counts a video once, even when it contains several versions. Clients open the folder view by default in libraries without a share and offer it in every library.
+
+Playback apps use `generated` for a file name placeholder and `matchConfidence` for a probable or exact match. A video remains probable while one of its versions has a probable match from the owner. Clients see confidence changes through the synchronization journal.
 
 The MVP supports **Direct Play** for home streaming on a fast local network. After checking library access, pacanido serves the original video file over HTTP(S). Clients can use HTTP byte-range requests to seek within the file. The client player decodes the selected media tracks, so playback depends on its support for the file's container and codecs. Server-side transcoding is a lower priority.
 
@@ -76,7 +82,7 @@ A Library can draw videos from several folders. Each Library is a self-contained
 | Genre | A genre used to classify videos within a library, such as documentary. |
 | Tag | A label clients can use to group videos across categories. |
 | Category | A classification with two available levels, a main category and a subcategory. |
-| MediaFile | A discovered video file. Once a provider associates it with a Video, clients can select it as a file version for Direct Play. |
+| MediaFile | A discovered video file. Once a metadata source associates it with a Video, clients can select it as a file version for Direct Play. |
 | FileHash | A hash computed for a particular MediaFile using one of the library's selected algorithms. |
 | PreviewImage | A still image for a Video. A Video can have several preview images. |
 | SpriteSheet | A grid of thumbnails for a particular MediaFile, with a mapping from playback times to tiles so clients can preview a position while seeking. |
@@ -97,9 +103,9 @@ The server keeps a catalog of profiles from three sources:
 | Plugin | A plugin package can contain profiles. Installing or updating the plugin registers them or their new revisions. |
 | Administrator | The administrator uploads a profile file in the administration app or enters an HTTP or HTTPS URL from which the server downloads it. For a profile loaded from a URL, the administrator can check the URL for a newer revision. |
 
-A profile file contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the metadata management API reads them but cannot register or change them.
+A profile file contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the provider API reads them but cannot register or change them.
 
-Submissions do not name the profile. pacanido validates every write against the library's profile, for example that a coded field uses an active code. A metadata source declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a source for a library only when it supports the library's profile.
+A source's result does not name the profile. pacanido validates everything a source supplies against the library's profile, for example that a coded field uses an active code. A metadata source declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a source for a library only when it supports the library's profile.
 
 The administrator can change a library's profile as long as no record in the library uses a custom field, a coded field, or an external ID, because only these values depend on the profile's meanings. Titles, descriptions, dates, studios, tags, and the other standard fields keep their meaning under every profile, so a library filled only by the file name plugin remains free to change. When a change is blocked, the app reports how many records are affected.
 
@@ -117,88 +123,73 @@ Each library using the profile reports its new revision through its change curso
 
 ### Video ownership
 
-A video has at most one owner. This can be a metadata source or an application with an API key. pacanido records this owner with the video and returns it in both APIs. Only the owner writes the video's shared metadata, credits, associations, and preview images. Providers do not combine their fields on one video. People, studios, tags, and other shared records have no owner; any provider with write access to the library can edit them.
+A video has at most one owner: the metadata source that supplied its metadata. pacanido records this owner with the video and returns it in the provider API. Only the owner's results replace the video's shared metadata, credits, associations, and preview images. Sources do not combine their fields on one video. People, studios, tags, and other shared records have no owner.
 
-Each library lists its enabled sources in an order of priority that the administrator sets. The built-in file name fallback always comes last. An API connection starts with manual review enabled. Probable matches always require confirmation. When automatic import is enabled for exact matches, the following ownership rules apply.
+Each library lists its enabled sources in an order of priority that the administrator sets. The built-in file name source always comes last. Every match is applied without review, an exact one and a probable one alike. A video whose match is probable is marked as such in both APIs.
 
 | The file … | Outcome |
 | --- | --- |
 | belongs to no video | The source creates a video and becomes its owner. |
-| belongs to a video of a source with lower priority | The source takes over the video. |
-| belongs to a video of a source with the same or higher priority, of an API key, or to a locked video | The result waits as a suggestion. When the administrator applies it, the source takes over the video. |
+| belongs to a video without an owner or of a source with lower priority | The source takes over the video. |
+| belongs to a video of a source with the same or higher priority, or of an API key | The video stays as it is. The answer is recorded as outranked, and the source answers for the file again when the administrator changes the order of the sources. |
 
-Sources therefore check unassigned files and the files of videos owned by sources with lower priority, once per file. When an administrator adds a lookup source to a library that the file name fallback has already filled, the lookup source takes over every video it recognizes. The others keep their basic entries.
+Sources therefore check unassigned files and the files of videos owned by sources with lower priority, once per file. When an administrator adds a lookup source to a library that the file name source has already filled, the lookup source takes over every video it recognizes. The others keep their placeholders.
 
-A takeover replaces the video's shared metadata with the new owner's document. Fields it leaves out are cleared. Its source, studios, genres, tags, categories, credits, and preview images replace the previous ones. The video keeps its ID, all its file versions, the images generated by the server, and all personal data: ratings, favorites, viewing history, resume positions, and playlist entries. Records created by the previous owner stay in the library and can be deleted once unreferenced. The new owner takes the video with all its versions. A version that belongs to another title can be released and is then matched again as an unassigned file.
+A takeover replaces the video's shared metadata with the new owner's document. Fields it leaves out are cleared. Its source, studios, genres, tags, categories, credits, and preview images replace the previous ones. The video keeps its ID, all its file versions, the images generated by the server, and all personal data: ratings, favorites, viewing history, resume positions, and playlist entries. Records created by the previous owner stay in the library. When the source's record already has a video in the library, the file joins that video as a further version, and a placeholder that held only this file is merged into it.
 
-An owner can rewrite its videos at any time, for example during a scheduled refresh or after a file was renamed. An application with an API key writes only to videos it owns and to unassigned files. It takes over a video of another owner only when its request explicitly sets `takeover`.
+A bound share supplies later revisions through the published record feed. An application with an API key can inspect the resulting catalog.
 
-When the owning source is removed or the API key is revoked, its videos keep their metadata and have no owner. Any source except the file name fallback can take them over. The administrator can hand individual videos, or all videos without an owner in a library, to a source of the library, including the file name fallback. The source takes over a video with its next result for one of the video's files. If it finds nothing, the video stays as it is and the app reports this.
+When the owning source is removed, its videos keep their metadata and have no owner. Any source except the file name source can take them over.
 
-### Locked videos
+### Libraries bound to a share
 
-A lock protects manual corrections. The administrator can lock a video in the administration app. A provider can lock a video it writes by sending `locked: true`, for example an application for manual editing.
+A library can be bound to one Metashare share. The share publishes its profile and the records that describe a match. The server follows revisions, references, artwork and merges. It downloads an index on a 15-minute schedule when the share supports hash index synchronization and selective fetch. A service that only offers Remote lookup can be checked again manually or on a weekly or monthly schedule. Match observations require separate consent and a key with Confirm.
 
-A locked video is never taken over automatically, and no provider can change it implicitly. A write to a locked video is rejected unless the request states the lock explicitly. With `locked: false`, the write removes the lock and applies the change. With `locked: true`, it applies the change and keeps the lock. Plugins state the lock in their results the same way. An explicit takeover of a locked video requires the same statement. The administrator can remove a lock in the administration app at any time.
+Report a wrong match on the share. Each completed index or offline publication can correct the assignment, change the confidence or return a file to a placeholder. An interrupted update or a cleared cache leaves existing matches intact. When a file was the last version of its video, its favorites, ratings, history and playlist entries follow it to its next video. If another version remains, the original video keeps its feedback and playlist entries.
 
-### Editing in the administration app
+### Browsing in the administration app
 
-The administration app has a Catalog page with a list for each kind of entry in a library: videos, files without a video, all files, people, studios, categories, genres, tags and sources. Files no source recognized are listed on their own, so they are not hidden. The video list can be searched and filtered by folder, owner, lock, availability and missing metadata such as a studio or tags. The administrator can select several videos and add, replace or remove their links, set their source, and lock or unlock them at once; like every administrator edit, such a change keeps the owners and locks the videos unless the administrator chooses otherwise. Selected records can be deleted together or merged into one of them, which takes over their videos, credits, studio owners and subcategories. Videos, files, people, studios, categories, genres, tags, and sources each have a read-only page. Editing is a separate page that the administrator opens deliberately.
-
-The editor covers every field of a video, its links and credits, the cover among its existing preview images, and the version labels. Shared records are edited on their own pages, and a change applies to every video that uses them. Each save replaces the whole video or record and checks its revision. When someone else saved in the meantime, the app reports the conflict instead of overwriting it. An administrator's edit keeps the video's owner and locks the video unless the administrator clears the lock, so the owner does not overwrite the correction with its next result. The administrator can also create a video for a file without a video. Such a video has no owner. Uploading images is not part of the editor; duplicate records are merged from their list.
+The administration app has a Catalog page with a list for each kind of entry in a library: videos, files without a video, all files, people, studios, categories, genres, tags, and sources. The page reads. It has no editor. The video list can be searched and filtered by folder, owner, placeholders, probable matches, videos that are not playable, and missing metadata such as a studio or tags. Each video, file, person, studio, category, genre, tag, and source has a page that shows the record and its links. The page of a file shows what each source of the library answered for it.
 
 ### Built-in file name plugin
 
-pacanido ships the plugin `org.pacanido.filenames`. It works like an installed plugin but cannot be removed, only disabled for a library. It creates a video for each file from its folder and file names, so that files no other source recognizes still appear in the catalog. It writes only standard fields and suits every profile.
+pacanido ships the plugin `org.pacanido.filenames`. It is part of every library and can be neither removed nor disabled. It creates a video for each file from its folder and file names, so that files no other source recognizes still appear in the catalog as placeholders. It writes a title, a recording date, and version labels, and suits every profile.
 
 The administrator configures it for each library, with optional settings for individual media folders:
 
 | Setting | Meaning |
 | --- | --- |
-| Template | How the path relative to the media folder maps to fields: file name only, studio and title, folder as title, category and subcategory, date and title, or a custom pattern with placeholders such as `{studio}/**/{title}`. Paths that do not fit receive at least a title. |
+| Template | How the path relative to the media folder maps to fields: file name only, folder as title, date and title, or a custom pattern with the placeholders `{title}`, `{date}`, and `{ignore}`, such as `**/{date} {title}`. Paths that do not fit receive at least a title. |
 | Title cleanup | Removes the extension, replaces dots and underscores with spaces in names without spaces, removes release markers such as resolution, source, codec, and release group, and keeps or removes a year. A leading full date becomes `recordedOn`. |
-| Further folders | Ignores folder levels that the template does not use, or adds them as tags. |
-| Versions | Combines files in one folder with the same cleaned title into one video. The removed markers, such as `1080p` or `Extended`, become the version labels. |
+| Versions | Each unrecognized file has its own video. Removed markers such as `1080p` or `Extended` can supply version labels. A match can later group versions. |
 
-Before it is enabled, the app previews the result for sample files of the library. For each file, the plugin waits until the library's other sources have answered, so that recognized videos do not first appear under their file names.
+The app previews the result for sample files in the library. A source waiting for a retry does not hold up the file name fallback. A later source match replaces the placeholder.
 
-### Retrying metadata creation
+### Validation and revisions
 
-A provider may send an `Idempotency-Key` when creating a metadata record. The key identifies one intended creation within the scope of the provider, library, and operation. For 24 hours after successful creation, an identical retry returns the original record ID. Concurrent identical requests with the same key create a single record. Reusing the key with different content during this period produces a conflict.
+Everything a source supplies is validated before it is stored: profile compatibility, required fields, length limits, and references within the library. When a profile defines a value table for a field, a value must use an active code from that table. Deprecated codes on existing records remain readable. Free numeric fields such as a year need no value table.
 
-After the retention period, the provider can check the library before retrying. Providers remain responsible for identifying duplicates submitted as independent operations.
+One Video is the atomic unit of a source's result. Its metadata, related records, credits, and file associations are checked and stored together or not at all.
 
-### Partial metadata updates
+Reading a video or a shared metadata record returns its current revision as an ETag. Personal feedback and playback activity leave shared metadata revisions unchanged.
 
-When a profile defines a value table for a field, new assignments must use an active code from that table. Providers can add a code before using it. Existing deprecated codes remain readable and do not prevent edits to unrelated fields. Free numeric fields such as a year need no value table.
+### Removing videos
 
-Before writing, providers can submit a record to the management API for validation without storing it. Validation applies the same rules as a write, including profile compatibility, required fields, length limits, and library-scoped references. Each error identifies the affected field and the reason. A subsequent write validates again against current state.
+A video without a present file disappears from playback lists. The database keeps its metadata and viewer data. The administrator can review and remove all such videos for a library in one confirmed cleanup. A changed preview requires a new confirmation. The operation never deletes media on disk.
 
-Providers address an existing record by its pacanido ID. Only the owner of a video can update it, as described under video ownership. Omitted fields keep their stored values. A supplied value replaces the stored value, including explicit `false` and `0`. An explicit `null` clears an optional field. If any required field is explicitly set to `null`, the server rejects the entire update before applying any changes.
-
-Providers add and remove individual associations. Adding a tag to a video preserves all its other tags. Repeating the same addition leaves a single association.
-
-Reading a shared metadata record returns its current revision as an ETag. Providers must send that ETag in `If-Match` when updating or deleting the record. The server rejects the entire operation if the expected revision is missing or stale. The provider can then read the current record and decide whether to reapply the change. Personal feedback and playback activity leave shared metadata revisions unchanged.
-
-### Deleting shared metadata
-
-Reusable metadata records survive removal of their last association. Providers can query unreferenced records and explicitly delete them. All associations count, including studio ownership when checking whether a Person is in use.
-
-Permanently deleting a Video removes its playlist entries, ratings, viewing history, and other personal feedback. The playlists and their other entries survive. A temporarily missing file preserves this data. Providers can use the merge operation to retain personal references when resolving duplicates.
-
-Deleting a genre, tag, or studio removes its associations and preserves the videos. Deleting a person removes their credits and clears studio owner references. A provider must move or explicitly delete all subcategories before deleting their parent category.
+Removing a Video permanently removes its playlist entries, ratings, viewing history, and other personal feedback. The playlists and their other entries survive. A temporarily missing file preserves this data.
 
 ### Merging duplicate videos
 
-An authorized provider can explicitly merge a source Video into a target Video in the same library. The provider decides which records are duplicates and can prepare the target's shared metadata through the regular metadata API before merging. The merge requires the expected revisions of both records and proceeds only if both still match. The target retains its ID.
+The server merges two videos of a library when their source says they are one: when a share merges two of its records and the library holds a video for each, and when a file's placeholder meets the video that its match names. No API merges videos. The target retains its ID.
 
-The merge reassigns the source's file versions, playback sessions, and playlist entries to the target. Resume positions remain attached to their file versions, and playlist entries keep their positions. The server reconciles feedback separately for each user. A favorite on either record is preserved. For conflicting star ratings, reactions, or manually set watched status, the user's most recent explicit choice wins. The provider receives no personal feedback values.
+The merge reassigns the source's file versions, playback sessions, and playlist entries to the target. Resume positions remain attached to their file versions, and playlist entries keep their positions. The server reconciles feedback separately for each user. A favorite on either record is preserved. For conflicting star ratings, reactions, or manually set watched status, the user's most recent explicit choice wins.
 
 The merge is atomic: the source is removed only once all transfers succeed. The library change cursor reports the updated target and the deleted source ID.
 
 ### External reference IDs
 
-Video, Person, Studio, and Category each have two optional text fields, `externalId1` and `externalId2`, in addition to their pacanido ID and any custom fields. Metadata providers can supply their own identifiers through the API. Each field accepts up to 36 characters, the length of a standard hyphenated GUID. Values are opaque strings, so identifiers such as `00042` and `creator-7` retain their original spelling.
+Video, Person, Studio, and Category each have two optional text fields, `externalId1` and `externalId2`, in addition to their pacanido ID and any custom fields. Metadata sources supply their own identifiers. Each field accepts up to 36 characters, the length of a standard hyphenated GUID. Values are opaque strings, so identifiers such as `00042` and `creator-7` retain their original spelling.
 
 ### Video fields
 
@@ -212,7 +203,7 @@ Video, Person, Studio, and Category each have two optional text fields, `externa
 | `recordedOn` | No | Calendar date when the video was recorded. |
 | `publishedOn` | No | Calendar date when the video was published. |
 | `sourceId` | No | Reference to the video's primary Source in the same library, shared by all file versions. |
-| `primaryPreviewImageId` | No | Provider-selected cover image shared by all users. It can reference any uploaded or generated preview image belonging to this Video. |
+| `primaryPreviewImageId` | No | Cover image chosen by the video's source and shared by all users. It can reference any supplied or generated preview image belonging to this Video. |
 | `sourceUrl` | No | HTTP or HTTPS URL of the original video page. |
 | `externalId1`, `externalId2` | No | Two provider reference strings of up to 36 characters each. |
 
@@ -239,7 +230,7 @@ A Video can reference at most one Source. Its `sourceId` and `sourceUrl` can be 
 | `name` | Yes | Display name, 1 to 255 characters after trimming leading and trailing whitespace. Genre names are unique within each library under case-insensitive comparison. |
 | `description` | No | Free text explaining when this genre applies. |
 
-Each library defines its own flat list of genres. A Video can have zero or more genres. JSON imports resolve genres by name in the destination library using the same comparison and reuse matching genres.
+Each library defines its own flat list of genres. A Video can have zero or more genres. A source's result in the JSON metadata format names its genres, and the server reuses a genre of that name under the same comparison.
 
 ### Tag fields
 
@@ -252,7 +243,7 @@ Each library defines its own flat list of genres. A Video can have zero or more 
 
 Videos and tags have a many-to-many relationship within a library. Clients can query the relationship in either direction. Any video count is derived from these associations.
 
-API clients reference tags by ID. The JSON metadata format also supports importing a tag by name. Imports apply the same name comparison in the destination library and reuse a matching tag.
+API clients reference tags by ID. A source's result in the JSON metadata format names its tags, and the server reuses a tag of that name under the same comparison.
 
 ### Studio fields
 
@@ -260,7 +251,7 @@ API clients reference tags by ID. The JSON metadata format also supports importi
 | --- | --- | --- |
 | `id` | Yes | Stable UUID assigned by pacanido. Renaming a studio preserves its video associations. |
 | `libraryId` | Yes | The owning library, fixed at creation. |
-| `name` | Yes | Display name, 1 to 255 characters after trimming leading and trailing whitespace. Studio names are unique within each library under case-insensitive comparison. Display preserves the supplied letter case. |
+| `name` | Yes | Display name, 1 to 255 characters after trimming leading and trailing whitespace. Studios with the same name can be distinct. Reuse requires a source link or a unique external ID. |
 | `handle` | No | A short identifier for the studio, such as a channel handle. |
 | `description` | No | Free text describing the studio. |
 | `websiteUrl` | No | The studio's official website, as an HTTP or HTTPS URL. |
@@ -271,7 +262,7 @@ API clients reference tags by ID. The JSON metadata format also supports importi
 
 A studio can have one recorded owner. A person can own several studios. For example, a library can represent a creator's YouTube channel as a Studio and link it to the creator's Person record. Credits describe that person's participation in individual videos independently of channel ownership.
 
-A video can belong to zero, one, or several studios, so a co-production appears under each participating studio. JSON imports can resolve a studio by name in the destination library using the same name comparison as the API.
+A video can belong to zero, one, or several studios, so a co-production appears under each participating studio. A library holds one studio per name, so a source's studio that has no link and no unique external ID yet meets the studio of the same name.
 
 The three social links are additional to the five custom string, five custom boolean, and five custom integer fields. All are optional. An unset boolean or integer remains distinguishable from an explicit `false` or `0`.
 
@@ -293,9 +284,9 @@ The three social links are additional to the five custom string, five custom boo
 
 pacanido stores and returns the integer values in `genderId`, `countryId`, and `orientationId`. Playback clients can resolve their meanings and display labels through the library's provider profile.
 
-Clients can supply one optional profile image per person. Each Person also supports the two external reference IDs and the twenty-five custom fields described above. All are optional.
+A person can have one profile image, supplied by a metadata source. Each Person also supports the two external reference IDs and the twenty-five custom fields described above. All are optional.
 
-People in the same library may share a display name. JSON imports can use a name to find candidates, but must never merge people based on the name alone. Each Credit records the person's role in a specific video.
+People in the same library may share a display name. The server therefore does not join people of different sources on the name alone. A source's person is found again by the source's link or by a unique external ID. Each Credit records the person's role in a specific video.
 
 ### Category fields
 
@@ -312,7 +303,7 @@ Main category names are unique within their library. Subcategory names are uniqu
 
 A video can belong to any number of categories at either level. When querying a main category, clients can choose to include videos assigned to its subcategories without storing a second assignment to the main category.
 
-JSON imports resolve a category within the destination library by an ordered list of names, such as `["Sports"]` or `["Sports", "Training"]`. A name such as `"Film/TV"` is a single path element.
+A source's result in the JSON metadata format names a category by an ordered list of names, such as `["Sports"]` or `["Sports", "Training"]`. A name such as `"Film/TV"` is a single path element.
 
 ### Credit fields
 
@@ -327,11 +318,11 @@ The combination of `videoId`, `personId`, and `role` identifies a Credit. Submit
 
 ## Media analysis, preview images, and hashes
 
-When the scanner discovers a video file, it creates only a MediaFile. Metadata providers can list unassigned files through the API and associate each file with a new or existing Video. Providers usually match on the file's available hashes. The API also exposes the library folder ID, the directory path relative to that folder, and the filename.
+When the scanner discovers a video file, it creates only a MediaFile. The library's metadata sources then match it, usually on the file's available hashes. The file name source uses the directory path relative to the library folder and the file name. Provider applications can list the files with these values through the API.
 
-Metadata providers are responsible for identifying and resolving duplicate catalog records. Within an authorized library, a provider with write access can read, create, update, and delete library metadata and manage file-to-video associations, within the limits of video ownership.
+Each source is responsible for the identity of its records. The server keeps the link between a source's record and the library record created from it, so a later result reaches the same record.
 
-Playback clients see files only after assignment to a Video. A cataloged video stays visible as unavailable if all its versions are missing. Its favorites, ratings, and playlist entries are preserved.
+Playback clients see a file once it belongs to a Video, and a video only while at least one of its files is present. A video whose files are all missing leaves the lists until a file returns or the cleanup removes the video. Its favorites, ratings, and playlist entries are preserved until then.
 
 ### Library scans
 
@@ -345,7 +336,7 @@ Adding or moving a root or changing its exclusions triggers a scan of the affect
 
 Creating a library starts its first scan automatically. Administrators can select **Scan now** in the web app or set a recurring interval for each library. The default interval is one hour. The pilot uses manual and scheduled scans for ongoing discovery. Continuous filesystem monitoring is deferred.
 
-Only one scan runs per library at a time. Selecting **Scan now** during a scan displays its progress. The web app reports file discovery separately from queued analysis, hashing, and preview generation, so administrators can see when newly discovered files are available to providers.
+Only one scan runs per library at a time. Selecting **Scan now** during a scan displays its progress. The web app reports file discovery separately from queued analysis, hashing, and preview generation, so administrators can see when newly discovered files are available to the sources.
 
 If a folder is unreachable, the scanner continues with the remaining folders and preserves the unavailable folder's inventory. The web app identifies the affected folder and shows when it was last scanned successfully, if a scan has succeeded before.
 
@@ -368,7 +359,7 @@ After computing a result, the worker checks the file again before publishing it.
 | `id` | Stable UUID assigned at discovery. |
 | `libraryId`, `folderId` | The library and configured root folder containing the file. |
 | `relativeDirectory`, `fileName` | Directory relative to the root (empty at the root) and filename including its extension. |
-| `videoId`, `versionLabel` | Optional provider-managed video association and display name for this version. |
+| `videoId`, `versionLabel` | The video the file belongs to and the display name of this version. Both come from the video's source. |
 | `sizeBytes`, `fileModifiedAt` | Observed file size in bytes and filesystem modification time. |
 | `availability` | API status: `available`, `missing`, or `folderUnavailable`. |
 | `analysisStatus` | Technical analysis status: `pending`, `ready`, or `failed`. Providers can discover files in all three states. |
@@ -396,18 +387,18 @@ Library scans detect added, changed, and removed subtitle files independently of
 
 ### File identity and availability
 
-Providers can query confirmed missing files by the time their current absence was first confirmed and query files in unreachable folders separately. A provider with write access can explicitly remove a confirmed missing MediaFile from the catalog. Before removal, the API indicates whether version-specific playback data exists and keeps individual users and positions private. Removal preserves the Video, its other file versions, and personal video ratings. The pilot retains missing records until explicitly removed.
+Providers can query confirmed missing files and distinguish them from files in unreachable folders. Only the administration console offers cleanup. Its preview shows the files and videos that would be removed, and the server checks the preview again when the administrator confirms. A temporarily unreachable folder is no evidence of deletion.
 
-Each MediaFile has a stable ID. When a file moves or is renamed within its library, the scanner updates its path and preserves its video association, technical metadata, and sprite sheets if it can establish identity unambiguously. One sufficient match is a previously recorded cryptographic hash of the entire file matching exactly one missing path and one new path in the library. Full-file hashing is optional per library. A filename, OSHash, or perceptual hash alone is insufficient for automatic reassociation. An uncertain match leaves the old record missing and the new file unassigned for provider review.
+Each MediaFile has a stable ID. When a file moves or is renamed within its library, the scanner updates its path and preserves its video association, technical metadata, and sprite sheets if it can establish identity unambiguously. One sufficient match is a previously recorded cryptographic hash of the entire file matching exactly one missing path and one new path in the library. Full-file hashing is optional per library. A filename, OSHash, or perceptual hash alone is insufficient for automatic reassociation. An uncertain match leaves the old record missing, and the new file is matched like any new file.
 
 | Scan result | Catalog behavior |
 | --- | --- |
-| Copy at a second path | Keep a separate MediaFile for each existing path, even when their contents match. A provider can associate both with one Video. |
-| Timestamp change at the same path | Recheck the file. If identity is confirmed, retain the MediaFile and its playback history. If the contents have changed or identity remains uncertain, mark the old record missing, preserve its association and history, and register the current file as a new, unassigned MediaFile for provider review. |
+| Copy at a second path | Keep a separate MediaFile for each existing path, even when their contents match. A source can associate both with one Video. |
+| Timestamp change at the same path | Recheck the file. If identity is confirmed, retain the MediaFile and its playback history. If the contents have changed or identity remains uncertain, mark the old record missing, preserve its association and history, and register the current file as a new MediaFile, which the sources match again. |
 | File absent after a successful directory scan | Mark the MediaFile missing, retain its video association, and disable Direct Play for that version. Restore availability if the file returns and its identity is confirmed. |
 | Library folder unreachable | Report the folder as unavailable and preserve its last known inventory. |
 
-MVP metadata API deletions affect the catalog only. Deleting a Video releases its MediaFile associations. The files remain on disk and their records become available for a provider to assign again.
+Removals affect the catalog only. The files remain on disk.
 
 ### Media analysis tools
 
@@ -415,7 +406,7 @@ The MVP Docker image includes the FFmpeg command-line tools `ffprobe` and `ffmpe
 
 ### File hashes
 
-OSHash (`oshash`), the OpenSubtitles hash, is enabled by default. The scanner makes discovered files available to providers immediately. A background worker progressively computes OSHash for every available MediaFile in each enabled library, including previously scanned files without a result and files awaiting assignment to a Video. It saves each result, resumes outstanding work after a restart, and recomputes stale results when a file changes. An unchanged file with a current result needs no further hashing.
+The scanner exposes new files to providers and computes OSHash (`oshash`) for stable files of at least 131,072 bytes. Smaller files keep their generated placeholders, even if SHA-256 is available. The worker resumes after a restart and replaces stale hashes when a file changes.
 
 The backend computes OSHash in .NET from the file size and the first and last 64 KiB. Full-file SHA-256 (`sha256`) is disabled by default and can be enabled per library for exact content matching. A FileHash records the `mediaFileId`, algorithm identifier, and hash value as text. The API exposes a separate `pending`, `ready`, or `failed` status for each enabled algorithm on each file. A lookup by algorithm and value returns all matching files in the authorized library.
 
@@ -431,7 +422,7 @@ Preview images belong to a Video and are available across its file versions. A p
 
 Video listings include the effective cover image reference and its pixel dimensions. An explicit selection takes precedence. If none is set or the selected image is deleted, pacanido uses the oldest remaining uploaded preview, then the oldest generated preview. With no available preview, the client can display a placeholder. The video detail API exposes all preview images. Sprite sheets are reserved for seeking.
 
-An upload identifies the target object and requires library write access. An image of a video also requires ownership of the video. Before accepting the file, pacanido checks its actual image format, byte size, and pixel dimensions. Clients retrieve images through API URLs independent of the storage path. The API checks library read access and supplies an `ETag` for conditional requests.
+Covers and portraits arrive with a source's metadata. A provider key with write access to the library can upload the images of a sprite sheet for a file. Before accepting an image, pacanido checks its actual image format, byte size, and pixel dimensions. Clients retrieve images through API URLs independent of the storage path. The API checks library read access and supplies an `ETag` for conditional requests.
 
 For video previews and person portraits, clients can request the original or a rendition bounded to 320 or 1280 pixels on its longest edge. pacanido preserves the aspect ratio and only scales down. Clients choose any crop for their layout. The server generates each rendition on first request, caches it, and refreshes it when the source image is replaced. All sizes require the same library access. Sprite sheets retain their original pixel dimensions so their tile coordinates remain valid.
 
@@ -528,15 +519,15 @@ Removing a folder from a library stops scans for that folder and marks its file 
 
 Before permanently deleting a library, the web app shows the affected video and file version counts and asks for confirmation. Deletion removes the library's catalog, managed image assets, and associated user data. Deleting the library also deletes all personal playlists belonging to it. Its profile remains in the profile catalog. Changing a folder path, removing a folder, and deleting a library all preserve original videos, external subtitles, and sidecars on disk.
 
-The MVP web app lets administrators manage users, grant library access, configure library folders and processing settings, and manage named API keys. Administrators grant read-only or read/write access separately for each library. The same key can therefore authorize updates in one library and only reads in another. Personal feedback requires the corresponding user's login.
+Administrators manage users, access, folders, processing and named API keys. Grants are per library. A provider can read the catalog and inventory, with an optional permission to upload generated sprite sheets. Personal feedback requires the corresponding user's login.
 
-The web app displays the full key once at issuance. Afterward it shows a short key identifier and the time of last use. Replacing a key immediately invalidates the previous key. Administrators grant a key its libraries in the same dialog that creates it, and can revoke an individual library grant or disable the key. These changes apply from the next request and preserve previously submitted metadata. The videos of a disabled key have no owner.
+The web app displays the full key once at issuance. Afterward it shows a short key identifier and the time of last use. Replacing a key immediately invalidates the previous key. Administrators grant a key its libraries in the same dialog that creates it, and can revoke an individual library grant or disable the key. These changes apply from the next request.
 
-Administrators browse and correct the catalog in the web app (see "Editing in the administration app"). External client applications provide video browsing for users and playback. Administration through the API is planned for a later release, once the administrative interface has stabilized.
+Administrators browse the catalog in the web app (see "Browsing in the administration app"). External client applications provide video browsing for users and playback. Administration through the API is planned for a later release, once the administrative interface has stabilized.
 
 ## Open formats and developer tools
 
-The [0.1.x compatibility policy](README.md#updates-and-compatibility) covers public media and provider operations, plugins and data upgrades within the stable series. The [SDK table](sdk/README.md) identifies the tested HTTP contract, portable JSON schema and Swift, TypeScript, .NET and Kotlin packages. The metadata source protocol remains an independently versioned draft.
+The [interface guide](README.md#updates-and-compatibility) covers public media and provider operations, plugins and data upgrades. The [SDK table](sdk/README.md) identifies the HTTP contract, portable JSON schema and Swift, TypeScript, .NET and Kotlin packages. The [Metadata Source API](contracts/metadata-source-v1.md) has its own release process.
 
 ### Pilot client API
 
@@ -558,31 +549,17 @@ A client saves the next cursor only after applying the corresponding changes loc
 
 Providers can filter the initial file listing and subsequent changes by assignment and by availability of a selected hash. For example, a provider can request unassigned files with a ready OSHash. A filename-based provider can omit the hash condition. Hash completion, changes in file availability, and video assignments are MediaFile changes. A filtered cursor reports files entering or leaving its result set as well as updates to matching files, so providers can poll for work and resume from their saved cursor.
 
-Reading a candidate leaves it available to other providers. If two providers try to assign the same file, the first successful assignment changes its revision and the server rejects a later assignment based on the old revision.
-
 ### Portable JSON metadata and sidecars
 
-Each published format version includes a public JSON Schema and a complete example export. Providers can validate structure, types, and required fields locally. The destination server checks library-specific rules, including profile compatibility and allowed codes.
+Each published format version includes a public JSON Schema and a complete example export. Tools can validate structure, types, and required fields locally.
 
-Each export includes the `profileRevision` used alongside its `profileId`. If the destination profile is older, preflight validation reports both revisions so the administrator can update the profile in the destination catalog. A newer compatible revision can accept an older export. A document from another profile can be imported when it uses no custom fields, coded fields, or external IDs.
+Each export includes the `profileRevision` used alongside its `profileId`.
 
 One JSON document describes one Video and all its file versions. It includes a `schemaVersion` for the document format, the source library's `profileId`, the video's descriptive metadata, and its file versions. Each file entry carries its filename, relative directory path, and available hashes with their algorithm names. The export covers shared library metadata only. Viewing history, ratings, favorites, and playlists remain private to each user.
 
 The document includes the metadata records referenced by the video. Document-local identifiers connect these records, so a credit can refer unambiguously to one of two people with the same name. Relative paths reference accompanying image files. Sprite sheet references and their time maps belong to the corresponding file version.
 
-The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. To import it, a provider matches records and scanned files in the destination library and submits metadata through the metadata management API under the usual profile, access, and ownership rules. The importing provider becomes the owner of the video. Sidecar import is explicit. Library scans leave sidecars untouched, which supports read-only media folders and preserves subsequent API edits.
-
-Provider tools can preview which records they plan to create, reuse, or update for each Video and show unresolved matches. An operator can resolve ambiguous matches, such as two people with the same name. The metadata validation API checks the proposed plan. The provider remains responsible for duplicate resolution.
-
-Providers can import shared metadata and associate the versions already discovered in the destination library. They report unmatched versions as missing from the destination. Only the scanner creates MediaFile records. If a referenced portrait, preview image, or sprite sheet is missing, the preview identifies the asset. The operator can supply it or explicitly continue without it, preserving existing destination artwork.
-
-### Applying an import plan
-
-One Video is the atomic unit of import. The provider submits its metadata, selected related records and credits, and file associations in one plan. The plan includes the observed revisions of existing records it will modify. If any revision is stale, the server identifies the affected record and rejects the whole plan. It checks all assignments before committing the changes together.
-
-Providers may stage portraits, previews, and sprite sheets before committing. Staged assets become visible with their catalog associations only upon a successful commit. The server cleans up unlinked staged uploads after 24 hours and preserves assets already in use.
-
-A successful import returns a mapping from each document-local identifier to its pacanido ID. Replaying the same import with its original `Idempotency-Key` within the 24-hour retention period returns the same mapping. For a collection, provider tools track success or failure per Video, continue with independent imports, and let the operator retry outstanding items.
+The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. The server does not import sidecars. Library scans leave them untouched, which supports read-only media folders, and no public API accepts one. A plugin's matcher returns its result for a file in the same document format, see [PLUGINS.md](PLUGINS.md#the-sidecar-document).
 
 ## Pilot installation and operation
 
@@ -606,13 +583,13 @@ Implementation is complete when a reproducible release candidate passes the pilo
 
 The project publishes a freely redistributable sample library with two versions of one clip, an external subtitle file, a portrait, and a complete JSON export. Each sample file has a published byte size, OSHash, and SHA-256 reference value where the algorithm applies. Each supported perceptual hash algorithm also ships with versioned test vectors.
 
-Each Swift, Kotlin, TypeScript, and .NET SDK includes two end-to-end examples. A provider finds a file by OSHash and associates its metadata. A signed-in user finds the video, starts Direct Play, and reports playback progress.
+Each Swift, Kotlin, TypeScript, and .NET SDK includes an end-to-end example in which a signed-in user finds a video, starts Direct Play, and reports playback progress.
 
 Both APIs return stable error codes and English explanations. Field validation errors include the field path. All SDKs preserve the original server error code so applications can handle it directly.
 
 For every pilot release, the acceptance run exercises each SDK's examples against the Docker release image using the public APIs. A published compatibility table identifies the server, OpenAPI specification, JSON Schema, and SDK versions tested together.
 
-On a fresh installation, an administrator configures a library folder. An independent metadata provider discovers a file by OSHash, associates it with a Video, and supplies a preview image. A user signs in to a separate reference client, plays the video, and resumes the same version on a second device at the saved position. Both integrations use the public APIs. The project includes a runnable example provider and a minimal browser player for this test. The installation guide walks an operator from a fresh deployment through first playback with these tools. End-user catalog browsing and media management are supplied by external applications.
+On a fresh installation, an administrator configures a library folder and binds the library to a share. The server matches a file by OSHash against the share and reads the published record of its video. A user signs in to a separate reference client, plays the video, and resumes the same version on a second device at the saved position. The server reaches the share through the open metadata source protocol and the share's reading interface, and the client uses the public media API. The project includes a minimal browser player for this test. The installation guide walks an operator from a fresh deployment through first playback with these tools. End-user catalog browsing and media management are supplied by external applications.
 
 The demo acceptance run enables demo mode, signs in with the displayed credentials, and verifies that the visitor can play a video and is denied administrative access. It records progress and creates a playlist, advances through a scheduled reset, and verifies that a fresh demo sign-in starts with empty history and playlists while a regular user's playlist survives. Disabling demo mode must reject both an existing demo session and a new demo sign-in.
 

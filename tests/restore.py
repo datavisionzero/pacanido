@@ -1,11 +1,9 @@
 import json
 import os
-import sys
 from pathlib import Path
 from urllib.parse import urljoin
 from urllib.request import Request,urlopen
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"examples"))
-from provider import api
+from sample import api
 
 base=os.environ["PACANIDO_BASE_URL"]
 fixture=json.loads(Path(os.environ["PACANIDO_RESTORE_FIXTURE"]).read_text())

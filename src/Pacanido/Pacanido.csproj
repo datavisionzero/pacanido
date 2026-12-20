@@ -10,7 +10,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Pacanido.Tests" />
     <EmbeddedResource Include="blocked-passwords.sha256" />
-    <EmbeddedResource Include="../../contracts/editor-v1.json" LogicalName="editor-v1.json" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />

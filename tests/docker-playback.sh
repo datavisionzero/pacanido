@@ -9,5 +9,6 @@ PACANIDO_TEST_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD
 wait_ready "$container" "$PACANIDO_BASE_URL/api/discovery"
 sh tests/media-fixture.sh "$container"
+start_sample_source "$container"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$container" dotnet Pacanido.dll create-admin operator
 python3 "${PACANIDO_TEST_SCRIPT:-tests/playback.py}"

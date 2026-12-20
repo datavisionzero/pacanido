@@ -1,14 +1,9 @@
-"""Exercise optimistic metadata merges and preservation of private playlist references."""
-import json
+"""A source combines two placeholders and keeps their private viewer data."""
 import os
-import sys
-import time
-from pathlib import Path
 from urllib.parse import urljoin
-from urllib.request import Request,urlopen
+from urllib.request import urlopen
 from urllib.error import HTTPError
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"examples"))
-from provider import api
+from sample import api, match_sample, wait_for
 
 base=os.environ["PACANIDO_BASE_URL"]
 login={"username":"operator","password":os.environ["PACANIDO_TEST_PASSWORD"]}
@@ -18,26 +13,36 @@ user=api(base,"/admin/status",token=admin)["users"][0]["id"]
 prov=api(base,"/admin/providers","POST",{"name":"Catalog"},admin)
 grant=f"/admin/libraries/{lib}/grants/"
 api(base,grant+"user/"+user,"PUT",{"enabled":True},admin)
-api(base,grant+"provider/"+prov["id"],"PUT",{"enabled":True,"writable":True},admin)
+api(base,grant+"provider/"+prov["id"],"PUT",{"enabled":True},admin)
 prefix=f"/api/provider/libraries/{lib}"
 media=f"/api/media/libraries/{lib}"
 token=prov["token"]
 # Every library has a profile; new libraries use the standard profile.
 assert api(base,prefix+"/profile",token=token)["profileId"]=="org.pacanido.standard"
-profile={}
-source,target=[api(base,prefix+"/videos","POST",{**profile,"title":name},token)["id"] for name in ("Source","Target")]
+def placeholders():
+    rows = api(base, media + "/videos", token=admin)
+    if len(rows) == 2 and all(r["generated"] and r.get("matchConfidence") is None for r in rows):
+        return [r["id"] for r in rows]
+
+source, target = wait_for(placeholders)
+cursor = api(base, media + "/snapshot?limit=500", token=admin)["cursor"]
 playlist=api(base,media+"/playlists","POST",{"name":"Ordered"},admin)["id"]
 edits=media+"/playlists/"+playlist+"/edits"
 for index,video in enumerate([source,target,source]):
     api(base,edits,"POST",{"operation":"append","revision":index+1,"videoId":video},admin)
 api(base,media+"/videos/"+source+"/feedback","PATCH",{"favorite":True},admin)
 api(base,media+"/videos/"+target+"/feedback","PATCH",{"rating":0},admin)
-def mutate(path,method,body,etag):
-    req=Request(base+prefix+path,data=json.dumps(body).encode() if body else None,method=method,
-                headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","If-Match":etag})
-    with urlopen(req) as response:response.read()
-mutate("/videos/"+source+"/merge","POST",{**profile,"targetId":target,"targetRevision":1},'"1"')
-assert len(api(base,media+"/videos",token=admin))==1
+file = api(base,media+"/videos/"+source+"/versions",token=admin)[0]
+play = api(base,media+"/files/"+file["id"]+"/play","POST",token=admin)
+api(base,"/api/media/playback/"+play["sessionId"]+"/progress","PUT",{"positionMs":1500},admin)
+matched = match_sample(base,lib,admin,token)
+assert matched in (source, target)
+target = matched
+movie, = api(base,media+"/videos",token=admin)
+assert movie["id"] == target and not movie["generated"] and movie["matchConfidence"] == "exact", movie
+changes = api(base,media+"/changes?limit=500&cursor="+str(cursor),token=admin)["items"]
+assert any(c["kind"] == "videos" and c["id"] == target and c.get("data",{}).get("matchConfidence") == "exact" for c in changes)
+assert api(base,media+"/files/"+file["id"]+"/play","POST",token=admin)["positionMs"] == 1500
 feedback=api(base,media+"/videos/"+target+"/feedback",token=admin)
 assert feedback["favorite"] and feedback["rating"]==0
 url=media+"/playlists/"+playlist
@@ -46,14 +51,6 @@ assert [e["videoId"] for e in before["entries"]]==[target]*3
 api(base,edits,"POST",{"operation":"deduplicate","revision":before["revision"]},admin)
 after=api(base,url,token=admin)
 assert after["entries"]==before["entries"][:1]
-mutate("/videos/"+target,"DELETE",None,'"2"')
-assert api(base,url,token=admin)["entries"]==[]
-deadline=time.monotonic()+150
-while not (ready:=[f for f in api(base,prefix+"/files",token=token) if f["analysisStatus"]=="ready"]):
-    if time.monotonic()>deadline:raise AssertionError("No analyzed file in the lifecycle library")
-    time.sleep(1)
-file=ready[0]
-api(base,prefix+"/videos","POST",{**profile,"title":"Stream","files":[{"id":file["id"],"revision":file["revision"],"versionLabel":"Main"}]},token)
 stream=urljoin(base,api(base,media+"/files/"+file["id"]+"/play","POST",token=admin)["url"])
 with urlopen(stream) as response:assert response.status==200
 api(base,grant+"user/"+user,"PUT",{"enabled":False},admin)

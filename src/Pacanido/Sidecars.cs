@@ -119,286 +119,272 @@ static class Sidecars
             }).ToArray<JsonNode>());
             return doc;
         });
-        app.MapPost(root + "/imports", (HttpContext ctx, string library, JsonObject plan, bool? validateOnly) =>
+    }
+
+    // Only the matcher can build this plan. Recheck permissions and source order after downloading
+    // artwork, then publish the catalog, assignments and match confidence in the same transaction.
+    internal static void Import(Database store, LoadedPlugin plugin, string library, JsonObject plan, string confidence, SourceMatching? scope = null)
+    {
+        using var db = store.Open();
+        using var tx = db.BeginTransaction();
+        var owner = plugin.ProviderId;
+        if (db.Rows("""
+            SELECT 1 FROM plugins p JOIN providers k ON k.id=p.provider JOIN providerAccess a ON a.provider=p.provider
+            WHERE p.enabled AND k.active AND p.id=$plugin AND p.provider=$owner AND a.library=$lib AND a.writable
+            """, ("plugin", plugin.Id), ("owner", owner), ("lib", library)).Count == 0) throw Access.Forbidden();
+        var sourcePlugin = plugin.Source == null ? null : plugin.Id;
+        if (sourcePlugin != null)
         {
-            using var db = store.Open();
-            using var tx = db.BeginTransaction();
-            var owner = Access.Library(ctx, db, library, true, true);
-            string? sourcePlugin = null;
-            if (plan.ContainsKey("matchGeneration"))
+            if (scope == null || scope.Plugin != sourcePlugin || scope.Library != library || !scope.Current(db))
+                throw new ApiError(409, "stale_match", "This source match is out of date.");
+            Metashare.LinkContext(db, library, sourcePlugin);
+        }
+        var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
+        if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
+        string profile = Required(doc, "profileId");
+        const string revisionField = "profileRevision";
+        var current = db.Rows("SELECT p.id,p.revision FROM libraries l JOIN profiles p ON p.id=l.profile WHERE l.id=$lib", ("lib", library)).Single();
+        var revision = (long)current["revision"]!;
+        if (profile == (string)current["id"]!)
+        {
+            if (JsonFields.Integer(doc[revisionField], revisionField) is not long sourceRevision || sourceRevision > revision)
+                throw new ApiError(409, "profile_outdated", $"The export uses revision {doc[revisionField]}. The destination has revision {revision}.", revisionField);
+        }
+        // Titles, dates, studios, tags and the other standard fields mean the same under every profile.
+        else if (Profiles.UsesProfileData(doc))
+            throw new ApiError(409, "profile_mismatch", "The document uses custom fields, coded fields or external IDs of the profile " + profile + "; this library uses " + current["id"] + ".", "profileId");
+        var bindings = JsonFields.Object(plan["bindings"], "bindings") ?? new JsonObject();
+        var assets = JsonFields.Object(plan["assets"], "assets") ?? new JsonObject();
+        var mapping = new Dictionary<string, string>();
+        var kinds = new Dictionary<string, string>();
+        var writes = new List<(string Kind, string Local, JsonObject Fields)>();
+        void Register(string kind, JsonObject item)
+        {
+            var local = Required(item, "id");
+            if (!mapping.TryAdd(local, JsonFields.Text(JsonFields.Object(bindings[local], "bindings." + local)?["id"], "bindings." + local + ".id") ?? Guid.NewGuid().ToString())) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", local);
+            kinds[local] = kind;
+            var fields = (JsonObject)item.DeepClone(); fields.Remove("id");
+            writes.Add((kind, local, fields));
+        }
+        foreach (var kind in Collections)
+            foreach (var item in doc[kind] as JsonArray ?? []) Register(kind, JsonFields.Entry(item, kind));
+        var video = JsonFields.Object(doc["video"], "video") ?? throw new ApiError(400, "required_field", "Supply video metadata.", "video");
+        Register("videos", video);
+        string Resolve(string local, string? kind = null) => mapping.TryGetValue(local, out var resolved) && (kind == null || kinds[local] == kind) ? resolved :
+            throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
+        var videoLocal = Required(video, "id");
+        var videoId = Resolve(videoLocal);
+        if (sourcePlugin != null)
+        {
+            // The library's share can link a record while a match is staging artwork.
+            foreach (var (local, kind) in kinds)
+                if (kind != "videos" && SourceLinks.Binding(db, library, sourcePlugin, kind, local) is { } linked && linked != mapping[local])
+                    throw new ApiError(409, "stale_match", "A source record link changed. Review the match again.");
+            var link = SourceLinks.Binding(db, library, sourcePlugin, "videos", videoLocal);
+            if (link != JsonFields.Text(plan["sourceLink"], "sourceLink") || link != null && link != videoId)
+                throw new ApiError(409, "stale_match", "The source video link changed while the match was being applied.");
+        }
+        PluginMatching.MergePlaceholders(db, library, videoId, plan);
+        var previousImages = new List<string>();
+        if (bindings[videoLocal] is JsonObject)
+        {
+            if (PluginMatching.Refusal(db, plugin, library, videoId) is { } refusal)
+                throw new MatchOutranked(refusal);
+            if (JsonFields.Text(JsonFields.Object(bindings[videoLocal], "bindings." + videoLocal)!["action"], "bindings." + videoLocal + ".action") != "reuse")
             {
-                sourcePlugin = db.Rows("SELECT p.id FROM plugins p JOIN metadataSources s ON s.plugin=p.id WHERE p.provider=$owner", ("owner", owner)).FirstOrDefault()?["id"] as string;
-                if (sourcePlugin == null || !SourceMatching.From(library, sourcePlugin, plan).Current(db))
-                    throw new ApiError(409, "stale_match", "This source match is out of date.");
-                Metashare.LinkContext(db, library, sourcePlugin);
+                // Credits, links, uploaded previews and the cover of the previous description go; generated images stay.
+                previousImages.AddRange(db.Rows("SELECT id FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId)).Select(r => (string)r["id"]!));
+                db.Run("DELETE FROM associations WHERE video=$v; DELETE FROM covers WHERE video=$v; DELETE FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId));
             }
-            var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
-            if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
-            // Exports made before the profile catalog name the profile providerProfileId.
-            var profileField = doc.ContainsKey("profileId") || !doc.ContainsKey("providerProfileId") ? "profileId" : "providerProfileId";
-            var revisionField = profileField == "profileId" ? "profileRevision" : "providerProfileRevision";
-            string profile = Required(doc, profileField);
-            var current = db.Rows("SELECT p.id,p.revision FROM libraries l JOIN profiles p ON p.id=l.profile WHERE l.id=$lib", ("lib", library)).Single();
-            var revision = (long)current["revision"]!;
-            if (profile == (string)current["id"]!)
+        }
+        var issues = new List<string>();
+        var replaced = new List<string>();
+        // The first use of an image path takes the staged asset; every further use gets a copy of that image.
+        var used = new Dictionary<string, (string Id, bool Portrait)>();
+        var spritePaths = new HashSet<string>();
+        using var copies = new Copies();
+        string? Attach(string path, string target, bool portrait)
+        {
+            var asset = JsonFields.Text(assets[path], "assets." + path);
+            if (asset == null) { issues.Add(path); return null; }
+            if (spritePaths.Contains(path)) throw new ApiError(400, "duplicate_asset_path", "A sprite sheet image cannot also be a portrait or preview image.", path);
+            string? source = null;
+            if (used.TryGetValue(path, out var first))
             {
-                if (JsonFields.Integer(doc[revisionField], revisionField) is not long sourceRevision || sourceRevision > revision)
-                    throw new ApiError(409, "profile_outdated", $"The export uses revision {doc[revisionField]}. The destination has revision {revision}.", revisionField);
+                source = first.Portrait ? "portraits" : "previews";
+                asset = Guid.NewGuid().ToString();
+                var directory = Path.Combine(Server.DataDirectory, "assets");
+                copies.Ids.Add(asset);
+                File.Copy(Path.Combine(directory, first.Id), Path.Combine(directory, asset));
             }
-            // Titles, dates, studios, tags and the other standard fields mean the same under every profile.
-            else if (Profiles.UsesProfileData(doc))
-                throw new ApiError(409, "profile_mismatch", "The document uses custom fields, coded fields or external IDs of the profile " + profile + "; this library uses " + current["id"] + ".", profileField);
-            var takeover = JsonFields.Boolean(plan["takeover"], "takeover") ?? false;
-            var locked = JsonFields.Boolean(plan["locked"], "locked");
-            // A takeover or an explicit replacement makes the document the complete description of the video.
-            var replace = takeover || (JsonFields.Boolean(plan["replace"], "replace") ?? false);
-            var retryKey = ctx.Request.Headers["Idempotency-Key"].ToString();
-            if (retryKey != "" && validateOnly != true && db.Rows("SELECT * FROM retries WHERE library=$lib AND provider=$owner AND operation='import' AND key=$key AND expires>$now",
-                ("lib", library), ("owner", owner), ("key", retryKey), ("now", Scanner.Now)).FirstOrDefault() is { } previous)
+            var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target), ("first", first.Id) };
+            if (portrait && db.Rows("SELECT id FROM portraits WHERE person=$target AND id<>$id", args).FirstOrDefault() is { } old) replaced.Add((string)old["id"]!);
+            var sql = portrait ? "INSERT OR REPLACE INTO portraits(id,person,format,width,height,size)" : "INSERT INTO previews(id,video,format,width,height,size)";
+            var select = source == null ? " SELECT id,$target,format,width,height,size FROM staged WHERE id=$id AND library=$lib AND owner=$owner AND expires>$now"
+                : " SELECT $id,$target,format,width,height,size FROM " + source + " WHERE id=$first";
+            if (db.Run(sql + select, args) != 1)
+                throw new ApiError(409, "invalid_staged_asset", "Asset is unavailable for this import.", path);
+            if (source == null)
             {
-                if (!JsonNode.DeepEquals(plan, JsonNode.Parse((string)previous["payload"]!))) throw new ApiError(409, "key_reused", "The key identifies a different plan.");
-                return JsonNode.Parse((string)previous["result"]!)!.AsObject();
+                db.Run("DELETE FROM staged WHERE id=$id", args);
+                used[path] = (asset, portrait);
             }
-            var bindings = JsonFields.Object(plan["bindings"], "bindings") ?? new JsonObject();
-            var assets = JsonFields.Object(plan["assets"], "assets") ?? new JsonObject();
-            var mapping = new Dictionary<string, string>();
-            var kinds = new Dictionary<string, string>();
-            var writes = new List<(string Kind, string Local, JsonObject Fields)>();
-            void Register(string kind, JsonObject item)
+            return asset;
+        }
+        var portraitTargets = new List<string>();
+        foreach (var (kind, local, fields) in writes.OrderBy(w => w.Kind switch { "people" or "sources" => 0, "categories" when w.Fields["parentId"] == null => 0, "videos" => 2, _ => 1 }))
+        {
+            var id = mapping[local];
+            var table = kind == "videos" ? "videos" : "records";
+            var original = new JsonObject();
+            // The stored data, also when a replacement starts the video from scratch: unchanged deprecated codes stay allowed.
+            JsonObject? stored = null;
+            if (bindings[local] is JsonObject binding)
             {
-                var local = Required(item, "id");
-                if (!mapping.TryAdd(local, JsonFields.Text(JsonFields.Object(bindings[local], "bindings." + local)?["id"], "bindings." + local + ".id") ?? Guid.NewGuid().ToString())) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", local);
-                kinds[local] = kind;
-                var fields = (JsonObject)item.DeepClone(); fields.Remove("id");
-                writes.Add((kind, local, fields));
+                var existing = db.Rows("SELECT * FROM " + table + " WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
+                if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
+                    throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
+                if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
+                stored = JsonNode.Parse((string)existing["data"]!)!.AsObject();
+                original = kind == "videos" ? new JsonObject() : (JsonObject)stored.DeepClone();
             }
-            foreach (var kind in Collections)
-                foreach (var item in doc[kind] as JsonArray ?? []) Register(kind, JsonFields.Entry(item, kind));
-            var video = JsonFields.Object(doc["video"], "video") ?? throw new ApiError(400, "required_field", "Supply video metadata.", "video");
-            Register("videos", video);
-            string Resolve(string local, string? kind = null) => mapping.TryGetValue(local, out var resolved) && (kind == null || kinds[local] == kind) ? resolved :
-                throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
-            var videoLocal = Required(video, "id");
-            var videoId = Resolve(videoLocal);
-            // A match can have waited for review or for artwork across a mode
-            // switch. Recheck inside the final import transaction, including
-            // manually accepted suggestions and updates to embedded people.
-            if (db.Rows("SELECT 1 FROM plugins WHERE provider=$owner", ("owner", owner)).Count != 0 &&
-                (plan["placeholder"] != null || bindings.Any(p => p.Key == videoLocal || (string?)p.Value?["action"] != "reuse")) &&
-                (Metashare.Active(db, library) || bindings.Any(p => db.Rows("""
-                    SELECT 1 FROM shareRecords WHERE library=$lib AND target=$id
-                    UNION ALL SELECT 1 FROM shareDecisions WHERE library=$lib AND target=$id
-                    """, ("lib", library), ("id", (string?)p.Value?["id"])).Count > 0)))
-                throw new ApiError(409, "review_required", "Resolve existing metadata through Metashare review.");
-            if (sourcePlugin != null)
+            foreach (var (field, expected) in new[] { ("ownerPersonId", "people"), ("parentId", "categories"), ("sourceId", "sources") })
+                if (fields[field] is JsonValue r) fields[field] = Resolve(JsonFields.Text(r, field)!, expected);
+            // Only a person has a portrait; on other kinds the field stays and is rejected as unknown.
+            string? portrait = null;
+            if (kind == "people")
             {
-                // A manual binding can arrive while a match is staging artwork.
-                foreach (var (local, kind) in kinds)
-                    if (kind != "videos" && SourceReview.Binding(db, library, sourcePlugin, kind, local) is { } linked && linked != mapping[local])
-                        throw new ApiError(409, "stale_match", "A source record link changed. Review the match again.");
-                PluginMatching.PrepareSourceImport(db, library, sourcePlugin, videoLocal, videoId, plan);
+                portrait = JsonFields.Text(fields["portrait"], "portrait");
+                fields.Remove("portrait");
             }
-            var previousImages = new List<string>();
-            if (bindings[videoLocal] is JsonObject)
+            fields.Remove("primaryPreviewImageId");
+            if (kind == "videos")
             {
-                Ownership.Require(db, library, videoId, owner, takeover, locked);
-                if (replace && JsonFields.Text(JsonFields.Object(bindings[videoLocal], "bindings." + videoLocal)!["action"], "bindings." + videoLocal + ".action") != "reuse")
-                {
-                    // Credits, links, uploaded previews and the cover of the previous description go; generated images stay.
-                    previousImages.AddRange(db.Rows("SELECT id FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId)).Select(r => (string)r["id"]!));
-                    db.Run("DELETE FROM associations WHERE video=$v; DELETE FROM covers WHERE video=$v; DELETE FROM previews WHERE video=$v AND origin='uploaded'", ("v", videoId));
-                }
-            }
-            var issues = new List<string>();
-            var replaced = new List<string>();
-            // The first use of an image path takes the staged asset; every further use gets a copy of that image.
-            var used = new Dictionary<string, (string Id, bool Portrait)>();
-            var spritePaths = new HashSet<string>();
-            using var copies = new Copies();
-            string? Attach(string path, string target, bool portrait)
-            {
-                var asset = JsonFields.Text(assets[path], "assets." + path);
-                if (asset == null) { issues.Add(path); return null; }
-                if (spritePaths.Contains(path)) throw new ApiError(400, "duplicate_asset_path", "A sprite sheet image cannot also be a portrait or preview image.", path);
-                string? source = null;
-                if (used.TryGetValue(path, out var first))
-                {
-                    source = first.Portrait ? "portraits" : "previews";
-                    asset = Guid.NewGuid().ToString();
-                    var directory = Path.Combine(Server.DataDirectory, "assets");
-                    copies.Ids.Add(asset);
-                    File.Copy(Path.Combine(directory, first.Id), Path.Combine(directory, asset));
-                }
-                var args = new (string, object?)[] { ("id", asset), ("lib", library), ("owner", owner), ("now", Scanner.Now), ("target", target), ("first", first.Id) };
-                if (portrait && db.Rows("SELECT id FROM portraits WHERE person=$target AND id<>$id", args).FirstOrDefault() is { } old) replaced.Add((string)old["id"]!);
-                var sql = portrait ? "INSERT OR REPLACE INTO portraits(id,person,format,width,height,size)" : "INSERT INTO previews(id,video,format,width,height,size)";
-                var select = source == null ? " SELECT id,$target,format,width,height,size FROM staged WHERE id=$id AND library=$lib AND owner=$owner AND expires>$now"
-                    : " SELECT $id,$target,format,width,height,size FROM " + source + " WHERE id=$first";
-                if (db.Run(sql + select, args) != 1)
-                    throw new ApiError(409, "invalid_staged_asset", "Asset is unavailable for this import.", path);
-                if (source == null)
-                {
-                    db.Run("DELETE FROM staged WHERE id=$id", args);
-                    used[path] = (asset, portrait);
-                }
-                return asset;
-            }
-            var portraitTargets = new List<string>();
-            foreach (var (kind, local, fields) in writes.OrderBy(w => w.Kind switch { "people" or "sources" => 0, "categories" when w.Fields["parentId"] == null => 0, "videos" => 2, _ => 1 }))
-            {
-                var id = mapping[local];
-                var table = kind == "videos" ? "videos" : "records";
-                var original = new JsonObject();
-                // The stored data, also when a replacement starts the video from scratch: unchanged deprecated codes stay allowed.
-                JsonObject? stored = null;
-                if (bindings[local] is JsonObject binding)
-                {
-                    var existing = db.Rows("SELECT * FROM " + table + " WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
-                    if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
-                        throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
-                    if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
-                    stored = JsonNode.Parse((string)existing["data"]!)!.AsObject();
-                    original = kind == "videos" && replace ? new JsonObject() : (JsonObject)stored.DeepClone();
-                }
-                foreach (var (field, expected) in new[] { ("ownerPersonId", "people"), ("parentId", "categories"), ("sourceId", "sources") })
-                    if (fields[field] is JsonValue r) fields[field] = Resolve(JsonFields.Text(r, field)!, expected);
-                // Only a person has a portrait; on other kinds the field stays and is rejected as unknown.
-                string? portrait = null;
-                if (kind == "people")
-                {
-                    portrait = JsonFields.Text(fields["portrait"], "portrait");
-                    fields.Remove("portrait");
-                }
-                fields.Remove("primaryPreviewImageId");
-                if (kind == "videos")
-                {
-                    var data = VideoMetadata.Validate(db, library, fields, original, stored);
-                    db.Run("""
-                        INSERT INTO videos(id,library,title,createdAt,revision,data,owner,locked) VALUES($id,$lib,$title,$now,1,$data,$owner,coalesce($locked,0))
-                        ON CONFLICT(id) DO UPDATE SET title=$title,data=$data,revision=revision+1,owner=$owner,locked=coalesce($locked,locked)
-                        """, ("id", id), ("lib", library), ("title", (string?)data["title"]), ("data", data.ToJsonString()), ("now", DateTimeOffset.UtcNow.ToString("O")),
-                        ("owner", owner), ("locked", locked));
-                }
-                else
-                {
-                    var data = Metadata.Prepare(db, library, kind, id, fields, original);
-                    db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,1) ON CONFLICT(id) DO UPDATE SET data=$data,revision=revision+1",
-                        ("id", id), ("lib", library), ("kind", kind), ("data", data.ToJsonString()));
-                }
-                if (portrait != null) { Attach(portrait, id, true); portraitTargets.Add(id); }
-            }
-            foreach (var entry in doc["credits"] as JsonArray ?? [])
-            {
-                var credit = JsonFields.Entry(entry, "credits");
-                string role = JsonFields.Text(credit["role"], "credits.role") ?? "";
-                var sort = JsonFields.Integer(credit["sortOrder"], "credits.sortOrder");
-                if (JsonFields.Text(credit["videoId"], "credits.videoId") != videoLocal || role is not ("Actor" or "Director") || sort is < 0 or > int.MaxValue
-                    || JsonFields.Text(credit["personId"], "credits.personId") is not { } person)
-                    throw new ApiError(400, "invalid_credit", "Check the credit target, role and order.", "credits");
-                db.Run("INSERT INTO associations VALUES($v,$r,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort", ("v", videoId), ("r", Resolve(person, "people")), ("role", role), ("sort", sort));
-            }
-            foreach (var entry in doc["associatedIds"] as JsonArray ?? [])
-            {
-                string local = JsonFields.Text(entry, "associatedIds") ?? throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
-                var linked = Resolve(local);
-                if (kinds[local] is not ("studios" or "genres" or "tags" or "categories")) throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
-                db.Run("INSERT OR IGNORE INTO associations VALUES($v,$r,'',NULL)", ("v", videoId), ("r", linked));
-            }
-            var versions = doc["versions"] as JsonArray ?? throw new ApiError(400, "missing_versions", "Supply file versions.", "versions");
-            for (int i = 0; i < versions.Count; i++)
-            {
-                var field = "versions." + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var version = JsonFields.Entry(versions[i], field);
-                var assignment = JsonFields.Object(JsonFields.Object(plan["versions"], "versions")?[i.ToString(System.Globalization.CultureInfo.InvariantCulture)], field);
-                if (assignment == null) { issues.Add(field); continue; }
-                var file = JsonFields.Text(assignment["id"], field + ".id");
-                var before = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).FirstOrDefault()?["video"];
-                if (db.Run("""
-                    UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND revision=$revision AND (video IS NULL OR video=$video)
-                    AND folder IN(SELECT id FROM folders WHERE library=$lib) AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id)
-                    """, ("id", file), ("revision", JsonFields.Integer(assignment["revision"], field + ".revision")), ("video", videoId),
-                    ("label", JsonFields.Text(version["versionLabel"], field + ".versionLabel")), ("lib", library)) == 0)
-                    throw new ApiError(409, "stale_file", "Refresh the file binding.", field);
-                // A replacing description of a file the video already had brings its sprite sheets anew; generated sheets stay.
-                if (replace && before == videoId && (version["spriteSheets"] as JsonArray)?.Count > 0)
-                {
-                    previousImages.AddRange(db.Rows("SELECT id FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file)).Select(r => (string)r["id"]!));
-                    db.Run("DELETE FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file));
-                }
-                foreach (var entry in version["spriteSheets"] as JsonArray ?? [])
-                {
-                    var sheet = JsonFields.Entry(entry, field + ".spriteSheets").DeepClone().AsObject(); bool complete = true;
-                    foreach (var image in JsonFields.Array(sheet["images"], field + ".spriteSheets.images") ?? [])
-                    {
-                        var path = Required(JsonFields.Entry(image, field + ".spriteSheets.images"), "path");
-                        if (JsonFields.Text(assets[path], "assets." + path) is not { } staged) { issues.Add(path); complete = false; }
-                        else
-                        {
-                            // A sheet page takes its staged image; the same path cannot serve a second page or a portrait.
-                            if (used.ContainsKey(path) || !spritePaths.Add(path))
-                                throw new ApiError(400, "duplicate_asset_path", "Each sprite sheet image path can be used once.", path);
-                            image!["stagedId"] = staged;
-                        }
-                    }
-                    if (complete)
-                    {
-                        var sheetId = Required(sheet, "id");
-                        if (mapping.ContainsKey(sheetId)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", sheetId);
-                        mapping[sheetId] = SpriteUploads.Attach(db, library, owner, file!, sheet);
-                    }
-                }
-            }
-            var previewIds = new Dictionary<string, string>();
-            foreach (var img in doc["previewImages"] as JsonArray ?? [])
-            {
-                var image = JsonFields.Entry(img, "previewImages");
-                var previewLocal = Required(image, "id");
-                if (mapping.ContainsKey(previewLocal)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", previewLocal);
-                var asset = Attach(Required(image, "path"), videoId, false);
-                if (asset != null) { mapping[previewLocal] = asset; previewIds[previewLocal] = asset; }
-            }
-            // The cover is one of the document's preview images, never a record, the video or a sprite sheet.
-            if (JsonFields.Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } coverId && previewIds.TryGetValue(coverId, out var imageId))
-                db.Run("INSERT OR REPLACE INTO covers VALUES($v,$id)", ("v", videoId), ("id", imageId));
-            // The sync journal entry is written when the row changes, before credits, previews, cover and
-            // portraits exist. Touch the rows once more so the journal holds the complete import.
-            db.Run("UPDATE videos SET revision=revision WHERE id=$v", ("v", videoId));
-            // A reused video is not rewritten, but its files changed: the importer owns it from now on.
-            Ownership.Claim(db, videoId, owner, locked);
-            db.Run("DELETE FROM handovers WHERE video=$v", ("v", videoId));
-            foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
-            var result = new JsonObject { ["mapping"] = System.Text.Json.JsonSerializer.SerializeToNode(mapping), ["unresolved"] = System.Text.Json.JsonSerializer.SerializeToNode(issues) };
-            if (validateOnly == true) return result;
-            if (issues.Count > 0 && JsonFields.Boolean(plan["acceptMissing"], "acceptMissing") != true) throw new ApiError(409, "unresolved_items", "Resolve or explicitly accept missing items: " + string.Join(", ", issues));
-            if (retryKey != "") db.Run("INSERT OR REPLACE INTO retries VALUES($owner,$lib,'import',$key,$payload,$result,$expires)", ("owner", owner), ("lib", library), ("key", retryKey), ("payload", plan.ToJsonString()), ("result", result.ToJsonString()), ("expires", Scanner.Now + 86400));
-            if (sourcePlugin != null)
-            {
-                // A later version of this video must identify its people and
-                // studios by stable source IDs. Only remember newly created
-                // records from advertised collections. Never infer a binding to
-                // an existing record or opt a library into additional share reads.
-                if (!Metashare.Active(db, library))
-                {
-                    var source = db.Rows("""
-                        SELECT s.connection,coalesce(p.name,p.id) AS name FROM metadataSources s
-                        JOIN plugins p ON p.id=s.plugin WHERE p.id=$plugin
-                        """, ("plugin", sourcePlugin)).Single();
-                    var capabilities = System.Text.Json.JsonSerializer.Deserialize<MetadataSource>((string)source["connection"]!)!.Capabilities;
-                    foreach (var (local, kind) in kinds)
-                        if (kind is "people" or "studios" && bindings[local] == null && MetadataSource.Identifier(local)
-                            && (capabilities.CanSync(kind) || capabilities.HasCatalog && capabilities.Collections?.Contains(kind) == true))
-                            SourceLinks.Insert(db, library, sourcePlugin, (string)source["name"]!, kind, local, mapping[local]);
-                }
+                var data = VideoMetadata.Validate(db, library, fields, original, stored);
                 db.Run("""
-                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
-                    INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
-                    SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
-                    """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
+                    INSERT INTO videos(id,library,title,createdAt,revision,data,owner) VALUES($id,$lib,$title,$now,1,$data,$owner)
+                    ON CONFLICT(id) DO UPDATE SET title=$title,data=$data,revision=revision+1,owner=$owner
+                    """, ("id", id), ("lib", library), ("title", (string?)data["title"]), ("data", data.ToJsonString()), ("now", DateTimeOffset.UtcNow.ToString("O")),
+                    ("owner", owner));
             }
-            tx.Commit();
-            copies.Kept = true;
-            foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);
-            return result;
-        });
+            else
+            {
+                var data = Metadata.Prepare(db, library, kind, id, fields, original);
+                db.Run("INSERT INTO records VALUES($id,$lib,$kind,$data,1) ON CONFLICT(id) DO UPDATE SET data=$data,revision=revision+1",
+                    ("id", id), ("lib", library), ("kind", kind), ("data", data.ToJsonString()));
+            }
+            if (portrait != null) { Attach(portrait, id, true); portraitTargets.Add(id); }
+        }
+        foreach (var entry in doc["credits"] as JsonArray ?? [])
+        {
+            var credit = JsonFields.Entry(entry, "credits");
+            string role = JsonFields.Text(credit["role"], "credits.role") ?? "";
+            var sort = JsonFields.Integer(credit["sortOrder"], "credits.sortOrder");
+            if (JsonFields.Text(credit["videoId"], "credits.videoId") != videoLocal || role is not ("Actor" or "Director") || sort is < 0 or > int.MaxValue
+                || JsonFields.Text(credit["personId"], "credits.personId") is not { } person)
+                throw new ApiError(400, "invalid_credit", "Check the credit target, role and order.", "credits");
+            db.Run("INSERT INTO associations VALUES($v,$r,$role,$sort) ON CONFLICT DO UPDATE SET sortOrder=$sort", ("v", videoId), ("r", Resolve(person, "people")), ("role", role), ("sort", sort));
+        }
+        foreach (var entry in doc["associatedIds"] as JsonArray ?? [])
+        {
+            string local = JsonFields.Text(entry, "associatedIds") ?? throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
+            var linked = Resolve(local);
+            if (kinds[local] is not ("studios" or "genres" or "tags" or "categories")) throw new ApiError(400, "invalid_association", "Invalid record kind.", "associatedIds");
+            db.Run("INSERT OR IGNORE INTO associations VALUES($v,$r,'',NULL)", ("v", videoId), ("r", linked));
+        }
+        var versions = doc["versions"] as JsonArray ?? throw new ApiError(400, "missing_versions", "Supply file versions.", "versions");
+        var assigned = new List<string>();
+        for (int i = 0; i < versions.Count; i++)
+        {
+            var field = "versions." + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var version = JsonFields.Entry(versions[i], field);
+            var assignment = JsonFields.Object(JsonFields.Object(plan["versions"], "versions")?[i.ToString(System.Globalization.CultureInfo.InvariantCulture)], field);
+            if (assignment == null) { issues.Add(field); continue; }
+            var file = JsonFields.Text(assignment["id"], field + ".id");
+            var before = (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).FirstOrDefault()?["video"];
+            if (db.Run("""
+                UPDATE files SET video=$video,label=$label,revision=revision+1 WHERE id=$id AND revision=$revision AND (video IS NULL OR video=$video)
+                AND folder IN(SELECT id FROM folders WHERE library=$lib)
+                """, ("id", file), ("revision", JsonFields.Integer(assignment["revision"], field + ".revision")), ("video", videoId),
+                ("label", JsonFields.Text(version["versionLabel"], field + ".versionLabel")), ("lib", library)) == 0)
+                throw new ApiError(409, "stale_file", "Refresh the file binding.", field);
+            assigned.Add(file!);
+            if (before == null) VideoLifecycle.Follow(db, file!, videoId);
+            // A replacing description of a file the video already had brings its sprite sheets anew; generated sheets stay.
+            if (before == videoId && (version["spriteSheets"] as JsonArray)?.Count > 0)
+            {
+                previousImages.AddRange(db.Rows("SELECT id FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file)).Select(r => (string)r["id"]!));
+                db.Run("DELETE FROM sprites WHERE file=$f AND origin='uploaded'", ("f", file));
+            }
+            foreach (var entry in version["spriteSheets"] as JsonArray ?? [])
+            {
+                var sheet = JsonFields.Entry(entry, field + ".spriteSheets").DeepClone().AsObject(); bool complete = true;
+                foreach (var image in JsonFields.Array(sheet["images"], field + ".spriteSheets.images") ?? [])
+                {
+                    var path = Required(JsonFields.Entry(image, field + ".spriteSheets.images"), "path");
+                    if (JsonFields.Text(assets[path], "assets." + path) is not { } staged) { issues.Add(path); complete = false; }
+                    else
+                    {
+                        // A sheet page takes its staged image; the same path cannot serve a second page or a portrait.
+                        if (used.ContainsKey(path) || !spritePaths.Add(path))
+                            throw new ApiError(400, "duplicate_asset_path", "Each sprite sheet image path can be used once.", path);
+                        image!["stagedId"] = staged;
+                    }
+                }
+                if (complete)
+                {
+                    var sheetId = Required(sheet, "id");
+                    if (mapping.ContainsKey(sheetId)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", sheetId);
+                    mapping[sheetId] = SpriteUploads.Attach(db, library, owner, file!, sheet);
+                }
+            }
+        }
+        var previewIds = new Dictionary<string, string>();
+        foreach (var img in doc["previewImages"] as JsonArray ?? [])
+        {
+            var image = JsonFields.Entry(img, "previewImages");
+            var previewLocal = Required(image, "id");
+            if (mapping.ContainsKey(previewLocal)) throw new ApiError(400, "duplicate_local_id", "Document IDs must be unique.", previewLocal);
+            var asset = Attach(Required(image, "path"), videoId, false);
+            if (asset != null) { mapping[previewLocal] = asset; previewIds[previewLocal] = asset; }
+        }
+        // The cover is one of the document's preview images, never a record, the video or a sprite sheet.
+        if (JsonFields.Text(video["primaryPreviewImageId"], "video.primaryPreviewImageId") is { } coverId && previewIds.TryGetValue(coverId, out var imageId))
+            db.Run("INSERT OR REPLACE INTO covers VALUES($v,$id)", ("v", videoId), ("id", imageId));
+        // The sync journal entry is written when the row changes, before credits, previews, cover and
+        // portraits exist. Touch the rows once more so the journal holds the complete import.
+        db.Run("UPDATE videos SET revision=revision WHERE id=$v", ("v", videoId));
+        // A reused video is not rewritten, but its files changed: the importer owns it from now on.
+        Ownership.Claim(db, videoId, owner);
+        foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
+        if (sourcePlugin != null)
+        {
+            // A later version of this video must identify its people and
+            // studios by stable source IDs. Only remember newly created
+            // records from advertised collections. Never infer a binding to
+            // an existing record. The library's share sends no people or studios here:
+            // its worker creates and links them when it adopts the video.
+            var source = db.Rows("""
+                SELECT s.connection,coalesce(p.name,p.id) AS name FROM metadataSources s
+                JOIN plugins p ON p.id=s.plugin WHERE p.id=$plugin
+                """, ("plugin", sourcePlugin)).Single();
+            var capabilities = System.Text.Json.JsonSerializer.Deserialize<MetadataSource>((string)source["connection"]!)!.Capabilities;
+            foreach (var (local, kind) in kinds)
+                if (kind is "people" or "studios" && bindings[local] == null && MetadataSource.Identifier(local)
+                    && (capabilities.CanSync(kind) || capabilities.HasCatalog && capabilities.Collections?.Contains(kind) == true))
+                    SourceLinks.Insert(db, library, sourcePlugin, (string)source["name"]!, kind, local, mapping[local]);
+            db.Run("""
+                DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
+                INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
+                SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
+                """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
+        }
+        PluginMatching.Applied(db, plugin.Id, videoId, assigned, confidence);
+        if (sourcePlugin != null)
+            foreach (var file in assigned)
+                MatchObservations.Enqueue(db, library, plugin.Id, file);
+        tx.Commit();
+        copies.Kept = true;
+        foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);
     }
 }

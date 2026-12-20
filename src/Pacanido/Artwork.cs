@@ -87,95 +87,48 @@ static class Artwork
         return (format, width, height);
     }
 
+    internal static async Task<string> StageMatch(Database store, string library, string owner, byte[] bytes, CancellationToken cancel)
+    {
+        using var data = new MemoryStream(bytes, writable: false);
+        var image = await Stage(store, library, data, bytes.Length, _ => owner, cancel);
+        return image.Id;
+    }
+
+    static async Task<(string Id, int Width, int Height)> Stage(Database store, string library, Stream stream,
+        long? length, Func<Microsoft.Data.Sqlite.SqliteConnection, string> authorize, CancellationToken cancel)
+    {
+        using var db = store.Open();
+        authorize(db);
+        if (length is null or <= 0 or > MaxSize) throw new ApiError(413, "invalid_size", "Specify an image size up to 16 MiB.");
+        var id = Guid.NewGuid().ToString();
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(db.DataSource)!, "assets"));
+        var path = Path.Combine(directory.FullName, id);
+        try
+        {
+            await using (var file = new FileStream(path, FileMode.CreateNew))
+                await stream.CopyToAsync(file, cancel);
+            var (format, width, height) = await Inspect(path, cancel);
+            using var tx = db.BeginTransaction();
+            var owner = authorize(db);
+            db.Run("INSERT INTO staged VALUES($id,$lib,$owner,$format,$width,$height,$size,$expires)",
+                ("id", id), ("format", format), ("width", width), ("height", height), ("size", length),
+                ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400));
+            tx.Commit();
+            return (id, width, height);
+        }
+        catch { File.Delete(path); throw; }
+    }
+
     public static void Map(WebApplication app, Database store)
     {
-        var directory = Path.Combine(Server.DataDirectory, "assets");
-        Directory.CreateDirectory(directory);
-        async Task<IResult> Upload(HttpContext ctx, string library, string? video, string? person, CancellationToken cancel)
+        Directory.CreateDirectory(Path.Combine(Server.DataDirectory, "assets"));
+        // External providers can supply only generated sprite pages.
+        app.MapPost("/api/provider/libraries/{library}/sprite-pages", async (HttpContext ctx, string library, CancellationToken cancel) =>
         {
-            using var db = store.Open();
-            string Authorize()
-            {
-                var provider = Access.Library(ctx, db, library, true, true);
-                // An image of a video is part of its metadata and needs ownership.
-                if (video != null) Ownership.Require(db, library, video, provider, locked: Ownership.LockParameter(ctx));
-                if (person != null && db.Rows("SELECT id FROM records WHERE id=$id AND kind='people' AND library=$lib", ("id", person), ("lib", library)).Count == 0)
-                    throw new ApiError(404, "invalid_target", "Image target was not found.");
-                return provider;
-            }
-            Authorize();
-            if (ctx.Request.ContentLength is null or <= 0 or > MaxSize) throw new ApiError(413, "invalid_size", "Specify an image size up to 16 MiB.");
-            var id = Guid.NewGuid().ToString();
-            var path = Path.Combine(directory, id);
-            try
-            {
-                await using (var file = new FileStream(path, FileMode.CreateNew))
-                    await ctx.Request.Body.CopyToAsync(file, cancel);
-                var (format, width, height) = await Inspect(path, cancel);
-                using var tx = db.BeginTransaction();
-                var owner = Authorize();
-                var args = new (string, object?)[] { ("id", id), ("video", video), ("person", person), ("format", format), ("width", width), ("height", height), ("size", ctx.Request.ContentLength), ("owner", owner), ("lib", library), ("expires", Scanner.Now + 86400), ("locked", Ownership.LockParameter(ctx)) };
-                if (video != null) db.Run("INSERT INTO previews(id,video,format,width,height,size) VALUES($id,$video,$format,$width,$height,$size); UPDATE videos SET revision=revision+1,locked=coalesce($locked,locked) WHERE id=$video", args);
-                string? replaced = null;
-                if (person != null)
-                {
-                    replaced = (string?)db.Rows("SELECT id FROM portraits WHERE person=$person", ("person", person)).FirstOrDefault()?["id"];
-                    db.Run("INSERT OR REPLACE INTO portraits VALUES($id,$person,$format,$width,$height,$size); UPDATE records SET revision=revision+1 WHERE id=$person", args);
-                }
-                else if (video == null) db.Run("INSERT INTO staged VALUES($id,$lib,$owner,$format,$width,$height,$size,$expires)", args);
-                tx.Commit();
-                if (replaced != null) Delete(replaced);
-                return Results.Ok(new { id, width, height });
-            }
-            catch { File.Delete(path); throw; }
-        }
-        app.MapMethods("/admin/libraries/{library}/records/studios/{id}/logo", ["PUT", "DELETE"],
-            async (HttpContext ctx, string library, string id, CancellationToken cancel) =>
-        {
-            using var db = store.Open();
-            long Check()
-            {
-                AdminCatalog.Authorize(ctx, db, library);
-                var studio = Metadata.Find(db, library, "studios", id);
-                var revision = (long)studio["revision"]!;
-                Metadata.Match(ctx, revision);
-                return revision;
-            }
-            Check();
-            string? staged = null;
-            try
-            {
-                (string Format, int Width, int Height) image = default;
-                if (HttpMethods.IsPut(ctx.Request.Method))
-                {
-                    if (ctx.Request.ContentLength is null or <= 0 or > MaxSize)
-                        throw new ApiError(413, "invalid_size", "Specify an image size up to 16 MiB.");
-                    staged = Guid.NewGuid().ToString();
-                    var path = Path.Combine(directory, staged);
-                    await using (var file = new FileStream(path, FileMode.CreateNew))
-                        await ctx.Request.Body.CopyToAsync(file, cancel);
-                    image = await Inspect(path, cancel);
-                }
-                using var tx = db.BeginTransaction();
-                var revision = Check() + 1;
-                var old = db.Rows("DELETE FROM logos WHERE studio=$id RETURNING id", ("id", id)).SingleOrDefault();
-                if (staged != null)
-                    db.Run("INSERT INTO logos(id,studio,format,width,height,size) VALUES($asset,$id,$format,$width,$height,$size)", ("asset", staged),
-                        ("id", id), ("format", image.Format), ("width", image.Width), ("height", image.Height), ("size", ctx.Request.ContentLength));
-                db.Run("UPDATE records SET revision=$revision WHERE id=$id", ("revision", revision), ("id", id));
-                tx.Commit();
-                var logoId = staged;
-                staged = null;
-                if (old != null) Delete((string)old["id"]!);
-                ctx.Response.Headers.ETag = "\"" + revision + "\"";
-                return Results.Ok(new { id, revision, logoId });
-            }
-            finally { if (staged != null) Delete(staged); }
+            var (id, width, height) = await Stage(store, library, ctx.Request.Body, ctx.Request.ContentLength,
+                db => Access.Library(ctx, db, library, true, true), cancel);
+            return new { id, width, height };
         });
-        const string root = "/api/provider/libraries/{library}";
-        app.MapPost(root + "/videos/{video}/previews", (HttpContext ctx, string library, string video, CancellationToken cancel) => Upload(ctx, library, video, null, cancel));
-        app.MapPost(root + "/people/{person}/portrait", (HttpContext ctx, string library, string person, CancellationToken cancel) => Upload(ctx, library, null, person, cancel));
-        app.MapPost(root + "/staged", (HttpContext ctx, string library, CancellationToken cancel) => Upload(ctx, library, null, null, cancel));
         app.MapGet("/api/media/libraries/{library}/previews/{id}", (HttpContext ctx, string library, string id, int? size, CancellationToken cancel) =>
         {
             using var db = store.Open();

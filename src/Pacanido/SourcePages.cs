@@ -63,10 +63,11 @@ sealed partial record MetadataSource
         foreach (var node in versions)
         {
             if (node is not JsonObject version || Text(version["id"]) is not string key || !Identifier(key) || !ids.Add(key)
-                || index && version.Any(p => p.Key is not ("id" or "hashes"))
+                || index && (version.Any(p => p.Key is not ("id" or "hashes" or "confidence"))
+                    || version.ContainsKey("confidence") && Text(version["confidence"]) is not ("exact" or "probable"))
                 || version.ContainsKey("fileName") || version.ContainsKey("relativeDirectory")
                 || version["hashes"] is not JsonObject { Count: > 0 } hashes)
-                throw Invalid("Expected unique version IDs and hashes without local paths.");
+                throw Invalid("Expected unique version IDs, hashes without local paths and a known confidence.");
             foreach (var (algorithm, hash) in hashes)
             {
                 var length = algorithm switch { "oshash" => 16, "sha256" => 64, _ => -1 };

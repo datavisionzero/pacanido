@@ -142,7 +142,6 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 var jobs = db.Rows("""
                     SELECT f.*, d.path, d.library AS libraryId, l.sha256 AS wantSha FROM files f JOIN folders d ON d.id=f.folder
                     JOIN libraries l ON l.id=d.library WHERE d.reachable AND NOT f.missing AND f.observed <= $before
-                    AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=f.id)
                     AND f.id NOT IN(SELECT value FROM json_each($deferred))
                     AND ((analysis IS NULL AND analysisError IS NULL) OR (oshash IS NULL AND hashError IS NULL)
                     OR (l.sha256 AND f.sha256 IS NULL AND f.shaError IS NULL)) LIMIT $limit
@@ -218,22 +217,21 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
                 if (batch.Count == 0) return true;
                 using var tx = db.BeginTransaction();
                 if (!Current()) return false;
-                var reserved = db.Rows("SELECT rel FROM editorPaths WHERE folder=$folder", ("folder", folder)).Select(r => (string)r["rel"]!).ToHashSet();
                 foreach (var (rel, size, modified) in batch)
                 {
-                    if (reserved.Contains(rel)) continue;
-                    db.Run($$"""
+                    var restored = db.Rows($$"""
                         UPDATE files AS f SET {{Changed}} WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified) AND {{CanUpdateInPlace}};
                         UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND rel=$rel AND missing=0 AND (size<>$size OR modified<>$modified);
                         -- A file that returns unchanged to its path keeps its identity, history and links.
                         UPDATE files SET missing=0,missingSince=NULL,seen=$scan,revision=revision+1 WHERE id=(
                             SELECT id FROM files WHERE folder=$folder AND rel=$rel AND missing AND size=$size AND modified=$modified
                             ORDER BY missingSince DESC LIMIT 1)
-                        AND NOT EXISTS(SELECT 1 FROM files WHERE folder=$folder AND rel=$rel AND NOT missing);
+                        AND NOT EXISTS(SELECT 1 FROM files WHERE folder=$folder AND rel=$rel AND NOT missing) RETURNING id;
                         INSERT INTO files(id,folder,rel,size,modified,observed,seen) VALUES($id,$folder,$rel,$size,$modified,$now,$scan)
                         ON CONFLICT(folder,rel) WHERE missing=0 DO UPDATE SET seen=$scan
                         """, ("id", Guid.NewGuid().ToString()), ("folder", folder), ("rel", rel),
                         ("size", size), ("modified", modified), ("scan", scan), ("now", Now));
+                    foreach (var row in restored) SourceMatching.Returned(db, (string)row["id"]!);
                 }
                 tx.Commit();
                 batch.Clear();
@@ -260,7 +258,6 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             db.Run("""
                 UPDATE folders SET reachable=1,lastScan=$now,lastSuccessfulScan=CASE WHEN $partial THEN lastSuccessfulScan ELSE $now END,activeScan=NULL WHERE id=$folder;
                 UPDATE files SET missing=1,missingSince=$now,revision=revision+1 WHERE folder=$folder AND seen IS NOT $scan AND NOT missing
-                AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=files.id)
                 AND NOT EXISTS(SELECT 1 FROM json_each($skipped) s WHERE substr(files.rel,1,length(s.value)+1)=s.value || $separator)
                 """, ("now", Now), ("folder", folder), ("scan", scan), ("partial", skipped.Count > 0), ("skipped", skippedJson),
                 ("separator", Path.DirectorySeparatorChar.ToString()));
@@ -278,10 +275,11 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
             db.Run("UPDATE folders SET activeScan=NULL WHERE id=$folder AND activeScan=$scan", ("folder", folder), ("scan", scan));
         }
     }
+    public const int MinimumOsHashSize = 131072;
     public static string OsHash(Stream file)
     {
-        const int block = 65536;
-        if (file.Length < 2 * block) throw new InvalidDataException("File is too small for OSHash.");
+        const int block = MinimumOsHashSize / 2;
+        if (file.Length < MinimumOsHashSize) throw new InvalidDataException("File is too small for OSHash.");
         ulong sum = (ulong)file.Length;
         var bytes = new byte[block];
         foreach (var offset in new[] { 0L, file.Length - block })
@@ -351,7 +349,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         if (!info.Exists || !SafePath(path) || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!)
         {
             // A file that is still growing is rechecked on its own; anything else needs the folder rescanned.
-            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files AS f SET {Changed} WHERE id=$id AND NOT missing AND NOT EXISTS(SELECT 1 FROM editorPaths e WHERE e.file=f.id) AND revision=$revision AND {CanUpdateInPlace}",
+            if (!info.Exists || !SafePath(path) || db.Run($"UPDATE files AS f SET {Changed} WHERE id=$id AND NOT missing AND revision=$revision AND {CanUpdateInPlace}",
                 ("id", id), ("revision", row["revision"]), ("size", info.Length), ("modified", info.LastWriteTimeUtc.Ticks), ("now", Now)) == 0)
             {
                 db.Run("UPDATE folders SET lastScan=NULL WHERE id=$id", ("id", row["folder"]));
@@ -416,7 +414,6 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         // The moved-file match is decided in the same commit that publishes the digest. Otherwise plugin matching
         // could give the file a new video before the next Reconcile pass, and the move would never be recognized.
         using var tx = db.BeginTransaction();
-        if (db.Rows("SELECT 1 FROM editorPaths WHERE file=$id", ("id", id)).Count != 0) return;
         db.Run("UPDATE files SET analysis=$analysis,analysisError=$error,oshash=$hash,hashError=$hashError,sha256=$sha,shaError=coalesce($shaError,shaError),revision=revision+1 WHERE id=$id AND revision=$revision", ("revision", row["revision"]),
             ("id", id), ("analysis", analysis), ("error", error), ("hash", hash), ("hashError", hashError), ("sha", sha), ("shaError", shaError));
         if (sha != null && row["sha256"] == null) Processing.ReconcileFile(db, id);

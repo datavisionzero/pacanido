@@ -5,8 +5,8 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 static partial class Metashare
 {
-    // Absence means Personal. Pins and comparisons survive disabling a grant, removing
-    // a source or switching modes. A different connection never inherits this history.
+    // A library without a row is not bound. Pins and adopted snapshots survive disabling a grant,
+    // removing a source or unbinding. A different connection never inherits this history.
     internal static void Initialize(SqliteConnection db) => db.Run("""
         CREATE TABLE IF NOT EXISTS sharePins(
             library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,share TEXT,endpoint TEXT,
@@ -18,20 +18,14 @@ static partial class Metashare
             cursor TEXT NOT NULL DEFAULT '',due INTEGER DEFAULT 0,checked INTEGER,error TEXT,attempts INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS shareRecords(
             library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
-            base TEXT,localBase TEXT,published TEXT,state TEXT NOT NULL,version INTEGER DEFAULT 1,held INTEGER DEFAULT 0,
+            -- current, incoming, dependency, blocked, ambiguous, missing or archived.
+            appliedRevision INTEGER,published TEXT,state TEXT NOT NULL,version INTEGER DEFAULT 1,
             readProof TEXT,proofScope TEXT,lastSuccessfulAt INTEGER,appliedLogo TEXT,
             PRIMARY KEY(library,plugin,kind,target));
         CREATE INDEX IF NOT EXISTS sharePage ON sourceLinks(library,plugin,kind||'/'||remoteId);
-        CREATE TABLE IF NOT EXISTS shareLinkProof(
-            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
-            priorRevision INTEGER,PRIMARY KEY(library,plugin,kind,target,remote));
         CREATE TABLE IF NOT EXISTS shareRedirects(
             library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,
             previous TEXT,survivor TEXT,at INTEGER,PRIMARY KEY(library,plugin,kind,previous));
-        CREATE TABLE IF NOT EXISTS shareDecisions(
-            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,
-            member TEXT,operation TEXT,localRevision INTEGER,status TEXT,approvedRevision INTEGER,
-            PRIMARY KEY(library,plugin,kind,target,member,operation));
         CREATE TRIGGER IF NOT EXISTS shareGrantRemoved AFTER DELETE ON libraryPlugins BEGIN
             UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16))
             WHERE library=OLD.library AND plugin=OLD.plugin;
@@ -44,6 +38,31 @@ static partial class Metashare
     internal static bool Active(SqliteConnection db, string library) =>
         db.Rows("SELECT 1 FROM metashare WHERE library=$lib", ("lib", library)).Count > 0;
 
+    /// <summary>Whether the library takes its records from the share behind this source.</summary>
+    internal static bool Follows(SqliteConnection db, string library, string plugin) =>
+        db.Rows("SELECT 1 FROM metashare WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", plugin)).Count > 0;
+
+    /// <summary>Whether the local video already carries the published record with this ID.</summary>
+    internal static bool Adopted(SqliteConnection db, string library, string plugin, string video, string remote) =>
+        db.Rows("""
+            SELECT 1 FROM shareRecords WHERE library=$lib AND plugin=$plugin AND kind='videos' AND target=$video
+            AND remote=$remote AND appliedRevision IS NOT NULL
+            """, ("lib", library), ("plugin", plugin), ("video", video), ("remote", remote)).Count > 0;
+
+    /// <summary>
+    /// A match identifies the video and assigns the file. The worker adopts references,
+    /// aliases, logos and artwork from the complete published record.
+    /// </summary>
+    internal static void Skeleton(JsonObject doc, JsonObject video)
+    {
+        foreach (var key in doc.Select(p => p.Key).ToArray())
+            if (key is not ("schemaVersion" or "profileId" or "profileRevision" or "providerProfileId" or "providerProfileRevision" or "video" or "versions"))
+                doc.Remove(key);
+        foreach (var key in video.Select(p => p.Key).ToArray())
+            if (key is not ("id" or "title" or "description" or "publishedOn" or "recordedOn")) video.Remove(key);
+        doc["associatedIds"] = new JsonArray();
+    }
+
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     static string Encode(object value) => JsonSerializer.Serialize(value, Json);
     static JsonNode? Parse(object? value) => value is string json ? JsonNode.Parse(json) : null;
@@ -51,7 +70,7 @@ static partial class Metashare
     static string Required(JsonObject o, string key) =>
         Text(o[key]) is { Length: > 0 } s && s.Length <= (key == "endpoint" ? 2001 : 256) ? s : throw Invalid();
     static ApiError Invalid() => new(400, "invalid_field", "Check the Metashare request fields.");
-    static ApiError Stale() => new(412, "stale_review", "Reload the library, record and review before continuing.");
+    static ApiError Stale() => new(412, "stale_review", "Reload the library and review the binding again.");
     static ApiError Changed() => new(409, "source_changed", "Check the source grant, address and share identity.");
     static ApiError Profile(string field = "profile") => new(409, "profile_changed", "Review the share's current pacanido profile and official export.", field);
     static ApiError Malformed() => new(502, "invalid_source", "Unexpected Metashare response.");
@@ -73,7 +92,7 @@ static partial class Metashare
     }
 
     // Keep the record type members of contract 1.0. Members a later 1.x adds must never
-    // look like a profile change, in stored rules, reviews or confirmations.
+    // look like a profile change, in stored rules or confirmations.
     static JsonArray Known(JsonArray types, bool semantics = false)
     {
         static JsonObject Pick(JsonNode? node, params string[] keys)

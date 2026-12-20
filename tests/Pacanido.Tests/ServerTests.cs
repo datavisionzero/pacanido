@@ -89,6 +89,27 @@ public class AnalysisTests
         Assert.Equal(expected.ToString("x16"), Scanner.OsHash(new MemoryStream(bytes)));
         Assert.Throws<InvalidDataException>(() => Scanner.OsHash(new MemoryStream(new byte[100])));
     }
+
+    // The vectors Metashare shares between its service and its web app. Byte i follows the pattern.
+    [Theory]
+    [InlineData(131072, 0, "000000000001c000")]
+    [InlineData(200000, 1, "e19d5212c9812cd6")]
+    [InlineData(131072, 2, "60a0df1f5fa1c000")]
+    [InlineData(1000003, 3, "3f7fc000408ee243")]
+    public void OsHashMatchesTheSharedVectors(int size, int pattern, string expected)
+    {
+        var bytes = new byte[size];
+        for (int i = 0; i < size; i++)
+            bytes[i] = pattern switch { 0 => 0xff, 1 => (byte)(i % 251), 2 => (byte)((i * 7 + 3) % 256), _ => (byte)((i * 31L) % 256) };
+        Assert.Equal(expected, Scanner.OsHash(new MemoryStream(bytes)));
+    }
+
+    [Fact]
+    public void OsHashNeedsTwoBlocks()
+    {
+        Assert.Throws<InvalidDataException>(() => Scanner.OsHash(new MemoryStream(new byte[131071])));
+        Assert.Equal("0000000000020000", Scanner.OsHash(new MemoryStream(new byte[131072])));
+    }
 }
 
 public class PathTests

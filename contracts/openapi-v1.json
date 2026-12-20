@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "pacanido metadata and media API",
-    "version": "2.0.1"
+    "version": "3.0.0"
   },
   "servers": [
     {
@@ -56,106 +56,6 @@
             }
           }
         }
-      }
-    },
-    "/api/provider/libraries/{library}/files/{id}/removal": {
-      "get": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "required": [
-                    "hasPlaybackData",
-                    "missingSince"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "hasPlaybackData": {
-                      "type": "boolean"
-                    },
-                    "missingSince": {
-                      "type": [
-                        "null",
-                        "integer"
-                      ],
-                      "format": "int64"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Remove a confirmed missing version with its file ETag. An assigned version requires its video's owner. Supply locked=true to retain a lock or locked=false to remove it. The video survives and its revision advances.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
       }
     },
     "/api/media/sessions": {
@@ -608,7 +508,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "Lists only libraries granted to this provider, with stable UUID id, name and writable. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.",
+        "description": "Lists only libraries granted to this provider, with stable UUID id, name and writable. writable grants generated image uploads. A valid key without grants returns 200 and an empty array. Missing, invalid or revoked provider keys return 401; user sessions are not provider credentials.",
         "responses": {
           "200": {
             "description": "OK",
@@ -831,6 +731,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "The libraries of the signed-in viewer. hasShare tells whether the library takes its metadata from a share. Without one its videos are placeholders or come from other sources, and the directory view is the natural start.",
         "responses": {
           "200": {
             "description": "OK",
@@ -839,7 +740,27 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "required": [
+                      "id",
+                      "name",
+                      "profileId",
+                      "hasShare"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "profileId": {
+                        "type": "string"
+                      },
+                      "hasShare": {
+                        "type": "boolean"
+                      }
+                    }
                   }
                 }
               }
@@ -949,75 +870,12 @@
         ]
       }
     },
-    "/api/provider/libraries/{library}/videos": {
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "validateOnly",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "required": [
-                    "id"
-                  ],
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": [
-                        "null",
-                        "string"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
     "/api/media/libraries/{library}/videos": {
       "get": {
         "tags": [
           "Pacanido"
         ],
-        "description": "Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). See contracts/README.md.",
+        "description": "Lists the videos that have a present file. Filters are combined with AND; repeated values of one filter are alternatives. Shared custom fields filter by name, such as customInteger1=0, customBoolean1=false or customString1=null (null matches a missing value). generated marks a placeholder made from the file name, and matchConfidence is exact, probable or null. See contracts/README.md.",
         "parameters": [
           {
             "name": "library",
@@ -1178,6 +1036,25 @@
             }
           },
           {
+            "name": "directory",
+            "in": "query",
+            "description": "Directory of a file below its library folder, with forward slashes, as listed by the directories route. The empty value names the top level.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "includeSubdirectories",
+            "in": "query",
+            "description": "true also matches every directory below directory.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "watched",
             "in": "query",
             "description": "The signed-in viewer's watched state.",
@@ -1271,7 +1148,9 @@
                       "customBoolean4",
                       "customString5",
                       "customInteger5",
-                      "customBoolean5"
+                      "customBoolean5",
+                      "generated",
+                      "matchConfidence"
                     ],
                     "type": "object",
                     "properties": {
@@ -1504,6 +1383,103 @@
                           "type": "string"
                         },
                         "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                      },
+                      "generated": {
+                        "type": "boolean",
+                        "description": "True while the video is a placeholder generated from the file name."
+                      },
+                      "matchConfidence": {
+                        "enum": [
+                          "exact",
+                          "probable",
+                          null
+                        ],
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "userSession": [ ]
+          }
+        ]
+      }
+    },
+    "/api/media/libraries/{library}/directories": {
+      "get": {
+        "tags": [
+          "Pacanido"
+        ],
+        "description": "The directories directly below parent that hold videos, as {path, items:[{path, name, videoCount, directVideoCount, hasSubdirectories}]}. Omit parent for the top level. A directory groups the files of a library by where they are stored below the library folders. It has no record, and it covers every video, matched or not. Pass path as directory to the video list.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "required": [
+                    "path",
+                    "items"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "required": [
+                          "path",
+                          "name",
+                          "videoCount",
+                          "directVideoCount",
+                          "hasSubdirectories"
+                        ],
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "videoCount": {
+                            "type": "integer"
+                          },
+                          "directVideoCount": {
+                            "type": "integer"
+                          },
+                          "hasSubdirectories": {
+                            "type": "boolean"
+                          }
+                        }
                       }
                     }
                   }
@@ -1524,6 +1500,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "The file versions of a video. generated marks a placeholder. matchConfidence is exact, probable or null for the match that assigned the file, and directory is the file's directory below its library folder.",
         "parameters": [
           {
             "name": "library",
@@ -1550,7 +1527,65 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "required": [
+                      "id",
+                      "directory",
+                      "versionLabel",
+                      "availability",
+                      "positionMs",
+                      "durationMs",
+                      "generated",
+                      "matchConfidence"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "directory": {
+                        "type": "string"
+                      },
+                      "versionLabel": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      },
+                      "availability": {
+                        "enum": [
+                          "available",
+                          "missing",
+                          "folderUnavailable",
+                          "analysisUnavailable"
+                        ],
+                        "type": "string"
+                      },
+                      "positionMs": {
+                        "type": "integer"
+                      },
+                      "durationMs": {
+                        "type": [
+                          "null",
+                          "integer"
+                        ]
+                      },
+                      "generated": {
+                        "type": "boolean",
+                        "description": "True while the video is a placeholder generated from the file name."
+                      },
+                      "matchConfidence": {
+                        "enum": [
+                          "exact",
+                          "probable",
+                          null
+                        ],
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
+                      }
+                    }
                   }
                 }
               }
@@ -1838,58 +1873,6 @@
         ]
       }
     },
-    "/api/provider/libraries/{library}/imports": {
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Imports a sidecar plan atomically. The document names profileId and profileRevision (providerProfileId and providerProfileRevision are accepted from older exports); a document of another profile is accepted when it uses no custom fields, coded fields or external IDs. takeover:true takes the bound video over and replaces its metadata; replace:true replaces the metadata of an own video (fields, links, cover and uploaded previews); locked sets the lock.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "validateOnly",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JsonObject"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
     "/api/provider/libraries/{library}/records/{kind}": {
       "get": {
         "tags": [
@@ -2089,165 +2072,6 @@
                 }
               }
             }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "validateOnly",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "validateOnly",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
           }
         },
         "security": [
@@ -2507,6 +2331,13 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "required": [
+                    "id",
+                    "title",
+                    "revision",
+                    "generated",
+                    "matchConfidence"
+                  ],
                   "type": "object",
                   "properties": {
                     "id": {
@@ -2526,107 +2357,27 @@
                         "type": "string"
                       },
                       "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    },
+                    "generated": {
+                      "type": "boolean",
+                      "description": "True while the video is a placeholder generated from the file name."
+                    },
+                    "matchConfidence": {
+                      "enum": [
+                        "exact",
+                        "probable",
+                        null
+                      ],
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
                     }
                   }
                 }
               }
             }
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "patch": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": "Partial update of shared fields. takeover:true makes this key the owner and keeps the current metadata apart from the patch; {\"takeover\":true} alone claims the video. locked:true or false sets the lock. A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock). Use alternativeTitles on videos or alternativeNames on people and studios. Omission preserves the array. Send [] or null to clear. See contracts/editor-catalog.md for validation.",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "validateOnly",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JsonObject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
           }
         },
         "security": [
@@ -2665,6 +2416,13 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "required": [
+                    "id",
+                    "title",
+                    "revision",
+                    "generated",
+                    "matchConfidence"
+                  ],
                   "type": "object",
                   "properties": {
                     "id": {
@@ -2684,6 +2442,22 @@
                         "type": "string"
                       },
                       "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                    },
+                    "generated": {
+                      "type": "boolean",
+                      "description": "True while the video is a placeholder generated from the file name."
+                    },
+                    "matchConfidence": {
+                      "enum": [
+                        "exact",
+                        "probable",
+                        null
+                      ],
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
                     }
                   }
                 }
@@ -2694,229 +2468,6 @@
         "security": [
           {
             "userSession": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/videos/{id}/associations/{record}": {
-      "put": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "record",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "role",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sortOrder",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "record",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "role",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sortOrder",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/videos/{id}/merge": {
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MergeInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/files/{id}/assignment": {
-      "put": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Assignment"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
           }
         ]
       }
@@ -3740,7 +3291,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
+        "description": "Full video and file items include generated and matchConfidence. Deletions have null data. Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
         "parameters": [
           {
             "name": "library",
@@ -3835,10 +3386,10 @@
                       ]
                     },
                     "items": {
-                      "type": [
-                        "null",
-                        "array"
-                      ]
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderSyncItem"
+                      }
                     }
                   }
                 }
@@ -3858,7 +3409,7 @@
         "tags": [
           "Pacanido"
         ],
-        "description": "Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
+        "description": "Full video and file items include generated and matchConfidence. Deletions have null data. Use view=hashes for file-only items containing id, oshash, sizeBytes, revision, availability, fileMissing, folderReachable and videoId. Retain the same view and filters across snapshot pages and changes; fetch a fresh snapshot when switching from a pre-upgrade cursor. Missing hashes and video IDs are null.",
         "parameters": [
           {
             "name": "library",
@@ -3928,10 +3479,10 @@
                       "type": "boolean"
                     },
                     "items": {
-                      "type": [
-                        "null",
-                        "array"
-                      ]
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderSyncItem"
+                      }
                     }
                   }
                 }
@@ -3951,6 +3502,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Full video and file items include generated and matchConfidence. Deletions have null data.",
         "parameters": [
           {
             "name": "library",
@@ -4045,10 +3597,10 @@
                       ]
                     },
                     "items": {
-                      "type": [
-                        "null",
-                        "array"
-                      ]
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SyncItem"
+                      }
                     }
                   }
                 }
@@ -4068,6 +3620,7 @@
         "tags": [
           "Pacanido"
         ],
+        "description": "Full video and file items include generated and matchConfidence. Deletions have null data.",
         "parameters": [
           {
             "name": "library",
@@ -4137,10 +3690,10 @@
                       "type": "boolean"
                     },
                     "items": {
-                      "type": [
-                        "null",
-                        "array"
-                      ]
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SyncItem"
+                      }
                     }
                   }
                 }
@@ -4155,86 +3708,7 @@
         ]
       }
     },
-    "/api/provider/libraries/{library}/videos/{video}/previews": {
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "video",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/people/{person}/portrait": {
-      "post": {
-        "tags": [
-          "Pacanido"
-        ],
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "person",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/staged": {
+    "/api/provider/libraries/{library}/sprite-pages": {
       "post": {
         "tags": [
           "Pacanido"
@@ -4251,7 +3725,35 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "required": [
+                    "id",
+                    "width",
+                    "height"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "width": {
+                      "type": "integer",
+                      "format": "int32"
+                    },
+                    "height": {
+                      "type": "integer",
+                      "format": "int32"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4331,104 +3833,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/videos/{video}/cover": {
-      "put": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "video",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CoverInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        },
-        "security": [
-          {
-            "providerKey": [ ]
-          }
-        ]
-      }
-    },
-    "/api/provider/libraries/{library}/videos/{video}/previews/{id}": {
-      "delete": {
-        "tags": [
-          "Pacanido"
-        ],
-        "description": " A video belongs to exactly one plugin or API key. Another key receives 403 not_owner unless it takes the video over; a locked video returns 409 video_locked unless the request states locked=true (keep) or locked=false (unlock).",
-        "parameters": [
-          {
-            "name": "library",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "video",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "locked",
-            "in": "query",
-            "description": "true keeps or sets the lock, false removes it. Required to change a locked video.",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
           }
         },
         "security": [
@@ -4620,53 +4024,6 @@
   },
   "components": {
     "schemas": {
-      "Assignment": {
-        "required": [
-          "videoId",
-          "versionLabel"
-        ],
-        "type": "object",
-        "properties": {
-          "videoId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "versionLabel": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "locked": {
-            "type": [
-              "null",
-              "boolean"
-            ]
-          }
-        }
-      },
-      "CoverInput": {
-        "required": [
-          "previewImageId"
-        ],
-        "type": "object",
-        "properties": {
-          "previewImageId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "locked": {
-            "type": [
-              "null",
-              "boolean"
-            ]
-          }
-        }
-      },
       "DeviceCode": {
         "required": [
           "userCode"
@@ -4771,28 +4128,6 @@
             "type": [
               "null",
               "string"
-            ]
-          }
-        }
-      },
-      "MergeInput": {
-        "required": [
-          "targetId",
-          "targetRevision"
-        ],
-        "type": "object",
-        "properties": {
-          "targetId": {
-            "type": "string"
-          },
-          "targetRevision": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "locked": {
-            "type": [
-              "null",
-              "boolean"
             ]
           }
         }
@@ -4984,6 +4319,85 @@
           }
         }
       },
+      "ProviderSyncItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SyncItem"
+          },
+          {
+            "required": [
+              "id",
+              "kind",
+              "deleted",
+              "data"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "files"
+                ],
+                "type": "string"
+              },
+              "deleted": {
+                "enum": [
+                  false
+                ],
+                "type": "boolean"
+              },
+              "data": {
+                "required": [
+                  "id",
+                  "videoId",
+                  "revision",
+                  "sizeBytes",
+                  "oshash",
+                  "availability",
+                  "fileMissing",
+                  "folderReachable"
+                ],
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "videoId": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "sizeBytes": {
+                    "type": "integer"
+                  },
+                  "oshash": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "availability": {
+                    "type": "string"
+                  },
+                  "fileMissing": {
+                    "type": "boolean"
+                  },
+                  "folderReachable": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
       "RecoveryInput": {
         "required": [
           "code",
@@ -5042,6 +4456,240 @@
           }
         }
       },
+      "SyncItem": {
+        "oneOf": [
+          {
+            "required": [
+              "id",
+              "kind",
+              "deleted",
+              "data"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "videos"
+                ],
+                "type": "string"
+              },
+              "deleted": {
+                "enum": [
+                  false
+                ],
+                "type": "boolean"
+              },
+              "data": {
+                "required": [
+                  "id",
+                  "title",
+                  "revision",
+                  "generated",
+                  "matchConfidence"
+                ],
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "alternativeTitles": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "description": "Distinct ordered alternatives, excluding the primary spelling. Each has 1 to 255 text elements after trimming."
+                  },
+                  "generated": {
+                    "type": "boolean",
+                    "description": "True while the video is a placeholder generated from the file name."
+                  },
+                  "matchConfidence": {
+                    "enum": [
+                      "exact",
+                      "probable",
+                      null
+                    ],
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "id",
+              "kind",
+              "deleted",
+              "data"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "files"
+                ],
+                "type": "string"
+              },
+              "deleted": {
+                "enum": [
+                  false
+                ],
+                "type": "boolean"
+              },
+              "data": {
+                "required": [
+                  "id",
+                  "videoId",
+                  "revision",
+                  "sizeBytes",
+                  "oshash",
+                  "availability",
+                  "fileMissing",
+                  "folderReachable",
+                  "relativePath",
+                  "folderId",
+                  "generated",
+                  "matchConfidence"
+                ],
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "videoId": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "sizeBytes": {
+                    "type": "integer"
+                  },
+                  "oshash": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "availability": {
+                    "type": "string"
+                  },
+                  "fileMissing": {
+                    "type": "boolean"
+                  },
+                  "folderReachable": {
+                    "type": "boolean"
+                  },
+                  "relativePath": {
+                    "type": "string"
+                  },
+                  "folderId": {
+                    "type": "string"
+                  },
+                  "generated": {
+                    "type": "boolean",
+                    "description": "True while the video is a placeholder generated from the file name."
+                  },
+                  "matchConfidence": {
+                    "enum": [
+                      "exact",
+                      "probable",
+                      null
+                    ],
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "Confidence of the applied match. A video is probable if any of its versions is probable. Null for a placeholder or a video without an applied match."
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "id",
+              "kind",
+              "deleted",
+              "data"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "people",
+                  "studios",
+                  "sources",
+                  "categories",
+                  "genres",
+                  "tags",
+                  "profile"
+                ],
+                "type": "string"
+              },
+              "deleted": {
+                "enum": [
+                  false
+                ],
+                "type": "boolean"
+              },
+              "data": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "required": [
+              "id",
+              "kind",
+              "deleted",
+              "data"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "deleted": {
+                "enum": [
+                  true
+                ],
+                "type": "boolean"
+              },
+              "data": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      },
       "TrackChoice": {
         "required": [
           "audio",
@@ -5067,7 +4715,7 @@
     "securitySchemes": {
       "providerKey": {
         "type": "http",
-        "description": "Named API key issued in the admin console for a script or agent that reads and writes metadata.",
+        "description": "API key for reading the catalog and inventory. With image upload access it can also supply generated sprite sheets.",
         "scheme": "bearer"
       },
       "userSession": {

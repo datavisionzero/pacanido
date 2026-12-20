@@ -1,20 +1,12 @@
 import {failure} from './actions.jsx';
 
-/** Admin request with an optional revision for If-Match. Errors carry status, code and the affected field. */
-export async function request(path,{method='GET',body,etag}={}){
-  const binary=body instanceof Blob;
-  const headers={'Content-Type':binary?(body.type||'application/octet-stream'):'application/json','X-Pacanido-Request':'admin'};
-  if(etag!=null)headers['If-Match']='"'+etag+'"';
-  const r=await fetch('/admin/'+path,{method,headers,body:binary?body:body===undefined?undefined:JSON.stringify(body)});
+/** Reads from the admin API. Errors carry status, code and the affected field. */
+export async function request(path){
+  const r=await fetch('/admin/'+path,{headers:{'X-Pacanido-Request':'admin'}});
   if(!r.ok)throw await failure(r);
   const text=await r.text();
   return text?JSON.parse(text):null;
 }
-
-/** A message for the next page, shown once after navigating there (the console clears notices on navigation). */
-let pendingFlash='';
-export function flash(text){pendingFlash=text;}
-export function takeFlash(){const text=pendingFlash;pendingFlash='';return text;}
 
 export function catalogHash(lib,...parts){
   return '#catalog/'+lib+(parts.length?'/'+parts.map(part=>encodeURIComponent(part)).join('/'):'');
@@ -27,14 +19,6 @@ export function listHash(lib,view=''){return lists.get(lib+'/'+view)||catalogHas
 const scrolls=new Map();
 export function saveScroll(){scrolls.set(location.hash,window.scrollY);}
 export function takeScroll(hash){const y=scrolls.get(hash);scrolls.delete(hash);return y;}
-// Where the editor returns to: history.back() when it was opened from the read view, so the history stays clean.
-let editOrigin=null;
-export function openedFrom(hash){editOrigin=hash;}
-export function leaveEditor(target){
-  if(editOrigin===target){editOrigin=null;history.back();}
-  else{editOrigin=null;location.replace(target);}
-}
-
 export const kinds={
   people:{plural:'People',singular:'person',icon:'person'},
   studios:{plural:'Studios',singular:'studio',icon:'video'},
@@ -53,12 +37,12 @@ const custom=integers=>[
   ...range(5,i=>({key:'customBoolean'+i,type:'boolean',group:'profile',custom:true}))];
 const external=range(2,i=>({key:'externalId'+i,type:'external',group:'identifiers'}));
 const socials=range(3,i=>({key:'customSocialUrl'+i,type:'url',group:'links'}));
-const name={key:'name',type:'name',group:'basics',required:true};
+const name={key:'name',type:'name',group:'basics'};
 const names={key:'alternativeNames',type:'aliases',group:'basics'};
 const description={key:'description',type:'long',group:'basics'};
-/** Every editable field of each kind, in display order. Types: name, text, short (255), long, date, url, external (36), integer, boolean, person, parent. */
+/** Every field of each kind, in display order. Types: name, aliases, text, short, long, date, url, external, integer, boolean, person, parent. */
 export const schemas={
-  videos:[{key:'title',type:'name',group:'basics',required:true},{key:'alternativeTitles',type:'aliases',group:'basics'},description,{key:'recordedOn',type:'date',group:'basics'},{key:'publishedOn',type:'date',group:'basics'},
+  videos:[{key:'title',type:'name',group:'basics'},{key:'alternativeTitles',type:'aliases',group:'basics'},description,{key:'recordedOn',type:'date',group:'basics'},{key:'publishedOn',type:'date',group:'basics'},
     {key:'sourceUrl',type:'url',group:'source'},...external,...custom(5)],
   people:[name,names,{key:'handle',type:'text',group:'basics'},description,{key:'birthDate',type:'date',group:'basics'},
     {key:'genderId',type:'integer',group:'basics'},{key:'countryId',type:'integer',group:'basics'},{key:'orientationId',type:'integer',group:'basics'},
@@ -70,7 +54,6 @@ export const schemas={
   tags:[name,description],
   categories:[name,{key:'parentId',type:'parent',group:'basics'},description,...external]
 };
-export const groups={basics:'Basics',source:'Source',links:'Links',profile:'Profile fields',identifiers:'Identifiers'};
 
 const defaults={alternativeNames:'Alternative names',alternativeTitles:'Alternative titles',title:'Title',name:'Name',description:'Description',recordedOn:'Recorded on',publishedOn:'Published on',sourceId:'Source',sourceUrl:'Source page',
   handle:'Handle',birthDate:'Born',genderId:'Gender',countryId:'Country',orientationId:'Orientation',websiteUrl:'Website',ownerPersonId:'Owner',parentId:'Main category'};
@@ -91,17 +74,6 @@ export function roleLabel(profile,role){return definition(profile).labels?.['cre
 export function codeMeaning(profile,kind,key,value){
   const code=codeTable(profile,kind,key)?.[String(value)];
   return code?code.meaning+(code.deprecated?' (deprecated)':''):String(value);
-}
-
-/** Form state for a field value: strings for inputs, '' when unset, booleans as 'true'/'false'. */
-export function toInput(value){return Array.isArray(value)?value.join(' · '): value==null?'':String(value);}
-/** The stored value of a form input, or undefined to leave the field out (which clears it). */
-export function fromInput(def,value){
-  if(def.type==='aliases')return value;
-  if(value==null||value==='')return undefined;
-  if(def.type==='integer')return Number(value);
-  if(def.type==='boolean')return value==='true';
-  return def.type==='long'?value:value.trim()||undefined;
 }
 
 export function duration(ms){

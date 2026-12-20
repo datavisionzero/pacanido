@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 25;
+    public const int SchemaVersion = 27;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -45,10 +45,11 @@ sealed class Database
                 AddColumn("shareRecords", "proofScope", "TEXT");
                 AddColumn("shareRecords", "lastSuccessfulAt", "INTEGER");
                 AddColumn("shareRecords", "appliedLogo", "TEXT");
+                AddColumn("shareRecords", "appliedRevision", "INTEGER");
                 // Earlier versions stored entire batch responses, including unknown extensions.
                 db.Run("""
-                    UPDATE shareRecords SET base=json_remove(base,'$.readProof'),published=json_remove(published,'$.readProof')
-                    WHERE json_type(base,'$.readProof') IS NOT NULL OR json_type(published,'$.readProof') IS NOT NULL
+                    UPDATE shareRecords SET published=json_remove(published,'$.readProof')
+                    WHERE json_type(published,'$.readProof') IS NOT NULL
                     """);
             }
             AddColumn("folders", "lastSuccessfulScan", "INTEGER");
@@ -74,7 +75,6 @@ sealed class Database
             AddColumn("progress", "actionAt", "INTEGER NOT NULL DEFAULT 0");
             AddColumn("progress", "hidden", "INTEGER NOT NULL DEFAULT 0");
             AddColumn("videos", "data", "TEXT NOT NULL DEFAULT '{}'");
-            AddColumn("libraries", "profileLocked", "INTEGER NOT NULL DEFAULT 0");
             AddColumn("providers", "lastUsed", "INTEGER");
             AddColumn("users", "active", "INTEGER NOT NULL DEFAULT 1");
             AddColumn("providers", "active", "INTEGER NOT NULL DEFAULT 1");
@@ -93,7 +93,6 @@ sealed class Database
             AddColumn("profiles", "updatedAt", "INTEGER");
             AddColumn("profiles", "publisherRevision", "INTEGER");
             AddColumn("videos", "owner", "TEXT");
-            AddColumn("videos", "locked", "INTEGER NOT NULL DEFAULT 0");
             if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0)
             {
                 AddColumn("plugins", "name", "TEXT");
@@ -101,19 +100,40 @@ sealed class Database
             }
             if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sourceRecords'").Count > 0)
                 AddColumn("sourceRecords", "publishedOn", "TEXT");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pluginMatches'").Count > 0)
+            {
+                AddColumn("pluginMatches", "confidence", "TEXT");
+                if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='observationQueue'").Count > 0)
+                    db.Run("DELETE FROM observationQueue WHERE remote IS NULL");
+                // Suggestions are gone. Their files are matched again under the current rules.
+                db.Run("DELETE FROM pluginMatches WHERE state IN ('suggested','dismissed')");
+            }
+            // Metadata is written on the share only. Editing, locks, handovers and the comparison
+            // with the share leave the schema, and none of their data is kept.
+            foreach (var trigger in db.Rows("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync!_%' ESCAPE '!'"))
+                db.Run("DROP TRIGGER [" + trigger["name"] + "]");
+            foreach (var table in new[] { "editorPaths", "editorItems", "editorOperations", "handovers", "shareDecisions", "shareLinkProof", "retries" })
+                db.Run("DROP TABLE IF EXISTS " + table);
+            foreach (var (table, column) in new[] { ("videos", "locked"), ("plugins", "autoApply"), ("libraries", "profileLocked"), ("pluginMatches", "result"), ("shareRecords", "held"), ("shareRecords", "base"), ("shareRecords", "localBase") })
+                if (db.Rows("PRAGMA table_info(" + table + ")").Any(r => (string?)r["name"] == column))
+                    db.Run("ALTER TABLE " + table + " DROP COLUMN " + column);
+            // Schedules count in minutes.
+            if (db.Rows("PRAGMA table_info(sourceSync)").Any(r => (string?)r["name"] == "intervalHours"))
+                db.Run("ALTER TABLE sourceSync RENAME COLUMN intervalHours TO intervalMinutes; UPDATE sourceSync SET intervalMinutes=intervalMinutes*60");
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='shareRecords'").Count != 0)
+                db.Run("UPDATE shareRecords SET state='incoming',version=version+1 WHERE state NOT IN ('current','incoming','dependency','blocked','ambiguous','missing','archived')");
         }
         db.Run("PRAGMA user_version=" + SchemaVersion);
         db.Run("""
             CREATE TABLE IF NOT EXISTS installation(id TEXT PRIMARY KEY);
             INSERT INTO installation SELECT $id WHERE NOT EXISTS (SELECT 1 FROM installation);
             CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                sha256 INTEGER NOT NULL DEFAULT 0, profile TEXT,profileLocked INTEGER NOT NULL DEFAULT 0,scanInterval INTEGER NOT NULL DEFAULT 3600,previewEnabled INTEGER NOT NULL DEFAULT 1,spritesEnabled INTEGER NOT NULL DEFAULT 0);
+                sha256 INTEGER NOT NULL DEFAULT 0, profile TEXT,scanInterval INTEGER NOT NULL DEFAULT 3600,previewEnabled INTEGER NOT NULL DEFAULT 1,spritesEnabled INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries,
                 path TEXT NOT NULL, lastScan INTEGER, reachable INTEGER NOT NULL DEFAULT 0,exclusions TEXT NOT NULL DEFAULT '[]',removed INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 0,lastSuccessfulScan INTEGER,activeScan TEXT, UNIQUE(library,path));
             CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,library TEXT NOT NULL REFERENCES libraries,kind TEXT NOT NULL,data TEXT NOT NULL,revision INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS retries(provider TEXT,library TEXT,operation TEXT,key TEXT,payload TEXT NOT NULL,result TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(provider,library,operation,key));
             CREATE TABLE IF NOT EXISTS videos(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries,
-                title TEXT NOT NULL, createdAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,data TEXT NOT NULL DEFAULT '{}',owner TEXT,locked INTEGER NOT NULL DEFAULT 0);
+                title TEXT NOT NULL, createdAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,data TEXT NOT NULL DEFAULT '{}',owner TEXT);
             CREATE TABLE IF NOT EXISTS associations(video TEXT NOT NULL REFERENCES videos ON DELETE CASCADE,record TEXT NOT NULL REFERENCES records ON DELETE CASCADE,role TEXT NOT NULL DEFAULT '',sortOrder INTEGER,PRIMARY KEY(video,record,role));
             CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, folder TEXT NOT NULL REFERENCES folders, rel TEXT NOT NULL,
                 size INTEGER NOT NULL, modified INTEGER NOT NULL, observed INTEGER NOT NULL, seen TEXT,
@@ -121,20 +141,6 @@ sealed class Database
                 sha256 TEXT, video TEXT REFERENCES videos, label TEXT, revision INTEGER NOT NULL DEFAULT 1, missingSince INTEGER,shaError TEXT);
             CREATE UNIQUE INDEX IF NOT EXISTS current_path ON files(folder,rel) WHERE missing=0;
             CREATE INDEX IF NOT EXISTS missing_path ON files(folder,rel,size,modified,missingSince DESC) WHERE missing;
-            CREATE TABLE IF NOT EXISTS editorOperations(
-                id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,
-                payload TEXT NOT NULL, expires INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS editorItems(
-                operation TEXT REFERENCES editorOperations ON DELETE CASCADE, item TEXT, request TEXT NOT NULL,
-                state TEXT NOT NULL, error TEXT, outcome TEXT, digest TEXT, impact TEXT NOT NULL,
-                file TEXT, fileRevision INTEGER, video TEXT, videoRevision INTEGER, due INTEGER,
-                PRIMARY KEY(operation,item));
-            CREATE INDEX IF NOT EXISTS editor_due ON editorItems(due);
-            CREATE INDEX IF NOT EXISTS editor_video ON editorItems(video) WHERE due IS NOT NULL;
-            CREATE TABLE IF NOT EXISTS editorPaths(
-                folder TEXT, rel TEXT, file TEXT, operation TEXT NOT NULL, item TEXT NOT NULL,
-                PRIMARY KEY(folder,rel), FOREIGN KEY(operation,item) REFERENCES editorItems ON DELETE CASCADE);
-            CREATE INDEX IF NOT EXISTS editor_files ON editorPaths(file);
             CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY,count INTEGER NOT NULL,retryAfter INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,paused INTEGER NOT NULL,concurrency INTEGER NOT NULL);
@@ -170,7 +176,7 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
             CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
-                autoApply INTEGER NOT NULL DEFAULT 1,settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT,
+                settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT,
                 -- Remote lookup asks again for files without a match after this many days; 0 never does.
                 recheckDays INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS metadataSources(plugin TEXT PRIMARY KEY REFERENCES plugins ON DELETE CASCADE,connection TEXT NOT NULL);
@@ -200,7 +206,7 @@ sealed class Database
             CREATE INDEX IF NOT EXISTS sourceLinkedVideo ON sourceLinks(video);
             CREATE TABLE IF NOT EXISTS sourceSync(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,plugin TEXT NOT NULL REFERENCES metadataSources ON DELETE CASCADE,
-                collection TEXT NOT NULL,images INTEGER NOT NULL,intervalHours INTEGER NOT NULL,state TEXT NOT NULL,
+                collection TEXT NOT NULL,images INTEGER NOT NULL,intervalMinutes INTEGER NOT NULL,state TEXT NOT NULL,
                 revision INTEGER NOT NULL DEFAULT 0,checkpoint TEXT,cursor TEXT,processed INTEGER NOT NULL DEFAULT 0,
                 completedAt INTEGER,due INTEGER,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,recovering INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(library,plugin,collection),FOREIGN KEY(library,plugin) REFERENCES libraryPlugins ON DELETE CASCADE);
@@ -221,10 +227,12 @@ sealed class Database
                 record INTEGER NOT NULL REFERENCES sourceRecords ON DELETE CASCADE,version TEXT NOT NULL,algorithm TEXT NOT NULL,
                 value TEXT NOT NULL,PRIMARY KEY(record,version,algorithm));
             CREATE INDEX IF NOT EXISTS sourceHashLookup ON sourceHashes(value,algorithm,record);
-            CREATE TABLE IF NOT EXISTS handovers(video TEXT PRIMARY KEY REFERENCES videos ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
-                state TEXT NOT NULL,at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pluginMatches(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,
-                state TEXT NOT NULL,video TEXT,result TEXT,error TEXT,at INTEGER NOT NULL,PRIMARY KEY(plugin,file));
+                -- applied, none, failed or outranked. An applied match carries exact or probable.
+                state TEXT NOT NULL,video TEXT,error TEXT,at INTEGER NOT NULL,confidence TEXT,PRIMARY KEY(plugin,file));
+            -- The viewer data of a video waits here for its only file, which a source released, to join its next video.
+            CREATE TABLE IF NOT EXISTS fileFollows(file TEXT PRIMARY KEY REFERENCES files ON DELETE CASCADE,video TEXT NOT NULL REFERENCES videos ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS sourceRequests(address TEXT NOT NULL,day TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(address,day));
             CREATE TABLE IF NOT EXISTS pluginTasks(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,name TEXT NOT NULL,lastRun INTEGER,lastError TEXT,PRIMARY KEY(plugin,name));
             CREATE TABLE IF NOT EXISTS fileHashes(file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,algorithm TEXT NOT NULL,value TEXT,error TEXT,PRIMARY KEY(file,algorithm));
             CREATE TABLE IF NOT EXISTS serverSettings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -237,7 +245,6 @@ sealed class Database
             CREATE INDEX IF NOT EXISTS files_sha256 ON files(sha256,size);
             CREATE INDEX IF NOT EXISTS videos_library ON videos(library);
             CREATE INDEX IF NOT EXISTS videos_owner ON videos(owner);
-            CREATE INDEX IF NOT EXISTS handovers_plugin ON handovers(plugin);
             CREATE INDEX IF NOT EXISTS records_library_kind ON records(library,kind);
             CREATE INDEX IF NOT EXISTS associations_record ON associations(record);
             CREATE INDEX IF NOT EXISTS previews_video ON previews(video);
@@ -263,7 +270,7 @@ sealed class Database
             """, ("id", Guid.NewGuid().ToString()));
         if (legacy) db.Run("REINDEX NOCASE");
         Alternatives.Initialize(db, legacy);
-        Sync.Initialize(db);
+        Sync.Initialize(db, resetMedia: legacy && version < 27);
         // Data steps, keyed on the schema version the database is upgraded from.
         if (legacy && version < 11)
             db.Run("UPDATE sessions SET lastUsed=$now WHERE lastUsed IS NULL; UPDATE changes SET at=$now WHERE at IS NULL", ("now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
@@ -311,6 +318,9 @@ sealed class Database
         db.Open();
         db.CreateCollation("NOCASE", (a, b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase));
         db.CreateFunction<string?, string?>("lower", value => value?.ToLowerInvariant(), isDeterministic: true);
+        // The directory of a file below its library folder, with forward slashes. Empty for a file at the top.
+        db.CreateFunction<string?, string?>("directory", rel => rel == null ? null :
+            rel.Replace('\\', '/') is var path && path.LastIndexOf('/') is >= 0 and var cut ? path[..cut] : "", isDeterministic: true);
         return db;
     }
 }

@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Pacanido.Client;
 
@@ -10,9 +12,52 @@ public sealed class ApiException(int status, string code, string message, string
     public string Code => code;
     public string? FieldPath => fieldPath;
 }
+public enum MatchConfidence { Exact, Probable }
+public sealed record Library(string Id, string Name, string ProfileId, bool HasShare);
+public sealed record Video(string Id, string Title, bool Generated, MatchConfidence? MatchConfidence);
+public sealed record VideoVersion(string Id, string? VersionLabel, long PositionMs, string Directory, bool Generated, MatchConfidence? MatchConfidence);
+public sealed record MediaDirectory(string Name, string Path, int VideoCount, int DirectVideoCount, bool HasSubdirectories);
+public sealed record DirectoryPage(string Path, MediaDirectory[] Items);
+
 public sealed class PacanidoClient(HttpClient http, string? token = null)
 {
-    public const int ApiMajor = 1;
+    public const int ApiMajor = 3;
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter<MatchConfidence>(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
+    static string Media(string library) => "/api/media/libraries/" + Uri.EscapeDataString(library);
+
+    async Task<T> ReadAsync<T>(string path, CancellationToken cancellation) where T : class =>
+        (await RequestAsync(HttpMethod.Get, path, cancellation: cancellation))?.Deserialize<T>(Json)
+        ?? throw new JsonException("Missing response body.");
+
+    public Task<Library[]> LibrariesAsync(CancellationToken cancellation = default) =>
+        ReadAsync<Library[]>("/api/media/libraries", cancellation);
+
+    public Task<DirectoryPage> DirectoriesAsync(string library, string parent = "", CancellationToken cancellation = default) =>
+        ReadAsync<DirectoryPage>(Media(library) + "/directories?parent=" + Uri.EscapeDataString(parent), cancellation);
+
+    public Task<Video[]> VideosAsync(string library, string? search = null, string? directory = null,
+        bool includeSubdirectories = false, int offset = 0, int limit = 100, CancellationToken cancellation = default)
+    {
+        var query = $"?offset={offset}&limit={limit}";
+        if (search != null) query += "&search=" + Uri.EscapeDataString(search);
+        if (directory != null) query += "&directory=" + Uri.EscapeDataString(directory);
+        if (includeSubdirectories) query += "&includeSubdirectories=true";
+        return ReadAsync<Video[]>(Media(library) + "/videos" + query, cancellation);
+    }
+
+    public Task<Video> VideoAsync(string library, string video, CancellationToken cancellation = default) =>
+        ReadAsync<Video>(Media(library) + "/videos/" + Uri.EscapeDataString(video), cancellation);
+
+    public Task<VideoVersion[]> VersionsAsync(string library, string video, CancellationToken cancellation = default) =>
+        ReadAsync<VideoVersion[]>(Media(library) + "/videos/" + Uri.EscapeDataString(video) + "/versions", cancellation);
+
+    public Task<Video> ProviderVideoAsync(string library, string video, CancellationToken cancellation = default) =>
+        ReadAsync<Video>("/api/provider/libraries/" + Uri.EscapeDataString(library) + "/videos/" + Uri.EscapeDataString(video), cancellation);
+
     string? credential = token;
     public async Task<JsonNode?> RequestAsync(HttpMethod method, string path, object? body = null, CancellationToken cancellation = default)
     {

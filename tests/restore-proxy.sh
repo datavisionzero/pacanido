@@ -27,6 +27,8 @@ PACANIDO_RESTORE_FIXTURE=$work/state.json
 export PACANIDO_BASE_URL PACANIDO_TEST_PASSWORD PACANIDO_RESTORE_FIXTURE
 wait_ready "$server" "$PACANIDO_BASE_URL/api/discovery"
 printf '%s\n' "$PACANIDO_TEST_PASSWORD" | docker exec -i "$server" dotnet Pacanido.dll create-admin operator
+sh tests/media-fixture.sh "$server"
+start_sample_source "$server"
 python3 tests/playback.py
 docker stop "$server" >/dev/null
 docker run --rm --user root --entrypoint tar -v "$volume:/source:ro" "$image" -C /source -cf - . > "$work/backup.tar"
