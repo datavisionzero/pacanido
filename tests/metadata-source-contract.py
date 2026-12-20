@@ -76,6 +76,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def fixture_hashes(info):
+    # A sync-only service need not declare lookup algorithms. Keep the full fixture in that case.
+    algorithms = info.get("hashAlgorithms") or fixture["hashes"]
+    return {k: v for k, v in fixture["hashes"].items() if k in algorithms}
+
+
+for algorithm in ("oshash", "sha256"):
+    assert fixture_hashes({"hashAlgorithms": [algorithm]}) == {algorithm: fixture["hashes"][algorithm]}
+assert fixture_hashes({}) == fixture["hashes"]
+
+
 def conform(url, key):
     parsed = urlsplit(url)
     assert parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))
@@ -109,8 +120,8 @@ def conform(url, key):
     features = info["capabilities"]
     if key:
         call("capabilities", credential=None, expected=(401, 403))
+    hashes = fixture_hashes(info)
     if "hashLookup" in features:
-        hashes = {k: v for k, v in fixture["hashes"].items() if k in info["hashAlgorithms"]}
         known = {"hashes": hashes}
         missing = {"hashes": {k: "0" * len(v) for k, v in hashes.items()}}
         match = call("lookup", "Match", known)
@@ -204,7 +215,7 @@ def conform(url, key):
             if collection == "hashIndex":
                 index = records["signal"]
                 validator_for("HashIndexRecord").validate(index)
-                assert index["versions"][0]["hashes"] == fixture["hashes"]
+                assert index["versions"][0]["hashes"] == hashes
                 assert index["versions"][0].get("confidence", "exact") in ("exact", "probable")
                 assert not records.get("relay", {}).get("versions")
                 if "videoFetch" in features:
@@ -216,9 +227,9 @@ def conform(url, key):
                     assert doc["video"]["id"] == index["id"]
                     assert {v["id"]: v["hashes"] for v in doc["versions"]} == {v["id"]: v["hashes"] for v in index["versions"]}
                     call("video", data={"id": "unknown-fixture-id"}, expected=(404,))
-                    call("video", data=dict(fetch, hashes=fixture["hashes"]), expected=(400,))
+                    call("video", data=dict(fetch, hashes=hashes), expected=(400,))
             elif collection == "videos":
-                assert records["signal"]["versions"][0]["hashes"] == fixture["hashes"]
+                assert records["signal"]["versions"][0]["hashes"] == hashes
                 assert records["relay"]["video"] == fixture["videoWithoutVersion"] and records["relay"]["versions"] == []
             else:
                 assert set(records) == {item["id"] for item in fixture[collection]}
