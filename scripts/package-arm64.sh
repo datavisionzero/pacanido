@@ -2,7 +2,7 @@
 # Export the release target locally and smoke-test it. Keep the host's default builder and image tag intact.
 set -eu
 output=${PACANIDO_RELEASE_DIRECTORY:-dist/pilot}
-image=${PACANIDO_IMAGE:-pacanido:0.5.0}
+image=${PACANIDO_IMAGE:-pacanido:0.5.1}
 mkdir -p "$output"
 smoke=pacanido-arm64-smoke:$$
 qemu=$(mktemp -d)

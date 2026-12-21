@@ -2,7 +2,7 @@
 # Isolated file-browser and cleanup UI acceptance. Never mount a live media library.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.5.0}
+image=${1:-pacanido:0.5.1}
 work=$(mktemp -d)
 server=
 cleanup() {

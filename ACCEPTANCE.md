@@ -1,6 +1,6 @@
 # Release acceptance
 
-## 0.5.0
+## 0.5.1
 
 Use a fresh server data volume, the committed samples and the actual image under test. Run the server checks from the repository root with .NET 10, FFmpeg, FFprobe, Docker, Python 3, `jsonschema` and `openapi-spec-validator` available.
 
@@ -38,6 +38,13 @@ The [binding tests](tests/Pacanido.Tests/MetashareTests.cs) and [observation tes
 
 ## Two-product verification
 
-The Metashare-first server has been tested with Metashare 0.1.0-rc.3 and `a4554e6` in Remote lookup mode. Follow the [integration guide](tests/joint/README.md). Record the server revision, Metashare image and matching mode with each result. A test source can verify scheduling, promotion and withdrawal on the server. It cannot certify a Metashare build that lacks the index endpoints.
+The [two-product test](tests/joint/README.md) passed on the 0.5.1 build from `fcf3d92` with the server version updated. Both runs verified two matches, opt-in observations, the web player and a correction on a disposable share.
+
+| Metashare image | Contribution API | Matching mode |
+| --- | --- | --- |
+| `metashare:0.1.0-rc.3` | draft 3 | Remote lookup |
+| Local 0.1.0-rc.4 build from [`0205326`](https://github.com/datavisionzero/pacanido-metashare/commit/020532689a83dcdeb8bb1e1cfe3d3c061c365ada) | draft 4 | Local hash index |
+
+The rc.4 run advanced the next index update to 20 seconds in the disposable server database. Withdrawal restored the placeholder with its favorite and rating. The [earlier run on server `61fe62a`](https://github.com/datavisionzero/pacanido-metashare/blob/020532689a83dcdeb8bb1e1cfe3d3c061c365ada/docs/verification/Metashare-First.md#transition-from-draft-3-to-draft-4) used both full 15-minute intervals.
 
 For releases, also check the Test and Package release workflows for the chosen revision, both image architectures, the developer kit and checksums. Earlier [release reports](https://github.com/datavisionzero/pacanido/releases) and the [0.4.4 acceptance record](https://github.com/datavisionzero/pacanido/blob/9584cf3/ACCEPTANCE.md) document previous interfaces.

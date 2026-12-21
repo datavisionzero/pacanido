@@ -2,7 +2,7 @@
 
 A self-hosted video catalog and Direct Play server with a .NET 10 server, SQLite storage, a React administration console and a browser player. See the [product vision](VISION.md) and [API changes](#updates-and-compatibility).
 
-**Metadata is edited on Metashare.** The server creates playable placeholders from file names and matches files by hash against a share or another [metadata source](#metadata-sources). The console shows the results. See the Metashare-first plan (`metashare-first-plan.md` in the Editor repository), [server tasks](metashare-first-server.md), [share setup](docs/metashare.md) and [0.5.0 changes](docs/releases/v0.5.0.md).
+**Metadata is edited on Metashare.** The server creates playable placeholders from file names and matches files by hash against a share or another [metadata source](#metadata-sources). The console shows the results. See the Metashare-first plan (`metashare-first-plan.md` in the Editor repository), [server tasks](metashare-first-server.md), [share setup](docs/metashare.md) and [0.5.1 changes](docs/releases/v0.5.1.md).
 
 **Using a metadata service?** [Connect a source](#metadata-sources) to match files by hash, keep a local reference catalog or work offline.
 
@@ -18,7 +18,7 @@ docker run -d --name pacanido-test -p 127.0.0.1:8080:8080 \
   -v pacanido-test-data:/data -v "$PWD/samples/library:/media:ro" pacanido:metashare-first
 ```
 
-The [published release](https://github.com/datavisionzero/pacanido/releases/tag/v0.5.0) includes the developer kit and offline image archives.
+The [published release](https://github.com/datavisionzero/pacanido/releases/tag/v0.5.1) includes the developer kit and offline image archives.
 
 On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack and change the media folder line to the folder with your videos. [Install Pacanido on a NAS](docs/nas.md) has step-by-step guides for Synology, QNAP, UGREEN, TrueNAS, Portainer and Unraid, and describes the image tags.
 
@@ -38,7 +38,7 @@ The server writes only to its data folder (`/data`) and reads the media folder (
 
 By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
 
-If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.5.0 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.5.1 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
 
 ### Connect Android TV over HTTP on your LAN
 
@@ -101,7 +101,7 @@ Select **Catalog** in the administration console, then **All files**. Search pat
 
 ## Updates and compatibility
 
-Version 0.5.0 includes breaking changes. See the [release notes](docs/releases/v0.5.0.md) before upgrading. Keep a complete backup of the stopped data volume. A fresh installation is the simplest way to try the new server.
+Upgrade to [0.5.1](docs/releases/v0.5.1.md) before moving a bound share to Metashare 0.1.0-rc.4. The database schema is unchanged from 0.5.0. If you run an earlier version, review the [breaking changes in 0.5.0](docs/releases/v0.5.0.md) before upgrading. Keep a complete backup of the stopped data volume. A fresh installation is the simplest way to try the new server.
 
 - **Data.** Schema 27 discards the old editing queues, decisions, locks and pending operations. The server takes a database copy before changing a previous installation. Restore a complete backup to go back.
 - **Media and provider APIs.** Use the [version 3.0.0 contract](contracts/openapi-v1.json) and start a fresh snapshot. The [sidecar schema](contracts/sidecar-v1.schema.json) remains at version 1. The Editor connects directly to Metashare.
@@ -197,7 +197,7 @@ A library takes its metadata from one share or from none. Connect the share as a
 
 Binding installs the profile the share publishes and turns on file matching against the share. From then on the published records replace local metadata, and the server follows every later change, also while no other application runs. [Use a Metashare share](docs/metashare.md) describes the key, the binding, placeholders, rechecks, match observations and the share's daily request allowance.
 
-With a share that advertises the hash index and video fetch, the server matches locally and checks for newly published versions every 15 minutes by default. Published corrections arrive through the Contribution API. Update the server before moving a bound share to draft 4. Server 0.5.0 accepts draft 3 and stable 1.x versions only.
+With a share that advertises the hash index and video fetch, the server matches locally and checks for newly published versions every 15 minutes by default. Published corrections arrive through the Contribution API. Server 0.5.0 accepts draft 3 and stable 1.x versions only. Upgrade the server to 0.5.1 or later before moving a bound share to draft 4.
 
 Metashare 0.1.0-rc.3 offers Remote lookup. Choose **Check unmatched files again** to find versions added after the initial scan or configure a periodic recheck.
 
@@ -259,7 +259,7 @@ On an x86-64 Linux host with Docker, .NET 10, FFmpeg (including FFprobe), Python
 
 Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
 
-Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.5.0 ghcr.io/datavisionzero/pacanido:0.5.0` so that Compose starts it with `docker compose up -d` instead of downloading it.
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.5.1 ghcr.io/datavisionzero/pacanido:0.5.1` so that Compose starts it with `docker compose up -d` instead of downloading it.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The full acceptance suite runs on Linux x86-64. ARM64 packaging checks the .NET runtime, FFprobe and first administrator creation.
 

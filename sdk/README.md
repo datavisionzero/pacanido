@@ -1,6 +1,6 @@
 # Clients for server API 3.0.0
 
-For server 0.5.0, use the SDK sources in the developer kit or this checkout for the [new HTTP contract](../contracts/README.md). Previously published clients target an earlier contract. The [sidecar schema](../contracts/sidecar-v1.schema.json) stays at version 1.
+For server 0.5.1, use the SDK sources in the developer kit or this checkout for the [new HTTP contract](../contracts/README.md). Previously published clients target an earlier contract. The [sidecar schema](../contracts/sidecar-v1.schema.json) stays at version 1.
 
 | SDK | Source package | Example runtime |
 | --- | --- | --- |
