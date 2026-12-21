@@ -30,6 +30,12 @@ The last command runs catalog, file, browser and SDK tests with normal scan timi
 | Retention | A video without a file stays out of playback lists. The admin preview and a matching confirmation are required for cleanup. A stale preview cannot remove a returning video. |
 | SDKs | Swift, Kotlin, TypeScript and .NET can inspect a matched file, navigate a library, start playback and report progress. |
 
+## Contribution API compatibility
+
+On a draft 3 or draft 4 share, verify that a binding can install the published profile and obtain records with read proofs. Change the profile and a title on the share. The library must pick up both changes and keep the playback ID. A comparison of an unchanged record should require no new document. Test automatic match observations separately with Read and Confirm. Repeat the version checks for stable 1.x and reject unreviewed drafts before sending observations.
+
+The [binding tests](tests/Pacanido.Tests/MetashareTests.cs) and [observation tests](tests/Pacanido.Tests/ObservationTests.cs) cover each accepted version and check refusal of draft 5. The [Metadata Source integration](tests/metadata-sources.py) exercises draft 4. Draft 4 removes the Editor's library comparison operation. The server does not call it.
+
 ## Two-product verification
 
 The Metashare-first server has been tested with Metashare 0.1.0-rc.3 and `a4554e6` in Remote lookup mode. Follow the [integration guide](tests/joint/README.md). Record the server revision, Metashare image and matching mode with each result. A test source can verify scheduling, promotion and withdrawal on the server. It cannot certify a Metashare build that lacks the index endpoints.

@@ -6,7 +6,7 @@ Write titles, people, studios, covers and file assignments on your Metashare sha
 
 ## What you need
 
-- A share that reports Contribution API 1.0.0-draft.3, 1.0.0 or a later 1.x release. The server refuses an older share with `read_unavailable`.
+- A share that reports Contribution API `1.0.0-draft.3`, `1.0.0-draft.4` or a stable 1.x release. Other drafts and major versions return `read_unavailable`. If you run pacanido 0.5.0, update the server to a build that supports draft 4 before upgrading a share from draft 3.
 - The share's API address, for example `https://share.example/api/`. The address must end in `/api/` and use HTTPS. Plain HTTP is accepted only on loopback.
 - A member key with **Read**. Create it in your Metashare account and use it for this server only. To send match observations, the key needs **Confirm** as well. It needs no other permission.
 
@@ -76,7 +76,7 @@ Both cost one request per batch of files, see [the request allowance](#the-reque
 
 With the index, each completed update is also compared with the matches already applied. A file whose hash the share has moved to another video moves with it, and a file whose hash the share has withdrawn returns to its placeholder. A report on the share that removes a wrong hash therefore corrects every bound server without any action there.
 
-A library that was bound while the share offered only lookup keeps Remote lookup. To change it later, choose **Verify and refresh** on the connection, select **Local hash index** under **File matching** for the library and sync the **Hash index** collection with a schedule. The [unattended check](../tests/joint/README.md) uses a test service that implements both APIs. The disposable runs with Metashare 0.1.0-rc.3 and `a4554e6` cover Remote lookup.
+A library that was bound while the share offered only lookup keeps Remote lookup. To change it later, choose **Verify and refresh** on the connection, select **Local hash index** under **File matching** for the library and sync the **Hash index** collection with a schedule. The [joint checks](../tests/joint/README.md) cover Remote lookup on Metashare 0.1.0-rc.3 and automatic synchronization on a share that advertises the index and video fetch. A draft 4 share still uses the same profile export, batch reads, read proofs and observation requests as draft 3.
 
 ## Match observations
 
