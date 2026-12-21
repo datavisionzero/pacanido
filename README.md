@@ -193,11 +193,13 @@ Keep the database and assets together in a protected backup. The database includ
 
 ### Bind a library to a Metashare share
 
-A library takes its metadata from one share or from none. Connect the share as an API source with a member key that has **Read**. Then open **Libraries → your library → Settings → Metashare**, select the connection, preview the binding and confirm it. The share must report Contribution API 1.0.0-draft.3, 1.0.0 or a later 1.x release.
+A library takes its metadata from one share or from none. Connect the share as an API source with a member key that has **Read**. Then open **Libraries → your library → Settings → Metashare**, select the connection, preview the binding and confirm it. The share must report Contribution API `1.0.0-draft.3`, `1.0.0-draft.4` or a stable 1.x release.
 
 Binding installs the profile the share publishes and turns on file matching against the share. From then on the published records replace local metadata, and the server follows every later change, also while no other application runs. [Use a Metashare share](docs/metashare.md) describes the key, the binding, placeholders, rechecks, match observations and the share's daily request allowance.
 
-Metashare 0.1.0-rc.3 and development revision `a4554e6` do not expose the hash index. With these versions the server uses Remote lookup, which asks once for each file. A file that is published after that is found when you choose **Check unmatched files again**, or with the weekly or monthly recheck.
+With a share that advertises the hash index and video fetch, the server matches locally and checks for newly published versions every 15 minutes by default. Published corrections arrive through the Contribution API. Update the server before moving a bound share to draft 4. Server 0.5.0 accepts draft 3 and stable 1.x versions only.
+
+Metashare 0.1.0-rc.3 offers Remote lookup. Choose **Check unmatched files again** to find versions added after the initial scan or configure a periodic recheck.
 
 ### Automatic match observations for Metashare
 

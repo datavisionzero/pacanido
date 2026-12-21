@@ -81,11 +81,11 @@ static partial class Metashare
 
     static readonly string[] KnownTypes = ["video", "person", "studio", "category", "genre", "tag", "source"];
 
-    // Contract 1.0.0-draft.3 is the 1.0.0 candidate. From 1.0.0 on, a later 1.x only adds.
-    // Earlier drafts predate this contract and need an update of the share.
+    // Draft 4 removes the Editor's library comparison. The server uses the same operations in both drafts.
+    // Review each new draft before accepting it. Stable 1.x releases are additive.
     internal static bool SupportedContract(string? version)
     {
-        if (version == "1.0.0-draft.3") return true;
+        if (version is "1.0.0-draft.3" or "1.0.0-draft.4") return true;
         var parts = version?.Split('.');
         return parts is ["1", var minor, var patch] && Number(minor) && Number(patch);
         static bool Number(string s) => s.Length is > 0 and <= 9 && s.All(char.IsAsciiDigit) && (s == "0" || s[0] != '0');

@@ -27,7 +27,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     readonly Dictionary<string, string> merges = [];
     string apiKey = "server-key";
     bool hideSurvivor, additions;
-    string contract = "1.0.0-draft.3";
+    string contract = "1.0.0-draft.4";
     bool proofSupport, rejectProof, logoSupport, artworkSupport, aliases;
     JsonObject? comparison;
     string? logo;
@@ -368,10 +368,12 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
 
     [Theory]
     [InlineData("1.0.0-draft.3", true)]
+    [InlineData("1.0.0-draft.4", true)]
     [InlineData("1.0.0", true)]
     [InlineData("1.4.2", true)]
     [InlineData("1.10.20", true)]
     [InlineData("1.0.0-draft.2", false)]
+    [InlineData("1.0.0-draft.5", false)]
     [InlineData("1.0.0-draft.1", false)]
     [InlineData("1.1.0-draft.1", false)]
     [InlineData("2.0.0", false)]
@@ -388,9 +390,11 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
 
     [Theory]
     [InlineData("1.0.0-draft.3", null)]
+    [InlineData("1.0.0-draft.4", null)]
     [InlineData("1.0.0", null)]
     [InlineData("1.4.2", null)]
     [InlineData("1.0.0-draft.2", "read_unavailable")]
+    [InlineData("1.0.0-draft.5", "read_unavailable")]
     [InlineData("2.0.0", "read_unavailable")]
     [InlineData("1.x", "read_unavailable")]
     public async Task ShareMustReportASupportedContract(string version, string? error)

@@ -15,7 +15,7 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
     string member = Guid.NewGuid().ToString();
     readonly string share = Guid.NewGuid().ToString();
     string mode = "", status = "counted", version = Version;
-    string contract = "1.0.0-draft.3";
+    string contract = "1.0.0-draft.4";
     string[] permissions = ["read", "confirm"];
     readonly List<string> operations = [];
     int probes, lookups, batches;
@@ -406,14 +406,19 @@ public class ObservationTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal(0, (int)(await Settings())["pending"]!);
     }
 
-    [Fact]
-    public async Task DiscoveryMustAllowTheContractAndBothPermissionsBeforeSending()
+    [Theory]
+    [InlineData("1.0.0-draft.3")]
+    [InlineData("1.0.0-draft.4")]
+    [InlineData("1.2.0")]
+    public async Task DiscoveryMustAllowTheContractAndBothPermissionsBeforeSending(string supported)
     {
         await using var fixture = await Start();
         Add("one");
         contract = "1.0.0-draft.2";
         Assert.Equal("unsupported", (string?)(await Settings(true))["permission"]);
-        contract = "1.2.0";
+        contract = "1.0.0-draft.5";
+        Assert.Equal("unsupported", (string?)(await Settings(true))["permission"]);
+        contract = supported;
         permissions = ["read"];
         Assert.Equal("denied", (string?)(await Settings(true))["permission"]);
         permissions = ["confirm"];
