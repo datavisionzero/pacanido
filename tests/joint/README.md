@@ -21,7 +21,7 @@ The [test client](../share-run.py) checks the following sequence.
 
 ## Timed index and withdrawal check
 
-Metashare 0.1.0-rc.3 and revision `a4554e6` offer Remote lookup. Use the local test service to verify the **server** side of the index contract independently of a Metashare release. This test needs .NET 10, Python 3, FFmpeg and FFprobe.
+Metashare 0.1.0-rc.3 offers Remote lookup. Metashare 0.1.0-rc.4 offers the local index and selective fetch. Use the local test service to verify the **server** side of the index contract independently of a Metashare release. This test needs .NET 10, Python 3, FFmpeg and FFprobe.
 
 ```sh
 dotnet build src/Pacanido
@@ -30,4 +30,4 @@ python3 -u tests/metadata-sources.py --scheduled
 
 Allow a little over 30 minutes. The test starts the actual server, binds a library and waits for two 15-minute jobs. A publication makes one placeholder a probable match. Withdrawal of that hash restores a placeholder with the viewer's favorite and rating. The test checks the outgoing observations and fails on a remote hash lookup. The normal `python3 tests/metadata-sources.py` run advances the test database's due dates and also exercises confidence promotion, journal entries, restart, unavailable records and reassignment to another video and version.
 
-When a Metashare image exposes `sync` with `hashIndex` and `videoFetch`, run `tests/share-run.sh` with that image. The runner selects the index automatically and allows 15 minutes plus processing time for each of the two publications.
+To verify both 15-minute intervals against a real share, run `sh tests/share-run.sh pacanido:metashare-first metashare:0.1.0-rc.4` or use another local image with `hashIndex` and `videoFetch`. The runner selects the index automatically and allows 15 minutes plus processing time for each of the two publications.

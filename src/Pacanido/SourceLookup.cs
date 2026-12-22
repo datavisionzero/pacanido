@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Pacanido.Plugins;
 
 sealed class SourceBusy(TimeSpan? delay, bool quota = false) : Exception("The source is temporarily unavailable.")
 {
@@ -22,7 +21,7 @@ sealed partial record MetadataSource
     internal sealed record LookupFile(string Id, string? ProfileId, string? VideoId, IReadOnlyDictionary<string, string> Hashes);
     internal sealed record Answer(MatchResult? Match = null, string? Error = null, bool Retry = false);
 
-    public sealed class Matcher(MetadataSource source, PluginHost host, string id, string? pinnedKey = null) : IMetadataMatcher
+    public sealed class Matcher(MetadataSource source, SourceRegistry host, string id, string? pinnedKey = null)
     {
         // Only the matching worker mutates these. A slow source never sleeps the shared worker.
         readonly Dictionary<string, int> attempts = [];
@@ -37,21 +36,9 @@ sealed partial record MetadataSource
 
         string? Credential()
         {
-            var key = pinnedKey ?? Key(host, id);
+            var key = pinnedKey ?? host.Key(id);
             if (source.Capabilities.Authentication == "bearer") CheckKey(key);
             return key;
-        }
-
-        public Task<MatchResult?> MatchAsync(MatchRequest request, CancellationToken cancel)
-        {
-            using var db = host.Store.Open();
-            var row = db.Rows("SELECT matchMode,matchGeneration FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE p.enabled AND plugin=$plugin AND library=$lib",
-                ("plugin", id), ("lib", request.LibraryId)).FirstOrDefault();
-            if (row?["matchMode"] is not ("remote" or "index" or "offline")) return Task.FromResult<MatchResult?>(null);
-            if (row["matchMode"] is "index" or "offline")
-                return source.Local(host, new(request.LibraryId, id, (string)row["matchMode"]!, (string)row["matchGeneration"]!),
-                    new(request.File.Id, request.ProfileId, request.VideoId, request.File.Hashes), cancel);
-            return Single(Hashes(request.File.Hashes), request.ProfileId, cancel);
         }
 
         async Task<MatchResult?> Single(Dictionary<string, string> hashes, string? profile, CancellationToken cancel)
@@ -129,7 +116,7 @@ sealed partial record MetadataSource
                 foreach (var item in items) answers[item.id] = new(Error: e.Message);
             }
 
-            // Completed items are recorded by PluginRunner. Only unfinished items re-enter its queue.
+            // Completed items are recorded by MatchingWorker. Only unfinished items re-enter its queue.
             var backoff = 0;
             foreach (var item in items)
             {

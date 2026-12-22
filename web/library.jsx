@@ -5,7 +5,7 @@ import React,{useState} from 'react';
 
 export const librarySections={overview:'Overview',folders:'Folders & scan',metadata:'Metadata',access:'Access',general:'Settings'};
 // Tabs that were merged into others keep working as addresses.
-export const libraryRedirects={plugins:'metadata',scan:'folders'};
+export const libraryRedirects={scan:'folders'};
 const plural=(n,one,many)=>n+' '+(n===1?one:many);
 
 export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
@@ -15,7 +15,7 @@ export function Setup({api,create,profiles=[],mediaRoot='/media'}) {
     {step===1?<form onSubmit={e=>{e.preventDefault();setStep(2);}}>
       <label>Library name<input autoFocus required value={name} onChange={e=>setName(e.target.value)}/></label>
       {profiles.length>1&&<label>Profile<select value={profile} onChange={e=>setProfile(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <small>The metadata standard of the library. The standard profile suits most libraries; plugins can bring their own.</small></label>}
+        <small>The metadata standard of the library. The standard profile suits most libraries. A Metashare connection can supply a custom profile.</small></label>}
       <Button primary icon="next" label="Next"/>
     </form>:<div className="folder-step">
       <h3>Media folder for {name}</h3>

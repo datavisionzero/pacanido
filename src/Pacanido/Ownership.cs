@@ -9,8 +9,8 @@ static class Ownership
 {
     /// <summary>The JSON owner of a video as SQL, for the provider ID in <paramref name="provider"/>.</summary>
     public static string OwnerJson(string provider) => $"""
-        (SELECT CASE WHEN pl.id IS NOT NULL THEN json_object('kind','plugin','id',pl.id,'name',coalesce(pl.name,pl.id))
-         ELSE json_object('kind','key','id',pr.id,'name',pr.name) END FROM providers pr LEFT JOIN plugins pl ON pl.provider=pr.id WHERE pr.id={provider})
+        (SELECT CASE WHEN pl.id IS NOT NULL THEN json_object('kind','source','id',pl.id,'name',coalesce(pl.name,pl.id))
+         ELSE json_object('kind','key','id',pr.id,'name',pr.name) END FROM providers pr LEFT JOIN catalogSources pl ON pl.provider=pr.id WHERE pr.id={provider})
         """;
 
     /// <summary>The owner of a video for API responses, or null.</summary>

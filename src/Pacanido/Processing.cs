@@ -42,7 +42,7 @@ static class Processing
         catch (SqliteException) { }
     }
     // Reconciles one file inside the caller's transaction, in the same commit that stores its digest. Otherwise
-    // plugin matching could give the moved file a new video before the next Reconcile pass.
+    // source matching could give the moved file a new video before the next Reconcile pass.
     public static void ReconcileFile(SqliteConnection db, string file)
     {
         foreach (var pair in db.Rows(Pairs + " AND f.id=$file", ("file", file)))

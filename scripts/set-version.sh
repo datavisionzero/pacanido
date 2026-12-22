@@ -1,8 +1,7 @@
 #!/bin/sh
 # Replace the server release version in the files that carry it: project file, Compose files,
 # release scripts, test harness image tags, the Kotlin device workflow and documentation.
-# The running server reads its version from the project file. Plugin manifests and the plugin
-# catalog, SDK and package versions, unit test data, past release notes and ACCEPTANCE.md are left alone.
+# The running server reads its version from the project file. SDK and package versions, unit test data, past release notes and ACCEPTANCE.md are left alone.
 # Usage: sh scripts/set-version.sh 0.1.0-rc.11
 set -eu
 new=${1:?Usage: sh scripts/set-version.sh NEW_VERSION}
@@ -33,4 +32,4 @@ while IFS= read -r file; do
         }' "$file" > "$tmp"
     cmp -s "$tmp" "$file" || cat "$tmp" > "$file"
 done
-echo "Version $old -> $new. Review the diff, in particular ACCEPTANCE.md, the SDK compatibility table, PLUGINS.md and plugins/." >&2
+echo "Version $old -> $new. Review the diff, in particular ACCEPTANCE.md and the SDK compatibility table." >&2

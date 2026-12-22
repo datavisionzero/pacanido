@@ -1,7 +1,5 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
-using Pacanido.Plugins;
 using Xunit;
 
 public class ScannerFixTests
@@ -56,7 +54,7 @@ public class ScannerFixTests
     }
 
     [Fact]
-    public void AReplacementCannotInheritAPluginHash()
+    public void AReplacementCannotInheritASourceMatch()
     {
         using var test = new TestStore();
         using var db = test.Open();
@@ -65,49 +63,13 @@ public class ScannerFixTests
             INSERT INTO folders(id,library,path,reachable) VALUES('d','lib',$path,1);
             INSERT INTO files(id,folder,rel,size,modified,observed,hashError)
                 VALUES('old','d','clip.mp4',100,1,1,'file_too_small');
-            INSERT INTO fileHashes(file,algorithm,value) VALUES('old','example','original')
             """, ("path", test.Directory));
+        FileNames.Enable(db, "lib");
+        db.Run("INSERT INTO sourceMatches(sourceId,file,state,at) VALUES($id,'old','failed',1)", ("id", FileNames.Id));
         File.WriteAllBytes(Path.Combine(test.Directory, "clip.mp4"), new byte[200]);
         Assert.True(Scanner.Discover(db, "d", test.Directory, [], 0, default));
-        Assert.Empty(db.Rows("SELECT 1 FROM files f JOIN fileHashes h ON h.file=f.id WHERE NOT f.missing"));
+        Assert.Empty(db.Rows("SELECT 1 FROM files f JOIN sourceMatches m ON m.file=f.id WHERE NOT f.missing"));
         Assert.NotEqual("old", db.Rows("SELECT id FROM files WHERE NOT missing").Single()["id"]);
-    }
-
-    sealed class TestHash(Action onRead) : IHashAlgorithm
-    {
-        public string Name => "example";
-        public Task<string> ComputeAsync(Stream content, MediaFileInfo file, CancellationToken cancel)
-        {
-            onRead();
-            return Task.FromResult("digest");
-        }
-    }
-
-    [Fact]
-    public async Task PluginHashIsDiscardedIfTheFileChangesDuringComputation()
-    {
-        using var test = new TestStore();
-        using var db = test.Open();
-        var host = new PluginHost(test.Store, NullLoggerFactory.Instance, new Clients());
-        var plugin = new LoadedPlugin(new PluginManifest("org.example.hash", "Test", "1.0.0", "Test.dll", 1), "");
-        plugin.ProviderId = PluginHost.Register(db, plugin.Manifest);
-        File.WriteAllBytes(Path.Combine(test.Directory, "clip.mp4"), new byte[100]);
-        db.Run("""
-            INSERT INTO libraries(id,name) VALUES('lib','Library');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib',$plugin,1);
-            INSERT INTO folders(id,library,path,reachable) VALUES('d','lib',$path,1);
-            INSERT INTO files(id,folder,rel,size,modified,observed,analysisError,hashError)
-                VALUES('clip','d','clip.mp4',100,1,1,'analysis_failed','file_too_small')
-            """, ("path", test.Directory), ("plugin", plugin.Id));
-        var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
-        plugin.Hashes = [new TestHash(() => db.Run("UPDATE files SET revision=revision+1,modified=2 WHERE id='clip'"))];
-        Assert.True(await runner.HashFiles(plugin, default));
-        Assert.Equal(2L, db.Rows("SELECT revision FROM files").Single()["revision"]);
-        Assert.Empty(db.Rows("SELECT * FROM fileHashes"));
-
-        plugin.Hashes = [new TestHash(() => { })];
-        Assert.True(await runner.HashFiles(plugin, default));
-        Assert.Equal("digest", db.Rows("SELECT value FROM fileHashes").Single()["value"]);
     }
 
     [Fact]

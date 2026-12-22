@@ -155,6 +155,7 @@ def running(env):
 
     try:
         wait(ready)
+        call("/admin/metadata-sources", "GET", expect=401)
         call("/admin/metadata-sources", "POST", {}, 401)
         token = call("/api/login", "POST", {"username": "operator", "password": password})["token"]
         yield call
@@ -167,44 +168,51 @@ def check(directory, endpoint):
     media = directory / "media"
     media.mkdir()
     shutil.copy("samples/library/signal-320.mp4", media)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     with running(env) as call:
         library = call("/admin/libraries", "POST", {"name": "Test", "folders": [str(media)], "sha256": True})["id"]
         call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": "wrong"}, 400)
         call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"], "libraries": [library, "missing"]}, 404)
-        assert len(call("/admin/plugins")["plugins"]) == 1
+        assert len(call("/admin/metadata-sources")["sources"]) == 1
+        for path, method in [("plugins", "GET"), ("plugins/catalog", "GET"), ("plugins/install", "POST"),
+                             ("plugins/upload", "POST"), ("plugins/repositories", "PUT"), ("server/restart", "POST"),
+                             (f"libraries/{library}/plugins", "GET")]:
+            call("/admin/" + path, method, None if method == "GET" else {}, 404)
         ids = [call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "name": name, "apiKey": key,
                "libraries": [library]})["id"] for name, key in keys.items()]
         assert ids[0] != ids[1]
         refresh = f"/admin/metadata-sources/{ids[0]}/refresh"
         call(refresh, "POST", {"apiKey": "bad-key"}, 400)
         assert call(refresh, "POST", {})["verifiedAt"]
-        call(f"/admin/plugins/{ids[0]}", "PATCH", {"settings": {"apiKey": "bad-key"}}, 400)
-        call(f"/admin/plugins/org.pacanido.filenames/libraries/{library}", "PUT", {"enabled": False}, 409)
+        call(f"/admin/metadata-sources/{ids[0]}", "PATCH", {"settings": {"apiKey": "bad-key"}}, 400)
+        call(f"/admin/metadata-sources/org.pacanido.filenames/libraries/{library}", "PUT", {"enabled": False}, 409)
         # Skip the scanner's one-minute settling interval for the already copied fixture.
         with sqlite3.connect(directory / "data" / "pacanido.sqlite") as db:
             wait(lambda: db.execute("SELECT id FROM files").fetchone())
             db.execute("UPDATE files SET observed=observed-60")
-        wait(lambda: any(p["id"] == ids[0] and p["ownedVideos"] == 1 for p in call("/admin/plugins")["plugins"]))
-        assert not call("/admin/plugins")["restartRequired"]
+        wait(lambda: any(p["id"] == ids[0] and p["ownedVideos"] == 1 for p in call("/admin/metadata-sources")["sources"]))
+        assert "restartRequired" not in call("/admin/metadata-sources")
         assert lookups and all(name in keys and path == "/test/v1/lookup" and body == {"hashes": {"oshash": "e1cd9aff5da0dca5"}}
                                for name, path, body in lookups), lookups
 
     with running(env) as call:
-        library_path = f"/admin/libraries/{library}/plugins"
-        assert [p["id"] for p in call(library_path)["plugins"]] == ids + ["org.pacanido.filenames"]
-        assert call(library_path)["plugins"][0]["ownedVideos"] == 1
+        library_path = f"/admin/libraries/{library}/metadata-sources"
+        assert [p["id"] for p in call(library_path)["sources"]] == ids + ["org.pacanido.filenames"]
+        assert call(library_path)["sources"][0]["ownedVideos"] == 1
         # The new first source can replace the old first source. The same file stays playable.
-        call(library_path + "/order", "PUT", {"plugins": ids[::-1]})
-        wait(lambda: call(library_path)["plugins"][0]["ownedVideos"] == 1)
+        for incomplete in [ids[:1], ids[:1] * 2, ids + ["org.pacanido.filenames"]]:
+            call(library_path + "/order", "PUT", {"sources": incomplete}, 400)
+        call(library_path + "/order", "PUT", {"sources": ids[::-1]})
+        wait(lambda: call(library_path)["sources"][0]["ownedVideos"] == 1)
         assert set(k for k, _, _ in lookups) == set(keys)
-        call(library_path + "/order", "PUT", {"plugins": ids})
-        wait(lambda: call(library_path)["plugins"][0]["ownedVideos"] == 1)
+        call(library_path + "/order", "PUT", {"sources": ids})
+        wait(lambda: call(library_path)["sources"][0]["ownedVideos"] == 1)
         call("/admin/metadata-sources/" + ids[0], "DELETE")
         state = call(library_path)
-        assert [p["id"] for p in state["plugins"]] == ids[1:] + ["org.pacanido.filenames"]
+        assert [p["id"] for p in state["sources"]] == ids[1:] + ["org.pacanido.filenames"]
+        # Removing the owner releases earlier outranked results for a new attempt.
+        wait(lambda: call(library_path)["sources"][0]["ownedVideos"] == 1)
         assert call("/admin/status")["libraries"][0]["videoCount"] == 1
 
 
@@ -214,8 +222,7 @@ def check_modules(directory, endpoint):
     for i in range(55):
         with (media / f"private-{i:02}.mp4").open("wb") as file:
             file.truncate(131072)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     with running(env) as call:
         library = call("/admin/libraries", "POST", {"name": "Test", "folders": [str(media)]})["id"]
@@ -224,17 +231,17 @@ def check_modules(directory, endpoint):
             return call("/admin/metadata-sources", "POST", {"endpoint": url, "libraries": [library], **options})["id"]
 
         def status(connection):
-            return next(p for p in call("/admin/plugins")["plugins"] if p["id"] == connection)
+            return next(p for p in call("/admin/metadata-sources")["sources"] if p["id"] == connection)
 
         people = add(endpoint + "/catalog")
-        assert status(people)["capabilities"]["matchers"] == 0
+        assert not status(people)["matches"]
         preview = f"/admin/metadata-sources/{people}/preview"
         call(preview, "POST", {"collection": "people"}, 400)
         assert call(preview, "POST", {"collection": "people", "query": "Demo"})["items"][0]["id"] == "test"
         # Seed the scanner's completed state to exercise deterministic multi-request batches.
         database = directory / "data" / "pacanido.sqlite"
         with sqlite3.connect(database) as db:
-            assert db.execute("SELECT writable FROM providerAccess a JOIN plugins p ON a.provider=p.provider WHERE p.id=?", (people,)).fetchone() == (0,)
+            assert db.execute("SELECT writable FROM providerAccess a JOIN catalogSources p ON a.provider=p.provider WHERE p.id=?", (people,)).fetchone() == (0,)
             wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 55)
             hashes = [f"{i:016x}" for i in range(54)] + ["e1cd9aff5da0dca5"]
             db.executemany("UPDATE files SET oshash=?,analysisError='fixture' WHERE rel=?",
@@ -317,8 +324,7 @@ def check_artwork(directory):
     media = directory / "media"
     media.mkdir()
     shutil.copy("samples/library/signal-320.mp4", media)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Gallery) as service, running(env) as call:
         threading.Thread(target=service.serve_forever, daemon=True).start()
@@ -330,8 +336,8 @@ def check_artwork(directory):
                 wait(lambda: db.execute("SELECT id FROM files").fetchone())
                 db.execute("UPDATE files SET observed=observed-60")
                 db.commit()
-                wait(lambda: db.execute("SELECT state FROM pluginMatches WHERE plugin=?", (source,)).fetchone())
-                assert db.execute("SELECT state,error FROM pluginMatches WHERE plugin=?", (source,)).fetchone() == ("applied", None)
+                wait(lambda: db.execute("SELECT state FROM sourceMatches WHERE sourceId=?", (source,)).fetchone())
+                assert db.execute("SELECT state,error FROM sourceMatches WHERE sourceId=?", (source,)).fetchone() == ("applied", None)
                 assert requested[0] == images[-1]
                 assert sorted(requested) == sorted(["missing", *images, *portraits]), requested
                 assert db.execute("SELECT count(*) FROM portraits").fetchone()[0] == len(portraits)
@@ -364,8 +370,7 @@ def check_unversioned(directory):
     media = directory / "media"
     media.mkdir()
     shutil.copy("samples/library/signal-320.mp4", media)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     with ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as service, running(env) as call:
@@ -384,7 +389,7 @@ def check_unversioned(directory):
 
             def match():
                 with sqlite3.connect(database) as db:
-                    return db.execute("SELECT state,video FROM pluginMatches WHERE plugin=?", (source,)).fetchone()
+                    return db.execute("SELECT state,video FROM sourceMatches WHERE sourceId=?", (source,)).fetchone()
 
             with sqlite3.connect(database) as db:
                 file, = wait(lambda: db.execute("SELECT id FROM files").fetchone())
@@ -449,8 +454,7 @@ def check_versions(directory):
     for folder, name in (("one", "signal-320.mp4"), ("two", "signal-480.webm")):
         (media / folder).mkdir(parents=True)
         shutil.copy("samples/library/" + name, media / folder)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
 
@@ -469,9 +473,9 @@ def check_versions(directory):
             rows("UPDATE files SET observed=observed-60")
 
             def answers():
-                return dict(rows("SELECT f.oshash,m.state FROM pluginMatches m JOIN files f ON f.id=m.file WHERE m.plugin=?", source))
+                return dict(rows("SELECT f.oshash,m.state FROM sourceMatches m JOIN files f ON f.id=m.file WHERE m.sourceId=?", source))
 
-            # The source knows the first file. The other one gets its video from the file name plugin.
+            # The source knows the first file. The other one gets its video from the file name source.
             wait(lambda: rows("SELECT count(*) FROM videos")[0][0] == 2)
             assert answers() == {first: "applied", second: "none"}, answers()
             (video,), = rows("SELECT video FROM files WHERE oshash=?", first)
@@ -484,11 +488,11 @@ def check_versions(directory):
             rows("INSERT INTO feedback(user,subject,favorite,favoriteAt) SELECT id,?,1,1 FROM users", placeholder)
 
             # Remote lookup asks once. A source can have files without a match asked again after a week or a month.
-            settings = "/admin/plugins/" + source
-            state = lambda: next(p for p in call("/admin/plugins")["plugins"] if p["id"] == source)
+            settings = "/admin/metadata-sources/" + source
+            state = lambda: next(p for p in call("/admin/metadata-sources")["sources"] if p["id"] == source)
             assert state()["recheckDays"] == 0
             call(settings, "PATCH", {"recheckDays": 5}, 400)
-            call("/admin/plugins/" + names, "PATCH", {"recheckDays": 7}, 400)
+            call("/admin/metadata-sources/" + names, "PATCH", {"recheckDays": 7}, 400)
             call(settings, "PATCH", {"recheckDays": 7})
             assert state()["recheckDays"] == 7
             known.add(second)
@@ -496,7 +500,7 @@ def check_versions(directory):
             assert asked.count(second) == 1 and answers()[second] == "none"
 
             # After a week the source is asked again. It now knows the file as a version of the same video.
-            rows("UPDATE pluginMatches SET at=at-8*86400 WHERE state='none'")
+            rows("UPDATE sourceMatches SET at=at-8*86400 WHERE state='none'")
             call(settings, "PATCH", {"recheckDays": 7})
             # The old answer is forgotten first, so the file has none for a moment.
             wait(lambda: answers().get(second) == "failed")
@@ -554,8 +558,7 @@ def check_matching(directory):
     for folder in ("a", "b"):
         (media / folder).mkdir(parents=True)
         shutil.copy("samples/library/signal-320.mp4", media / folder)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     with ThreadingHTTPServer(("127.0.0.1", 0), Local) as source, running(env) as call:
@@ -563,9 +566,9 @@ def check_matching(directory):
         endpoint = f"http://127.0.0.1:{source.server_port}"
         a, b = [call("/admin/libraries", "POST", {"name": name, "folders": [str(media / name)], "sha256": True})["id"]
                 for name in ("a", "b")]
-        plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [a, b], "matchMode": "index"})["id"]
-        grant = f"/admin/plugins/{plugin}/libraries/"
-        cache = lambda lib: f"/admin/libraries/{lib}/metadata-sources/{plugin}/cache"
+        sourceId = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [a, b], "matchMode": "index"})["id"]
+        grant = f"/admin/metadata-sources/{sourceId}/libraries/"
+        cache = lambda lib: f"/admin/libraries/{lib}/metadata-sources/{sourceId}/cache"
         call(grant + a, "PUT", {"enabled": True, "matchMode": "bad"}, 400)
         with sqlite3.connect(database) as db:
             wait(lambda: db.execute("SELECT count(*) FROM files").fetchone()[0] == 2)
@@ -573,8 +576,8 @@ def check_matching(directory):
 
         def state(lib):
             with sqlite3.connect(database) as db:
-                return db.execute("""SELECT m.state,m.error FROM pluginMatches m JOIN files f ON f.id=m.file
-                                   JOIN folders d ON d.id=f.folder WHERE d.library=? AND m.plugin=?""", (lib, plugin)).fetchone()
+                return db.execute("""SELECT m.state,m.error FROM sourceMatches m JOIN files f ON f.id=m.file
+                                   JOIN folders d ON d.id=f.folder WHERE d.library=? AND m.sourceId=?""", (lib, sourceId)).fetchone()
 
         def sync(lib, kind, **settings):
             call(cache(lib) + "/" + kind, "PUT", settings)
@@ -654,8 +657,7 @@ def check_profile_revisions(directory):
     for folder in ("a", "b"):
         (media / folder).mkdir(parents=True)
         shutil.copy("samples/library/signal-320.mp4", media / folder)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     profile = {"id": "org.example.archive", "name": "Archive", "publisherRevision": 3,
@@ -681,7 +683,7 @@ def check_profile_revisions(directory):
             first = call("/admin/libraries", "POST", {"name": "a", "folders": [str(media / "a")], "profileId": "org.example.archive"})["id"]
             error = call("/admin/metadata-sources", "POST", {"endpoint": endpoint + "/strict", "libraries": [first]}, 409)
             assert "revision 8" in error["message"] and "revision 3 is installed" in error["message"], error
-            plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [first]})["id"]
+            sourceId = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "libraries": [first]})["id"]
             settle(1)
             # Discovery and the document both require publisher revision 3; the local revision is 1.
             wait(lambda: archived(first) == 1)
@@ -689,12 +691,12 @@ def check_profile_revisions(directory):
             # The document now requires 4 while discovery still requires 3: the connection works, the import does not.
             document_revision = 4
             second = call("/admin/libraries", "POST", {"name": "b", "folders": [str(media / "b")], "profileId": "org.example.archive"})["id"]
-            call(f"/admin/plugins/{plugin}/libraries/{second}", "PUT", {"enabled": True})
+            call(f"/admin/metadata-sources/{sourceId}/libraries/{second}", "PUT", {"enabled": True})
             settle(2)
             with sqlite3.connect(database) as db:
-                error, = wait(lambda: db.execute("""SELECT m.error FROM pluginMatches m JOIN files f ON f.id=m.file
-                    JOIN folders d ON d.id=f.folder WHERE d.library=? AND m.plugin=? AND m.state='failed'""",
-                    (second, plugin)).fetchone())
+                error, = wait(lambda: db.execute("""SELECT m.error FROM sourceMatches m JOIN files f ON f.id=m.file
+                    JOIN folders d ON d.id=f.folder WHERE d.library=? AND m.sourceId=? AND m.state='failed'""",
+                    (second, sourceId)).fetchone())
                 assert "revision 4" in error and "revision 3 is installed" in error, error
             assert archived(second) == 0
             # A direct update from 3 to 7 with the same definition is still a new local revision.
@@ -705,7 +707,7 @@ def check_profile_revisions(directory):
         with running(env) as call:
             listed = next(p for p in call("/admin/profiles") if p["id"] == "org.example.archive")
             assert (listed["revision"], listed["publisherRevision"]) == (2, 7), listed
-            call(f"/admin/plugins/{plugin}/recheck", "POST", {})
+            call(f"/admin/metadata-sources/{sourceId}/recheck", "POST", {})
             wait(lambda: archived(second) == 1)
         source.shutdown()
 
@@ -714,8 +716,7 @@ def check_sync(directory, endpoint):
     media = directory / "media"
     for folder in ("a", "b"):
         (media / folder).mkdir(parents=True)
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     with running(env) as call:
@@ -767,10 +768,10 @@ def check_sync(directory, endpoint):
         assert call(people + "?field=id&query=ext")[0]["id"] == "a"
         assert call(people + "?limit=1&offset=1")[0]["id"] == "a"
         assert not call(root.replace(a, b)) and not call(other)
-        call(f"/admin/plugins/{one}", "PATCH", {"enabled": False})
+        call(f"/admin/metadata-sources/{one}", "PATCH", {"enabled": False})
         assert len(call(people)) == 2
         call(people, "PUT", {}, 400)
-        call(f"/admin/plugins/{one}", "PATCH", {"enabled": True})
+        call(f"/admin/metadata-sources/{one}", "PATCH", {"enabled": True})
         with sqlite3.connect(database) as db:
             assert not db.execute("SELECT id FROM records").fetchall()
             assert not db.execute("SELECT id FROM videos").fetchall()
@@ -809,7 +810,7 @@ def check_sync(directory, endpoint):
         wait(lambda: call(other)[0]["state"] == "idle")
         call(people, "DELETE")
         assert not call(root) and call(other)[0]["records"] == 1
-        call(f"/admin/plugins/{two}/libraries/{a}", "PUT", {"enabled": False})
+        call(f"/admin/metadata-sources/{two}/libraries/{a}", "PUT", {"enabled": False})
         call(other, expect=404)
         call(people, "PUT", {})
         wait(lambda: call(root)[0]["state"] == "idle")
@@ -831,8 +832,7 @@ def check_metashare(directory, scheduled=False):
     confidence = None
     observations = []
     version = {"id": "exver00001", "hashes": {"oshash": oshash}}
-    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media),
-               PACANIDO_PLUGIN_PATHS="", PACANIDO_SAFE_MODE="0")
+    env = dict(os.environ, PACANIDO_DATA=str(directory / "data"), PACANIDO_MEDIA=str(media))
     subprocess.run(server + ["create-admin", "operator"], env=env, input=password + "\n", text=True, check=True)
     database = directory / "data" / "pacanido.sqlite"
     video, person = "exvideo000000001", "experson00000001"
@@ -960,17 +960,17 @@ def check_metashare(directory, scheduled=False):
                 assert db.execute("SELECT oshash FROM files WHERE rel='small.mp4'").fetchone() == (None,)
                 cursor = call(media_root + "/snapshot")["cursor"]
                 call(media_root + "/videos/" + target + "/feedback", "PATCH", {"favorite": True, "rating": 4})
-                plugin = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"], "libraries": []})["id"]
+                sourceId = call("/admin/metadata-sources", "POST", {"endpoint": endpoint, "apiKey": keys["one"], "libraries": []})["id"]
                 root = lib + "/metashare"
                 assert not call(root)["bound"]
-                config = dict(plugin=plugin, endpoint=endpoint)
+                config = dict(sourceId=sourceId, endpoint=endpoint)
                 preview = call(root + "/preview", "POST", config)
                 assert preview["review"]["profileSource"] == "download" and len(exports) == 1
                 assert not call(root)["bound"] and preview["review"]["matchMode"] == "index"
                 config["confirmation"] = preview["confirmation"]
                 assert call(root, "PUT", config)["ready"] and len(exports) == 2
                 wait(lambda: db.execute("SELECT 1 FROM sourceSync WHERE state='idle' AND intervalMinutes=15").fetchone())
-                route = lib + "/references/" + plugin + "/match-observations"
+                route = lib + "/references/" + sourceId + "/match-observations"
                 assert call(route, "PUT", {"enabled": True, "endpoint": endpoint})["pending"] == 0
 
                 # With --scheduled, leave the 15 minute schedule and both workers untouched.

@@ -22,8 +22,9 @@ if sys.argv[1:] == ["seed"]:
     with connect() as db:
         now = int(time.time())
         db.execute("UPDATE worker SET paused=1")
+        # Count only hash work, even after the first file gets its placeholder.
         for library in ("status-library", "read-only", "hidden"):
-            db.execute("INSERT INTO libraries(id,name,scanInterval) VALUES(?,?,2147483647)", (library, library))
+            db.execute("INSERT INTO libraries(id,name,scanInterval,previewEnabled,spritesEnabled) VALUES(?,?,2147483647,0,0)", (library, library))
         for folder, reachable, removed, success in [
             ("main", 1, 0, now - 50), ("offline", 0, 0, now - 100), ("removed", 0, 1, None)
         ]:
@@ -105,7 +106,7 @@ assert initial["files"] == {
     "readyOsHash": 4, "withoutOsHash": 2, "availableWithOsHash": 1
 }, initial
 assert initial["folders"] == {"total": 2, "reachable": 1, "unreachable": 1}
-assert initial["processing"] == {"state": "paused", "paused": True, "activeFiles": 0, "pendingFiles": 1}
+assert initial["processing"] == {"state": "paused", "paused": True, "activeFiles": 0, "pendingFiles": 1}, initial
 assert initial["lastSuccessfulScan"] < initial["lastScan"]
 assert not any(secret in json.dumps(initial) for secret in ("/media", ".mp4", "path", "fileName"))
 with connect() as db:

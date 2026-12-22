@@ -16,8 +16,8 @@ static class VideoLifecycle
             DELETE FROM intervals WHERE file IN(SELECT id FROM files WHERE video=$id);
             DELETE FROM playback WHERE file IN(SELECT id FROM files WHERE video=$id);
             DELETE FROM progress WHERE file IN(SELECT id FROM files WHERE video=$id);
-            -- The released files lose their plugin answers, so the plugins match them anew.
-            DELETE FROM pluginMatches WHERE file IN(SELECT id FROM files WHERE video=$id);
+            -- The released files lose their match results, so the sources match them anew.
+            DELETE FROM sourceMatches WHERE file IN(SELECT id FROM files WHERE video=$id);
             UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE video=$id;
             DELETE FROM previews WHERE video=$id;
             DELETE FROM videos WHERE id=$id
@@ -33,14 +33,14 @@ static class VideoLifecycle
     {
         var args = new (string, object?)[] { ("file", file), ("video", video) };
         db.Run("""
-            -- The released file loses its plugin answers, so the plugins match it anew.
+            -- The released file loses its match results, so the sources match it anew.
             DELETE FROM observationQueue WHERE file=$file;
-            DELETE FROM pluginMatches WHERE file=$file;
+            DELETE FROM sourceMatches WHERE file=$file;
             UPDATE files SET video=NULL,label=NULL,revision=revision+1 WHERE id=$file;
             UPDATE videos SET revision=revision+1 WHERE id=$video
             """, args);
         if (wasOnlyFile) db.Run("INSERT OR REPLACE INTO fileFollows(file,video) VALUES($file,$video)", args);
-        PluginRunner.Wake();
+        MatchingWorker.Wake();
     }
 
     /// <summary>Hands the viewer data that waits for a released file to the video the file joined.</summary>
@@ -82,7 +82,7 @@ static class VideoLifecycle
             -- Deleting the source cascades to its links and cover, so they move first. The target keeps its own.
             INSERT OR IGNORE INTO associations(video,record,role,sortOrder) SELECT $target,record,role,sortOrder FROM associations WHERE video=$id;
             INSERT OR IGNORE INTO covers(video,preview) SELECT $target,preview FROM covers WHERE video=$id;
-            UPDATE pluginMatches SET video=$target WHERE video=$id;
+            UPDATE sourceMatches SET video=$target WHERE video=$id;
             """ + MoveFeedback + """
             DELETE FROM videos WHERE id=$id;
             UPDATE videos SET revision=revision+1 WHERE id=$target

@@ -29,9 +29,9 @@ with tempfile.TemporaryDirectory() as temp:
             db.execute(f"DROP TABLE {table}")
         db.execute("DROP TABLE libraryPreferences")
         db.execute("ALTER TABLE sprites DROP COLUMN format")
-        db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchMode")
-        db.execute("ALTER TABLE libraryPlugins DROP COLUMN matchGeneration")
-        db.execute("ALTER TABLE plugins DROP COLUMN recheckDays")
+        db.execute("ALTER TABLE librarySources DROP COLUMN matchMode")
+        db.execute("ALTER TABLE librarySources DROP COLUMN matchGeneration")
+        db.execute("ALTER TABLE catalogSources DROP COLUMN recheckDays")
         # The current trigger reads publisherRevision; older schemas had none that did.
         db.execute("DROP TRIGGER sync_profile_selection")
         db.execute("ALTER TABLE profiles DROP COLUMN publisherRevision")
@@ -52,9 +52,9 @@ with tempfile.TemporaryDirectory() as temp:
         assert all(db.execute(f"PRAGMA table_info({table})").fetchall() for table in ("metadataSources", "sourceSync", "sourceRecords", "sourceHashes", "sourcePayloads", "sourceLinks"))
         assert not db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'editor%' OR name IN ('handovers','shareDecisions','shareLinkProof','retries')").fetchall()
         assert "intervalMinutes" in {row[1] for row in db.execute("PRAGMA table_info(sourceSync)")}
-        assert {"matchMode", "matchGeneration"} <= {row[1] for row in db.execute("PRAGMA table_info(libraryPlugins)")}
+        assert {"matchMode", "matchGeneration"} <= {row[1] for row in db.execute("PRAGMA table_info(librarySources)")}
         # Sources from before the timed recheck never ask again on their own.
-        assert [row[4] for row in db.execute("PRAGMA table_info(plugins)") if row[1]=="recheckDays"] == ["0"]
+        assert [row[4] for row in db.execute("PRAGMA table_info(catalogSources)") if row[1]=="recheckDays"] == ["0"]
         assert all(not db.execute(f"SELECT * FROM {table}").fetchall() for table in share_tables)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert any(row[1]=="format" for row in db.execute("PRAGMA table_info(sprites)"))

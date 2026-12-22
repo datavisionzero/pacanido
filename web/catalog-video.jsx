@@ -20,7 +20,7 @@ export function ShareLink({share}){
     {share.checkedAt?' · Last read '+formatDate(share.checkedAt):''}</p>;
 }
 
-/** Marks a video the file name plugin created and a match the source calls probable. */
+/** Marks a video the file name source created and a match the source calls probable. */
 export function MatchBadges({entry}){
   return <>{entry.generated&&<Badge tone="accent">Placeholder</Badge>}{entry.matchConfidence==='probable'&&<Badge tone="warn">Probable match</Badge>}</>;
 }
@@ -151,8 +151,8 @@ export function Matches({file}){
     <h4>Sources</h4>
     {file.hashError&&<p className="callout">{hashErrors[file.hashError]||'No OSHash: '+file.hashError}</p>}
     {!file.oshash&&!file.hashError&&<p className="hint">The OSHash is not calculated yet. Sources that match by hash answer after that.</p>}
-    {matches.length?<ul className="plain-list">{matches.map(m=><li key={m.plugin}>
-      <strong>{m.pluginName}</strong> <Badge tone={matchTones[m.state]||'neutral'}>{matchStates[m.state]||m.state}{m.state==='applied'&&m.confidence?' · '+m.confidence:''}</Badge>
+    {matches.length?<ul className="plain-list">{matches.map(m=><li key={m.sourceId}>
+      <strong>{m.sourceName}</strong> <Badge tone={matchTones[m.state]||'neutral'}>{matchStates[m.state]||m.state}{m.state==='applied'&&m.confidence?' · '+m.confidence:''}</Badge>
       {m.state==='outranked'&&<small> A source of the same or a higher priority holds the video. Tried again when the order changes.</small>}
       {m.error&&<small> {m.error}</small>}
       {m.at>0&&<small> · {formatDate(m.at)}</small>}</li>)}</ul>:
@@ -207,7 +207,7 @@ export function FileView({lib,id}){
         <h2 id="detail-title">{fileName(file.relativePath)}</h2>
         <div className="detail-badges">{video?<Badge tone="accent">Version of a video</Badge>:<Badge>No video</Badge>}</div>
         {video?<p>This file is {file.versionLabel?<>the version “{file.versionLabel}” </>:'a version '}of <a href={catalogHash(libId,'video',video.id)}>{video.title}</a>.</p>:
-          <p className="hint">This file has no video yet. The file name plugin creates one once every other source of the library has answered. See below what each source answered.</p>}
+          <p className="hint">This file has no video yet. The server creates a placeholder for files without a match.</p>}
       </div>
     </header>
     <section className="detail-section"><h3>File</h3>

@@ -1,14 +1,14 @@
 import React,{useEffect,useState} from 'react';
 import {Badge,Button,Drawer,Section,formatDate,onSubmit,ask} from './actions.jsx';
 
-const sources={builtin:['accent','Built in'],plugin:['neutral','Plugin'],admin:['ok','Added here']};
+const sources={builtin:['accent','Built in'],admin:['ok','Added here']};
 /** Names both numbers: the publisher's revision of the file, which sources refer to, and the local revision of this server. */
 export function revisionLabel(p){
   return p.publisherRevision!=null?'publisher revision '+p.publisherRevision+' · local revision '+p.revision:'revision '+p.revision;
 }
 const sourceHint=' Update the metadata sources of the libraries that use it, so that they check their requirements again.';
 
-/** The profile catalog: built-in profiles, profiles of plugins and profiles the administrator adds. */
+/** The profile catalog: built-in profiles and profiles the administrator adds. */
 export function ProfileCatalog({api,run,report,busy,notice}){
   const [profiles,setProfiles]=useState(null),[adding,setAdding]=useState(false);
   function add(value){report('');setAdding(value);}
@@ -31,7 +31,7 @@ export function ProfileCatalog({api,run,report,busy,notice}){
     <ul className="cards">{profiles.map(p=>{
       const [tone,label]=sources[p.source]||['neutral',p.source];
       return <li key={p.id}><div className="card-main"><strong>{p.name}</strong><Badge tone={tone}>{label}</Badge>
-        <small><code>{p.id}</code> · {revisionLabel(p)}{p.updatedAt?' · updated '+formatDate(p.updatedAt):''}{p.plugin&&<> · from {p.plugin}</>}</small>
+        <small><code>{p.id}</code> · {revisionLabel(p)}{p.updatedAt?' · updated '+formatDate(p.updatedAt):''}</small>
         {p.description&&<small>{p.description}</small>}
         {p.url&&<small className="path">{p.url}</small>}
         <small>{p.libraries.length?'Used by '+p.libraries.map(l=>l.name).join(', '):'Not used by a library'}</small>

@@ -67,13 +67,11 @@ with sync_playwright() as playwright:
     expect(share.get_by_role("button", name="Preview binding", exact=True)).to_be_disabled()
     expect(share.get_by_role("button", name="Remove binding…", exact=True)).to_have_count(0)
     expect(page.locator("select[name=profile]")).to_have_count(0)
-    # The former tabs lead to the tabs that took them over.
-    for old, new in [("plugins", "metadata"), ("scan", "folders")]:
-        page.goto(library + "/" + old)
-        expect(page).to_have_url(library + "/" + new)
+    page.goto(library + "/scan")
+    expect(page).to_have_url(library + "/folders")
     current("Folders & scan")
 
-    # The library's metadata: profile and sources. The file name plugin is part of every library and always last.
+    # The library's metadata: profile and sources. The file name source is part of every library and always last.
     link("Metadata").click()
     expect(page.locator("select[name=profile]")).to_have_value("org.pacanido.standard")
     expect(page.locator("select[name=template]")).to_have_count(0)
@@ -88,7 +86,7 @@ with sync_playwright() as playwright:
     configure.locator("select[name=template]").select_option("folderTitle")
     with page.expect_response(lambda r: r.url.endswith("/preview") and r.status == 200):
         button("Preview").click()
-    with page.expect_response(lambda r: r.url.endswith("/settings") and r.request.method == "PUT" and r.status == 204):
+    with page.expect_response(lambda r: r.url.endswith("/file-names") and r.request.method == "PUT" and r.status == 204):
         configure.get_by_role("button", name="Save settings").click()
     expect(configure).to_have_count(0)
     button("Configure Folder and file names").click()
@@ -267,7 +265,7 @@ with sync_playwright() as playwright:
     page.set_viewport_size({"width": 375, "height": 812})
     assert no_page_scroll()
 
-    # API sources and installed plugins share one list with one control to add a source.
+    # Add source opens the connection form directly.
     button("Menu").click()
     menu("Metadata sources").click()
     expect(page.get_by_role("heading", name="Metadata sources", exact=True)).to_be_visible()
@@ -280,13 +278,9 @@ with sync_playwright() as playwright:
     expect(page.get_by_label("Plugin package")).to_have_count(0)
     assert no_page_scroll()
     button("Add source").click()
-    expect(link("Install from the plugin catalog")).to_have_attribute("href", "#plugins/catalog")
-    expect(button("Install from a file")).to_be_visible()
-    page.keyboard.press("Escape")
-    expect(button("Connect an API source")).to_have_count(0)
-    expect(button("Add source")).to_be_focused()
-    button("Add source").click()
-    button("Connect an API source").click()
+    expect(link("Install from the plugin catalog")).to_have_count(0)
+    expect(button("Install from a file")).to_have_count(0)
+    expect(button("Check for updates")).to_have_count(0)
     source = page.get_by_role("dialog", name="Add an API source")
     expect(source.get_by_label("API endpoint")).to_be_visible()
     expect(source.get_by_label("UI pilot")).to_be_visible()
@@ -304,16 +298,40 @@ with sync_playwright() as playwright:
     page.set_viewport_size({"width": 1280, "height": 800})
     assert page.locator("main header").bounding_box()["y"] <= 24
     button("Add source").click()
-    button("Connect an API source").click()
     expect(source).to_be_visible()
     assert source.evaluate("d => d.scrollHeight <= d.clientHeight")
-    button("Close").click()
+    # Exercise the new connection lifecycle against a real local HTTP service.
+    source.get_by_label("API endpoint").fill("http://127.0.0.1:19091/")
+    source.get_by_label("Display name").fill("Library service")
+    source.get_by_label("UI pilot").check()
+    expect(source.locator("select[name=matchMode]")).to_have_value("off")
+    button("Connect source").click()
+    connected = page.locator(".source-list > li").filter(has_text="Library service")
+    expect(connected).to_contain_text("Used by UI pilot")
+    connected.get_by_role("link", name="Manage").click()
+    tabs = page.get_by_role("navigation", name="Library service sections")
+    expect(tabs.get_by_role("link")).to_have_text(["Overview", "Libraries", "Browse", "Settings"])
+    button("Disable").click()
+    button("Enable").click()
+    expect(button("Disable")).to_be_enabled()
+    tabs.get_by_role("link", name="Libraries").click()
+    mode = page.locator(".source-library").filter(has_text="UI pilot").locator("select[name=matchMode]")
+    expect(mode).to_have_value("off")
+    mode.select_option("remote")
+    button("Use remote lookup").click()
+    expect(page.get_by_role("status")).to_contain_text("Library saved")
+    tabs.get_by_role("link", name="Settings").click()
+    page.locator("select[name=recheckDays]").select_option("7")
+    button("Save settings").click()
+    expect(page.get_by_role("status")).to_contain_text("Settings saved")
+    page.reload()
+    expect(page.locator("select[name=recheckDays]")).to_have_value("7")
+    button("Remove source…").click()
+    button("Remove source").click()
+    expect(page).to_have_url(re.compile(r"#sources$"))
+    expect(filenames).to_be_visible()
+    expect(connected).to_have_count(0)
     page.set_viewport_size({"width": 375, "height": 812})
-    button("Add source").click()
-    button("Install from a file").click()
-    expect(page.get_by_role("dialog").get_by_label("Plugin package")).to_be_visible()
-    button("Close").click()
-
     # A source's page has tabs; tabs without content are left out and their addresses lead to the overview.
     filenames.get_by_role("link", name="Manage").click()
     expect(page.get_by_role("heading", name="Folder and file names")).to_be_visible()
@@ -325,75 +343,19 @@ with sync_playwright() as playwright:
     expect(page).to_have_title(re.compile("^Overview · Metadata source"))
     assert no_page_scroll()
     tabs.get_by_role("link", name="Libraries").click()
-    expect(page).to_have_url(re.compile(r"#plugins/org\.pacanido\.filenames/libraries$"))
+    expect(page).to_have_url(re.compile(r"#sources/org\.pacanido\.filenames/libraries$"))
     expect(page.get_by_label("Enabled in UI pilot")).to_be_checked()
     expect(page.get_by_label("Enabled in UI pilot")).to_be_disabled()
     expect(page.locator(".source-library").filter(has_text="UI pilot").get_by_role("link", name="Library sources")).to_have_attribute("href", re.compile("#libraries/.+/metadata$"))
-    # The file name plugin has no settings of its own: its templates belong to each library.
+    # The file name source has no settings of its own: its templates belong to each library.
     for former in ["settings", "browse"]:
-        page.goto(base + "/#plugins/org.pacanido.filenames/" + former)
-        expect(page).to_have_url(re.compile(r"#plugins/org\.pacanido\.filenames$"))
-    page.goto(base + "/#plugins/org.pacanido.filenames/unknown")
+        page.goto(base + "/#sources/org.pacanido.filenames/" + former)
+        expect(page).to_have_url(re.compile(r"#sources/org\.pacanido\.filenames$"))
+    page.goto(base + "/#sources/org.pacanido.filenames/unknown")
     expect(page.get_by_role("heading", name="Page not found")).to_be_visible()
-    # Former sections of this area lead to their new places.
-    page.goto(base + "/#plugins/packages")
-    expect(page).to_have_url(re.compile(r"#plugins$"))
-    page.goto(base + "/#plugins/installed")
-    expect(page).to_have_url(re.compile(r"#plugins$"))
-    page.goto(base + "/#plugins/profiles")
-    expect(page).to_have_url(re.compile(r"#system/profiles$"))
-
-    # Check only on request, then stage the exact version shown in the list.
-    overview = page.request.get(base + "/admin/plugins").json()
-    package = dict(overview["plugins"][0], id="org.example.lookup", name="Lookup", builtin=False, version="1.2.0")
-    overview["plugins"].append(package)
-    entry = dict(id=package["id"], name="Lookup", repository=overview["repositories"][0],
-                 installedVersion="1.2.0", latestVersion="1.10.0", compatible=True, updateAvailable=True)
-    page.route("**/admin/plugins", lambda route: route.fulfill(json=overview))
-    page.route("**/admin/plugins/catalog", lambda route: route.fulfill(json={"plugins": [entry], "errors": []}))
-    page.goto(base + "/#plugins")
-    lookup = page.locator(".source-list > li").filter(has_text="Lookup")
-    expect(lookup).to_contain_text("Plugin")
-    lookup.get_by_role("link", name="Manage").click()
-    page.get_by_role("navigation", name="Lookup sections").get_by_role("link", name="Settings").click()
-    expect(page).to_have_title(re.compile("^Settings · Metadata source"))
-    button("Update from file").click()
-    expect(page.get_by_role("dialog")).to_contain_text(package["id"])
-    button("Close").click()
-    expect(page.get_by_role("heading", name="Remove plugin")).to_be_visible()
-    page.get_by_role("navigation", name="Lookup sections").get_by_role("link", name="Overview").click()
-    page.route("**/admin/plugins/catalog", lambda route: route.fulfill(status=503), times=1)
-    button("Check for updates").click()
-    expect(page.get_by_text("Update check incomplete.")).to_be_visible()
-    button("Check for updates").click()
-    expect(button("Update to 1.10.0")).to_be_visible()
-    link("Metadata sources").click()
-    expect(lookup).to_contain_text("Version 1.2.0")
-    expect(button("Update to 1.10.0")).to_have_count(0)
-    button("Check for updates").click()
-    expect(lookup).to_contain_text(entry["repository"])
-    assert no_page_scroll()
-    def stage(route):
-        assert route.request.post_data_json == {"id": package["id"], "version": "1.10.0", "repository": entry["repository"]}
-        package["pendingVersion"] = "1.10.0"
-        overview["restartRequired"] = True
-        route.fulfill(json={"restartRequired": True})
-    page.route("**/admin/plugins/install", stage, times=1)
-    button("Update to 1.10.0").click()
-    expect(lookup).to_contain_text("1.10.0 after restart")
-    expect(button("Update to 1.10.0")).to_have_count(0)
-    expect(button("Restart server")).to_be_visible()
-    page.unroute("**/admin/plugins")
-    button("Add source").click()
-    link("Install from the plugin catalog").click()
-    expect(page.get_by_role("heading", name="Plugin catalog")).to_be_visible()
-    expect(page.get_by_label("Index URLs")).to_have_count(0)
-    button("Repositories").click()
-    expect(page.get_by_label("Index URLs")).to_have_value("https://raw.githubusercontent.com/datavisionzero/pacanido/main/plugins/index.json")
-    button("Close").click()
-    page.unroute("**/admin/plugins/catalog")
-    link("Metadata sources").click()
-    expect(page.get_by_role("heading", name="Metadata sources", exact=True)).to_be_visible()
+    # No package catalog remains in the console.
+    page.goto(base + "/#plugins/catalog")
+    expect(page.get_by_role("heading", name="Page not found")).to_be_visible()
 
     # Profiles are a section of System; adding one happens in a drawer.
     page.goto(base + "/#system/profiles")
@@ -405,7 +367,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("dialog", name="Add profile").locator("input[type=file]")).to_be_visible()
     button("Close").click()
     assert no_page_scroll()
-    page.goto(base + "/#plugins/org.example.missing")
+    page.goto(base + "/#sources/org.example.missing")
     expect(page.get_by_role("heading", name="Source not found")).to_be_visible()
     assert no_page_scroll()
 
@@ -479,7 +441,7 @@ with sync_playwright() as playwright:
     assert [l["name"] for l in preview["libraries"]] == ["UI pilot"], preview["libraries"]
     assert len(preview["users"]) == 1 and preview["providers"] == [] and preview["grants"] == []
     expect(page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Metadata sources")).to_have_count(0)
-    assert page.request.get(base + "/admin/plugins").status == 403
+    assert page.request.get(base + "/admin/metadata-sources").status == 403
     assert preview["mediaRoot"] is None and all("/" not in f["path"] for f in preview["folders"])
     expect(link("Add library")).to_have_count(0)
     page.goto(library)
@@ -500,4 +462,4 @@ with sync_playwright() as playwright:
         expect(dialog).to_be_visible()
     assert not errors, errors
     browser.close()
-print("Sign-in page, library setup and detail tabs, durations, folder browser, user drawer, providers, access grants, plugins, system pages and mobile navigation passed.")
+print("Sign-in page, library setup and detail tabs, durations, folder browser, user drawer, providers, access grants, metadata sources, system pages and mobile navigation passed.")

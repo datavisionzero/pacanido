@@ -10,7 +10,7 @@ static partial class Metashare
     // Prepare network reads and validate images without a SQLite write lock.
     // Materialize only unbound dependencies. A linked target follows its own
     // record and is never overwritten through a referring video.
-    sealed class Graph(PluginHost host, Grant grant, Link root, Action guard, Discovery discovery, Reads reads) : IDisposable
+    sealed class Graph(SourceRegistry host, Grant grant, Link root, Action guard, Discovery discovery, Reads reads) : IDisposable
     {
         sealed record Reference(string Field, string Kind, string Id, string? Role = null, int? Order = null);
         sealed record Image(string Id, string Format, int Width, int Height, int Size, string? Validator);
@@ -50,7 +50,7 @@ static partial class Metashare
         }
 
         string? Bound(SqliteConnection db, Reference reference) =>
-            SourceLinks.Binding(db, root.Library, root.Plugin, reference.Kind, reference.Id);
+            SourceLinks.Binding(db, root.Library, root.SourceId, reference.Kind, reference.Id);
 
         string[] ImageIds(JsonObject doc, string kind)
         {
@@ -126,7 +126,7 @@ static partial class Metashare
                 throw SourceBusy.FromResponse(response, contribution: true);
             if (response.StatusCode == HttpStatusCode.NotModified && cached != null) return cached;
             if (response.StatusCode != HttpStatusCode.OK) throw Dependency();
-            var bytes = await PluginAdmin.ReadLimited(response, PluginMatching.MaxAssetSize, cancel) ?? throw Dependency();
+            var bytes = await MetadataSource.ReadLimited(response, MatchImport.MaxAssetSize, cancel) ?? throw Dependency();
             Directory.CreateDirectory(directory);
             var id = Guid.NewGuid().ToString();
             var path = Path.Combine(directory, id);
@@ -140,7 +140,7 @@ static partial class Metashare
 
         internal void Apply(SqliteConnection db, JsonObject published)
         {
-            if (root.Kind == "videos" && PluginMatching.Refusal(db, grant.Plugin, root.Library, root.Target) != null)
+            if (root.Kind == "videos" && MatchImport.Refusal(db, grant.Registration, root.Library, root.Target) != null)
                 throw new ApiError(409, "protected_video", "A source of the same or a higher priority holds this video.");
             Write(db, root, published, false);
         }
@@ -150,9 +150,9 @@ static partial class Metashare
             if (Bound(db, reference) is string id) return id;
             if (!children.Remove(reference.Id, out var item) || Kind(Text(item["type"])) != reference.Kind) throw Dependency();
             var existing = Existing(db, reference.Kind, item);
-            var child = new Link(root.Library, root.Plugin, reference.Kind, existing ?? Guid.NewGuid().ToString(), reference.Id);
+            var child = new Link(root.Library, root.SourceId, reference.Kind, existing ?? Guid.NewGuid().ToString(), reference.Id);
             Write(db, child, item, existing == null);
-            SourceLinks.Insert(db, child.Library, child.Plugin, grant.Plugin.Manifest.Name, child.Kind, child.Remote, child.Target);
+            SourceLinks.Insert(db, child.Library, child.SourceId, grant.Registration.Name, child.Kind, child.Remote, child.Target);
             child.Save(db, "current", item, child.Revision(db));
             reads.Confirm(db, child, item);
             if (discovery.Logos) child.LogoApplied(db, item);
@@ -167,15 +167,15 @@ static partial class Metashare
             if (kind is "people" or "studios")
             {
                 var id = Metadata.Identity(db, root.Library, kind, doc);
-                return id == null || db.Rows("SELECT 1 FROM sourceLinks WHERE plugin=$plugin AND record=$id",
-                    ("plugin", root.Plugin), ("id", id)).Count != 0 ? null : id;
+                return id == null || db.Rows("SELECT 1 FROM sourceLinks WHERE sourceId=$sourceId AND record=$id",
+                    ("sourceId", root.SourceId), ("id", id)).Count != 0 ? null : id;
             }
             var parent = References(doc).FirstOrDefault(r => r.Field == "parentId") is { } p ? Resolve(db, p) : null;
             return (string?)db.Rows("""
                 SELECT r.id FROM records r WHERE r.library=$lib AND r.kind=$kind AND json_extract(r.data,'$.name')=$name COLLATE NOCASE
                 AND json_extract(r.data,'$.parentId') IS $parent
-                AND NOT EXISTS(SELECT 1 FROM sourceLinks l WHERE l.library=$lib AND l.plugin=$plugin AND l.record=r.id)
-                """, ("lib", root.Library), ("plugin", root.Plugin), ("kind", kind), ("name", Text(doc["name"])?.Trim()), ("parent", parent)).FirstOrDefault()?["id"];
+                AND NOT EXISTS(SELECT 1 FROM sourceLinks l WHERE l.library=$lib AND l.sourceId=$sourceId AND l.record=r.id)
+                """, ("lib", root.Library), ("sourceId", root.SourceId), ("kind", kind), ("name", Text(doc["name"])?.Trim()), ("parent", parent)).FirstOrDefault()?["id"];
         }
 
         void Write(SqliteConnection db, Link link, JsonObject published, bool create)

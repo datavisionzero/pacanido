@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Pacanido.Plugins;
 using Xunit;
 
 // The hash index of a source: the confidence it states, its schedule, and what a new publication does to applied matches.
@@ -33,11 +32,11 @@ public class SourceIndexTests
             INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard');
             INSERT INTO users(id,name,password,admin) VALUES('u','viewer','x',0);
             INSERT INTO providers(id,name,token) VALUES('prov','Source','x'),('other','Other','y');
-            INSERT INTO plugins(id,provider) VALUES('src','prov'),('second','other');
+            INSERT INTO catalogSources(id,provider) VALUES('src','prov'),('second','other');
             INSERT INTO metadataSources VALUES('src','{}');
-            INSERT INTO libraryPlugins(library,plugin,priority,matchMode) VALUES('lib','src',1,$mode);
+            INSERT INTO librarySources(library,sourceId,priority,matchMode) VALUES('lib','src',1,$mode);
             INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
-            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt)
+            INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state,completedAt)
                 VALUES(1,'lib','src',$collection,0,0,'idle',$completed);
             INSERT INTO playlists(id,user,library,name,revision) VALUES('list','u','lib','List',1);
             """, ("mode", mode), ("collection", collection), ("completed", completed));
@@ -55,8 +54,8 @@ public class SourceIndexTests
         foreach (var (file, hash) in files)
             db.Run("""
                 INSERT INTO files(id,folder,rel,size,modified,observed,oshash,video) VALUES($file,'d',$file||'.mp4',1,1,1,$hash,$video);
-                INSERT INTO pluginMatches(plugin,file,state,video,at,confidence) VALUES('src',$file,'applied',$video,1,'exact');
-                INSERT INTO pluginMatches(plugin,file,state,at) VALUES('second',$file,'none',1)
+                INSERT INTO sourceMatches(sourceId,file,state,video,at,confidence) VALUES('src',$file,'applied',$video,1,'exact');
+                INSERT INTO sourceMatches(sourceId,file,state,at) VALUES('second',$file,'none',1)
                 """, ("file", file), ("hash", Hash(hash)), ("video", id));
     }
 
@@ -78,7 +77,7 @@ public class SourceIndexTests
 
     static string? VideoOf(SqliteConnection db, string file) => (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).Single()["video"];
     static string? Confidence(SqliteConnection db, string file) =>
-        (string?)db.Rows("SELECT confidence FROM pluginMatches WHERE plugin='src' AND file=$id", ("id", file)).SingleOrDefault()?["confidence"];
+        (string?)db.Rows("SELECT confidence FROM sourceMatches WHERE sourceId='src' AND file=$id", ("id", file)).SingleOrDefault()?["confidence"];
     static long Revision(SqliteConnection db, string video) => (long)db.Rows("SELECT revision FROM videos WHERE id=$id", ("id", video)).Single()["revision"]!;
     // The viewer data that belongs to a video: favorite, rating and playlist entry.
     static bool Kept(SqliteConnection db, string video) =>
@@ -118,20 +117,21 @@ public class SourceIndexTests
             Assert.Equal("""{"id":"a"}""", request.Content!.ReadAsStringAsync().Result);
             return Json("""{"schemaVersion":"1","video":{"id":"a","title":"Clip"},"versions":[{"id":"one","hashes":{"oshash":"aaaaaaaaaaaaaaaa"}}]}""");
         });
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
-        var plugin = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
+        var host = new SourceRegistry(store.Store, NullLoggerFactory.Instance, client);
+        var registration = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
         var version = new JsonObject { ["id"] = "one", ["hashes"] = new JsonObject { ["oshash"] = Hash('a') } };
         if (confidence != null) version["confidence"] = confidence;
         db.Run("""
-            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt) VALUES(1,'lib',$plugin,'hashIndex',0,0,'idle',1);
+            INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state,completedAt) VALUES(1,'lib',$sourceId,'hashIndex',0,0,'idle',1);
             INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'a',1);
             INSERT INTO sourceHashes VALUES(1,'one','oshash','aaaaaaaaaaaaaaaa');
             INSERT INTO sourcePayloads(record,payload) VALUES(1,$payload)
-            """, ("plugin", plugin.Id), ("payload", new JsonObject { ["id"] = "a", ["versions"] = new JsonArray(version) }.ToJsonString()));
-        var file = new MediaFileInfo("id", "private.mp4", null, 123, null, null, null, hashes, "/private");
-        var match = await plugin.Matchers[0].MatchAsync(new("lib", Profiles.Standard, file), default);
+            """, ("sourceId", registration.Id), ("payload", new JsonObject { ["id"] = "a", ["versions"] = new JsonArray(version) }.ToJsonString()));
+        var generation = (string)db.Rows("SELECT matchGeneration FROM librarySources").Single()["matchGeneration"]!;
+        var scope = new SourceMatching("lib", registration.Id, "index", generation);
+        var match = await registration.Source!.Local(host, scope, new("id", Profiles.Standard, null, hashes), default);
         Assert.Equal(probable ? MatchConfidence.Probable : MatchConfidence.Exact, match!.Confidence);
-        host.RemoveSource(plugin.Id);
+        host.RemoveSource(registration.Id);
     }
 
     [Fact]
@@ -148,7 +148,7 @@ public class SourceIndexTests
         Video(db, "foreign", "r-foreign", "other", ("f-foreign", 'f'));
         db.Run("""
             INSERT INTO files(id,folder,rel,size,modified,observed,oshash) VALUES('f-open','d','open.mp4',1,1,1,'9999999999999999');
-            INSERT INTO pluginMatches(plugin,file,state,at) VALUES('src','f-open','none',1)
+            INSERT INTO sourceMatches(sourceId,file,state,at) VALUES('src','f-open','none',1)
             """);
         Publish(db, 1, "r-kept", ('a', "probable"));
         Publish(db, 2, "r-other", ('b', null));
@@ -160,11 +160,11 @@ public class SourceIndexTests
         Assert.Equal(("kept", "probable"), (VideoOf(db, "f-kept"), Confidence(db, "f-kept")));
         Assert.Equal(("pair", "exact"), (VideoOf(db, "f-stays"), Confidence(db, "f-stays")));
         Assert.Equal("foreign", VideoOf(db, "f-foreign"));
-        // The hash names another video or none. The file is free for the next pass, with no answer of any plugin left.
+        // The hash names another video or none. The file is free for the next pass, with no answer of any source left.
         foreach (var file in new[] { "f-moved", "f-dropped", "f-leaves" })
         {
             Assert.Null(VideoOf(db, file));
-            Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file=$id", ("id", file)));
+            Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE file=$id", ("id", file)));
         }
         // The videos stay with what their viewers stored, and their clients learn of the change.
         foreach (var video in new[] { "moved", "dropped", "pair" })
@@ -177,7 +177,7 @@ public class SourceIndexTests
         Assert.Equal([("f-dropped", "dropped"), ("f-moved", "moved")],
             db.Rows("SELECT file,video FROM fileFollows ORDER BY file").Select(r => ((string)r["file"]!, (string)r["video"]!)));
         // Files without an answer are asked again.
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE plugin='src' AND state<>'applied'"));
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE sourceId='src' AND state<>'applied'"));
 
         // The next publication is sure of the version.
         db.Run("""UPDATE sourcePayloads SET payload=replace(payload,'"probable"','"exact"') WHERE record=1""");
@@ -247,7 +247,7 @@ public class SourceIndexTests
                 break;
             // The people of the source say nothing about files.
             case "otherCollection":
-                db.Run("INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt) VALUES(2,'lib','src','people',0,0,'idle',1)");
+                db.Run("INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state,completedAt) VALUES(2,'lib','src','people',0,0,'idle',1)");
                 break;
             // In the other cases the index holds no version for the file, which would release it.
         }
@@ -259,7 +259,7 @@ public class SourceIndexTests
     }
 
     // Runs the sync worker until the job has left the state "syncing".
-    static async Task Sync(PluginHost host, SqliteConnection db)
+    static async Task Sync(SourceRegistry host, SqliteConnection db)
     {
         db.Run("UPDATE sourceSync SET due=0");
         using var worker = new SourceSync(host, NullLogger<SourceSync>.Instance);
@@ -295,20 +295,20 @@ public class SourceIndexTests
                   {"id":"b","versions":[{"id":"one","hashes":{"oshash":"aaaaaaaaaaaaaaaa"}}]}]}
                 """);
         });
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
-        var plugin = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
+        var host = new SourceRegistry(store.Store, NullLoggerFactory.Instance, client);
+        var registration = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
         db.Run("""
             INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v','lib','Video','2026-01-01',$owner);
             INSERT INTO files(id,folder,rel,size,modified,observed,oshash,video) VALUES
                 ('f1','d','one.mp4',1,1,1,'aaaaaaaaaaaaaaaa','v'),('f2','d','two.mp4',1,1,1,'bbbbbbbbbbbbbbbb','v');
-            INSERT INTO pluginMatches(plugin,file,state,video,at,confidence) VALUES($plugin,'f1','applied','v',1,'exact'),($plugin,'f2','applied','v',1,'exact');
-            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,checkpoint,completedAt) VALUES(1,'lib',$plugin,'hashIndex',0,15,'idle','r1',1);
+            INSERT INTO sourceMatches(sourceId,file,state,video,at,confidence) VALUES($sourceId,'f1','applied','v',1,'exact'),($sourceId,'f2','applied','v',1,'exact');
+            INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state,checkpoint,completedAt) VALUES(1,'lib',$sourceId,'hashIndex',0,15,'idle','r1',1);
             INSERT INTO sourceRecords(id,job,pending,remoteId,name,bytes) VALUES(1,1,0,'a','a',1);
             INSERT INTO sourceHashes VALUES(1,'one','oshash','aaaaaaaaaaaaaaaa');
             INSERT INTO sourcePayloads(record,payload) VALUES(1,'{"id":"a","versions":[{"id":"one","hashes":{"oshash":"aaaaaaaaaaaaaaaa"}}]}')
-            """, ("plugin", plugin.Id), ("owner", plugin.ProviderId));
-        SourceLinks.Insert(db, "lib", plugin.Id, "Index", "videos", "a", "v");
+            """, ("sourceId", registration.Id), ("owner", registration.ProviderId));
+        SourceLinks.Insert(db, "lib", registration.Id, "Index", "videos", "a", "v");
 
         var before = Scanner.Now;
         await Sync(host, db);
@@ -319,8 +319,8 @@ public class SourceIndexTests
         // Judged against the old index the first file would stay and the second would leave. The new one says the opposite.
         Assert.Null(VideoOf(db, "f1"));
         Assert.Equal("v", VideoOf(db, "f2"));
-        Assert.Equal("probable", db.Rows("SELECT confidence FROM pluginMatches WHERE file='f2'").Single()["confidence"]);
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='f1'"));
+        Assert.Equal("probable", db.Rows("SELECT confidence FROM sourceMatches WHERE file='f2'").Single()["confidence"]);
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE file='f1'"));
 
         // A run that fails is tried again a full interval later, and what was published stays.
         fail = true;
@@ -336,21 +336,21 @@ public class SourceIndexTests
         db.Run("UPDATE sourceSync SET intervalMinutes=0");
         await Sync(host, db);
         Assert.Null(db.Rows("SELECT due FROM sourceSync").Single()["due"]);
-        host.RemoveSource(plugin.Id);
+        host.RemoveSource(registration.Id);
     }
 
     [Fact]
     public async Task ScheduleIsGivenInMinutes()
     {
-        PluginHost host = null!;
+        SourceRegistry host = null!;
         await using var server = await EndpointServer.Start((app, store) => SourceCache.Map(app, store), (services, store) =>
         {
-            host = new PluginHost(store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+            host = new SourceRegistry(store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
             services.AddSingleton(host);
         });
         using var db = server.Seed();
-        var plugin = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
-        var root = "/admin/libraries/lib/metadata-sources/" + plugin.Id + "/cache";
+        var registration = host.AddSource(await Discover(), "Index", null, ["lib"], "index");
+        var root = "/admin/libraries/lib/metadata-sources/" + registration.Id + "/cache";
         async Task<(HttpStatusCode Status, string? Code, string? Field)> Put(int minutes, string collection = "hashIndex")
         {
             using var response = await server.Send(HttpMethod.Put, root + "/" + collection, EndpointServer.AdminToken, new { intervalMinutes = minutes });
@@ -369,9 +369,9 @@ public class SourceIndexTests
         using var listed = await server.Send(HttpMethod.Get, root, EndpointServer.AdminToken);
         Assert.Equal(525_600, (int)Assert.Single((await listed.Content.ReadFromJsonAsync<JsonArray>())!)!["intervalMinutes"]!);
         // An offline catalog is read on request only.
-        PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "offline");
+        SourceAdmin.EnableForLibrary(db, registration, "lib", true, "offline");
         Assert.Equal((HttpStatusCode.BadRequest, "offline_schedule", null), await Put(5, "videos"));
         Assert.Equal((HttpStatusCode.Accepted, null, null), await Put(0, "videos"));
-        host.RemoveSource(plugin.Id);
+        host.RemoveSource(registration.Id);
     }
 }

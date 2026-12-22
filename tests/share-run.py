@@ -79,7 +79,7 @@ for video in placeholders.values():
 
 source = admin("/admin/metadata-sources", "POST", {"endpoint": share + "/api/", "name": "Disposable", "apiKey": reader,
                                                    "libraries": []})["id"]
-binding = {"plugin": source, "endpoint": share + "/api/"}
+binding = {"sourceId": source, "endpoint": share + "/api/"}
 # A completed scan or a generated preview can advance the catalog during a review.
 # Re-read and validate the test library and destination before confirming a new preview.
 for _ in range(3):
@@ -87,7 +87,7 @@ for _ in range(3):
     review = preview["review"]
     mode = review["matchMode"]
     assert review["enablesMatching"] and mode in ("remote", "index"), review
-    assert review["plugin"] == source and review["endpoint"] == binding["endpoint"]
+    assert review["sourceId"] == source and review["endpoint"] == binding["endpoint"]
     assert review["impact"]["videos"] == 2 and review["impact"]["linked"] == 0
     assert review["observations"] == {"enabled": False}
     if mode == "index":
@@ -104,7 +104,7 @@ assert not admin(reports)["enabled"]
 
 
 # The share knows neither hash yet, so both stay placeholders.
-grant = lambda: next(p for p in admin(f"/admin/libraries/{library}/plugins")["plugins"] if p["id"] == source)
+grant = lambda: next(p for p in admin(f"/admin/libraries/{library}/metadata-sources")["sources"] if p["id"] == source)
 wait(lambda: grant()["unmatched"] == 2, "both hashes looked up without a match")
 assert all(v["generated"] for v in videos().values())
 
@@ -122,7 +122,7 @@ assert published["outcome"] == "published", published
 
 # Only Remote lookup needs a manual recheck. An index must pick up the change on its own.
 if mode == "remote":
-    admin(f"/admin/plugins/{source}/recheck", "POST", {})
+    admin(f"/admin/metadata-sources/{source}/recheck", "POST", {})
 adopted = wait(lambda: set(found := videos()) == set(titles.values()) and found,
                "the published titles", seconds=930 if mode == "index" else 180)
 assert {v["id"] for v in adopted.values()} == ids, "A match keeps the placeholder's video"

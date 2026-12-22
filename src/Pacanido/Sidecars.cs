@@ -123,21 +123,21 @@ static class Sidecars
 
     // Only the matcher can build this plan. Recheck permissions and source order after downloading
     // artwork, then publish the catalog, assignments and match confidence in the same transaction.
-    internal static void Import(Database store, LoadedPlugin plugin, string library, JsonObject plan, string confidence, SourceMatching? scope = null)
+    internal static void Import(Database store, CatalogSource registration, string library, JsonObject plan, string confidence, SourceMatching? scope = null)
     {
         using var db = store.Open();
         using var tx = db.BeginTransaction();
-        var owner = plugin.ProviderId;
+        var owner = registration.ProviderId;
         if (db.Rows("""
-            SELECT 1 FROM plugins p JOIN providers k ON k.id=p.provider JOIN providerAccess a ON a.provider=p.provider
-            WHERE p.enabled AND k.active AND p.id=$plugin AND p.provider=$owner AND a.library=$lib AND a.writable
-            """, ("plugin", plugin.Id), ("owner", owner), ("lib", library)).Count == 0) throw Access.Forbidden();
-        var sourcePlugin = plugin.Source == null ? null : plugin.Id;
-        if (sourcePlugin != null)
+            SELECT 1 FROM catalogSources p JOIN providers k ON k.id=p.provider JOIN providerAccess a ON a.provider=p.provider
+            WHERE p.enabled AND k.active AND p.id=$sourceId AND p.provider=$owner AND a.library=$lib AND a.writable
+            """, ("sourceId", registration.Id), ("owner", owner), ("lib", library)).Count == 0) throw Access.Forbidden();
+        var connectionId = registration.Source == null ? null : registration.Id;
+        if (connectionId != null)
         {
-            if (scope == null || scope.Plugin != sourcePlugin || scope.Library != library || !scope.Current(db))
+            if (scope == null || scope.SourceId != connectionId || scope.Library != library || !scope.Current(db))
                 throw new ApiError(409, "stale_match", "This source match is out of date.");
-            Metashare.LinkContext(db, library, sourcePlugin);
+            Metashare.LinkContext(db, library, connectionId);
         }
         var doc = plan["document"] as JsonObject ?? throw new ApiError(400, "missing_document", "Supply a sidecar document.", "document");
         if (doc["schemaVersion"] is not JsonValue schema || !schema.TryGetValue<string>(out var schemaVersion) || schemaVersion != "1") throw new ApiError(400, "unsupported_schema", "Unsupported sidecar schema.", "schemaVersion");
@@ -174,21 +174,21 @@ static class Sidecars
             throw new ApiError(400, "invalid_reference", "Unknown document reference.", local);
         var videoLocal = Required(video, "id");
         var videoId = Resolve(videoLocal);
-        if (sourcePlugin != null)
+        if (connectionId != null)
         {
             // The library's share can link a record while a match is staging artwork.
             foreach (var (local, kind) in kinds)
-                if (kind != "videos" && SourceLinks.Binding(db, library, sourcePlugin, kind, local) is { } linked && linked != mapping[local])
+                if (kind != "videos" && SourceLinks.Binding(db, library, connectionId, kind, local) is { } linked && linked != mapping[local])
                     throw new ApiError(409, "stale_match", "A source record link changed. Review the match again.");
-            var link = SourceLinks.Binding(db, library, sourcePlugin, "videos", videoLocal);
+            var link = SourceLinks.Binding(db, library, connectionId, "videos", videoLocal);
             if (link != JsonFields.Text(plan["sourceLink"], "sourceLink") || link != null && link != videoId)
                 throw new ApiError(409, "stale_match", "The source video link changed while the match was being applied.");
         }
-        PluginMatching.MergePlaceholders(db, library, videoId, plan);
+        MatchImport.MergePlaceholders(db, library, videoId, plan);
         var previousImages = new List<string>();
         if (bindings[videoLocal] is JsonObject)
         {
-            if (PluginMatching.Refusal(db, plugin, library, videoId) is { } refusal)
+            if (MatchImport.Refusal(db, registration, library, videoId) is { } refusal)
                 throw new MatchOutranked(refusal);
             if (JsonFields.Text(JsonFields.Object(bindings[videoLocal], "bindings." + videoLocal)!["action"], "bindings." + videoLocal + ".action") != "reuse")
             {
@@ -243,7 +243,7 @@ static class Sidecars
             {
                 var existing = db.Rows("SELECT * FROM " + table + " WHERE id=$id AND library=$lib", ("id", id), ("lib", library)).FirstOrDefault();
                 if (existing == null || (kind != "videos" && (string?)existing["kind"] != kind) || JsonFields.Integer(binding["revision"], "bindings." + local + ".revision") != (long)existing["revision"]!)
-                    throw new ApiError(409, "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
+                    throw new ApiError(409, kind == "videos" ? "stale_video" : "stale_record", "Refresh the binding for " + local + ".", "bindings." + local);
                 if (JsonFields.Text(binding["action"], "bindings." + local + ".action") == "reuse") continue;
                 stored = JsonNode.Parse((string)existing["data"]!)!.AsObject();
                 original = kind == "videos" ? new JsonObject() : (JsonObject)stored.DeepClone();
@@ -357,7 +357,7 @@ static class Sidecars
         // A reused video is not rewritten, but its files changed: the importer owns it from now on.
         Ownership.Claim(db, videoId, owner);
         foreach (var person in portraitTargets) db.Run("UPDATE records SET revision=revision WHERE id=$id", ("id", person));
-        if (sourcePlugin != null)
+        if (connectionId != null)
         {
             // A later version of this video must identify its people and
             // studios by stable source IDs. Only remember newly created
@@ -366,24 +366,24 @@ static class Sidecars
             // its worker creates and links them when it adopts the video.
             var source = db.Rows("""
                 SELECT s.connection,coalesce(p.name,p.id) AS name FROM metadataSources s
-                JOIN plugins p ON p.id=s.plugin WHERE p.id=$plugin
-                """, ("plugin", sourcePlugin)).Single();
+                JOIN catalogSources p ON p.id=s.sourceId WHERE p.id=$sourceId
+                """, ("sourceId", connectionId)).Single();
             var capabilities = System.Text.Json.JsonSerializer.Deserialize<MetadataSource>((string)source["connection"]!)!.Capabilities;
             foreach (var (local, kind) in kinds)
                 if (kind is "people" or "studios" && bindings[local] == null && MetadataSource.Identifier(local)
                     && (capabilities.CanSync(kind) || capabilities.HasCatalog && capabilities.Collections?.Contains(kind) == true))
-                    SourceLinks.Insert(db, library, sourcePlugin, (string)source["name"]!, kind, local, mapping[local]);
+                    SourceLinks.Insert(db, library, connectionId, (string)source["name"]!, kind, local, mapping[local]);
             db.Run("""
-                DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind='videos' AND video=$video AND remoteId<>$id;
-                INSERT OR IGNORE INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video)
-                SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM plugins WHERE id=$plugin
-                """, ("lib", library), ("plugin", sourcePlugin), ("id", videoLocal), ("video", videoId));
+                DELETE FROM sourceLinks WHERE library=$lib AND sourceId=$sourceId AND kind='videos' AND video=$video AND remoteId<>$id;
+                INSERT OR IGNORE INTO sourceLinks(library,sourceId,kind,remoteId,sourceName,video)
+                SELECT $lib,id,'videos',$id,coalesce(name,id),$video FROM catalogSources WHERE id=$sourceId
+                """, ("lib", library), ("sourceId", connectionId), ("id", videoLocal), ("video", videoId));
         }
         scope?.Batch?.Stage(db, videoLocal, videoId);
-        PluginMatching.Applied(db, plugin.Id, videoId, assigned, confidence);
-        if (sourcePlugin != null)
+        MatchImport.Applied(db, registration.Id, videoId, assigned, confidence);
+        if (connectionId != null)
             foreach (var file in assigned)
-                MatchObservations.Enqueue(db, library, plugin.Id, file);
+                MatchObservations.Enqueue(db, library, registration.Id, file);
         tx.Commit();
         copies.Kept = true;
         foreach (var asset in replaced.Concat(previousImages)) Artwork.Delete(asset);

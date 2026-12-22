@@ -1,17 +1,16 @@
 using Microsoft.Data.Sqlite;
 
 // One page per turn. The cursor and its staged rows always commit together, including on restart.
-sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundService
+sealed class SourceSync(SourceRegistry host, ILogger<SourceSync> log) : BackgroundService
 {
     // Building a first snapshot can take several minutes. Only the affected page waits.
     const int MaxPageRetries = 8;
 
-    sealed record Job(long Id, long Revision, string Plugin, string Collection, string Profile, bool Images,
+    sealed record Job(long Id, long Revision, string SourceId, string Collection, string Profile, bool Images,
         string? Checkpoint, string? Cursor, long Attempts, bool Recovering);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (host.SafeMode) return;
         long previous = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -38,7 +37,7 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
     {
         using var db = host.Store.Open();
         var row = db.Rows("""
-            SELECT s.*,l.profile FROM sourceSync s JOIN plugins p ON p.id=s.plugin JOIN libraries l ON l.id=s.library
+            SELECT s.*,l.profile FROM sourceSync s JOIN catalogSources p ON p.id=s.sourceId JOIN libraries l ON l.id=s.library
             WHERE p.enabled AND s.due<=$now AND s.state!='paused'
             ORDER BY s.id<=$previous,s.id LIMIT 1
             """, ("now", Scanner.Now), ("previous", previous)).FirstOrDefault();
@@ -53,25 +52,25 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
             revision++;
             row["attempts"] = 0L;
         }
-        return new(id, revision, (string)row["plugin"]!, (string)row["collection"]!, (string)row["profile"]!,
+        return new(id, revision, (string)row["sourceId"]!, (string)row["collection"]!, (string)row["profile"]!,
             (long)row["images"]! != 0, (string?)row["checkpoint"], (string?)row["cursor"], (long)row["attempts"]!, (long)row["recovering"]! != 0);
     }
 
     // Revoking a grant deletes the job. A pause or configuration change invalidates in-flight replies.
     static bool Current(SqliteConnection db, Job job) => db.Rows("""
-        SELECT 1 FROM sourceSync s JOIN plugins p ON p.id=s.plugin JOIN libraries l ON l.id=s.library
+        SELECT 1 FROM sourceSync s JOIN catalogSources p ON p.id=s.sourceId JOIN libraries l ON l.id=s.library
         WHERE s.id=$id AND s.revision=$rev AND p.enabled AND l.profile=$profile
         """, ("id", job.Id), ("rev", job.Revision), ("profile", job.Profile)).Count != 0;
 
     async Task Download(Job job, CancellationToken cancel)
     {
-        var source = host.Find(job.Plugin)?.Source;
+        var source = host.Find(job.SourceId)?.Source;
         try
         {
             bool CurrentPage()
             {
                 using var db = host.Store.Open();
-                return ReferenceEquals(host.Find(job.Plugin)?.Source, source) && Current(db, job);
+                return ReferenceEquals(host.Find(job.SourceId)?.Source, source) && Current(db, job);
             }
             using (var db = host.Store.Open())
             {
@@ -80,12 +79,12 @@ sealed class SourceSync(PluginHost host, ILogger<SourceSync> log) : BackgroundSe
                     throw new ApiError(400, "source_changed", "Check the collection, artwork and profile support, then update the sync settings.");
             }
             if (!CurrentPage()) return;
-            var page = await source.ReadPage(host, job.Plugin, job.Collection, job.Profile, job.Cursor ?? job.Checkpoint,
+            var page = await source.ReadPage(host, job.SourceId, job.Collection, job.Profile, job.Cursor ?? job.Checkpoint,
                 job.Checkpoint == null, job.Images, CurrentPage, cancel);
             cancel.ThrowIfCancellationRequested();
             using var write = host.Store.Open();
             using var tx = write.BeginTransaction();
-            if (!ReferenceEquals(host.Find(job.Plugin)?.Source, source) || !Current(write, job)) return;
+            if (!ReferenceEquals(host.Find(job.SourceId)?.Source, source) || !Current(write, job)) return;
             Save(write, job, page);
             tx.Commit();
         }

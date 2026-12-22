@@ -37,7 +37,7 @@ docker run --rm --network "container:$(docker compose ps -q pacanido)" \
 ```
 
 1. Use a test library with an unassigned copy of `signal-320.mp4`. The default Compose mount includes it under `/media`. Leave **Folder and file names** disabled for this test.
-2. Open **Metadata sources → Add source → Connect an API source**. Enter `http://127.0.0.1:8787/` as the base URL. Leave the key blank for the public example.
+2. Open **Metadata sources → Add source**. Enter `http://127.0.0.1:8787/` as the base URL. Leave the key blank for the public example.
 3. Select the library and choose **Remote lookup**. Select **Connect source**.
 4. Once the file has been scanned and hashed, open **Catalog → Videos** and look for *Signal study*. The example advertises batch support, so pacanido can call `v1/lookup/batch` even for one file.
 

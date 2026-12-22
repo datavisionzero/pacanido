@@ -10,19 +10,19 @@ static partial class Metashare
     {
         readonly Dictionary<string, Action<SqliteConnection, string>> incoming = [];
 
-        internal async Task Match(PluginHost host, SourceMatching scope, IReadOnlyList<MetadataSource.LookupFile> files,
+        internal async Task Match(SourceRegistry host, SourceMatching scope, IReadOnlyList<MetadataSource.LookupFile> files,
             MetadataSource.Answer[] answers, CancellationToken cancel)
         {
             using var db = host.Store.Open();
             var binding = Binding(db, scope.Library);
-            if (binding?["plugin"] as string != scope.Plugin || binding["due"] == null) throw Changed();
+            if (binding?["sourceId"] as string != scope.SourceId || binding["due"] == null) throw Changed();
             var endpoint = (string)binding["endpoint"]!;
-            var grant = Connection(db, host, scope.Library, scope.Plugin, endpoint);
+            var grant = Connection(db, host, scope.Library, scope.SourceId, endpoint);
             void Guard(SqliteConnection connection)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (!scope.Current(connection) || LinkContext(connection, scope.Library, scope.Plugin) != (string)binding["generation"]! ||
-                    grant != Connection(connection, host, scope.Library, scope.Plugin, endpoint)) throw Stale();
+                if (!scope.Current(connection) || LinkContext(connection, scope.Library, scope.SourceId) != (string)binding["generation"]! ||
+                    grant != Connection(connection, host, scope.Library, scope.SourceId, endpoint)) throw Stale();
             }
 
             var matches = new Dictionary<string, List<(int File, SourceMatching.Candidate Hit)>>();
@@ -90,7 +90,7 @@ static partial class Metashare
                     {
                         Guard(connection);
                         CheckProfile(connection, binding, live);
-                        var link = new Link(scope.Library, scope.Plugin, "videos", target, id);
+                        var link = new Link(scope.Library, scope.SourceId, "videos", target, id);
                         if (link.Stored(connection) != null) return;
                         link.Save(connection, "incoming", row);
                         reads.Confirm(connection, link, row);

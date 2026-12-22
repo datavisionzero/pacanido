@@ -12,14 +12,14 @@ static class SourceCache
     {
         AdminCatalog.Authorize(ctx, db, library);
         return (string?)db.Rows("""
-            SELECT l.profile FROM libraryPlugins lp JOIN metadataSources s ON s.plugin=lp.plugin JOIN libraries l ON l.id=lp.library
-            WHERE lp.library=$lib AND lp.plugin=$id
+            SELECT l.profile FROM librarySources lp JOIN metadataSources s ON s.sourceId=lp.sourceId JOIN libraries l ON l.id=lp.library
+            WHERE lp.library=$lib AND lp.sourceId=$id
             """, ("lib", library), ("id", id)).FirstOrDefault()?["profile"]
             ?? throw new ApiError(404, "unknown_source", "This source is not enabled for the library.");
     }
 
     static long Job(SqliteConnection db, string library, string id, string collection) =>
-        (long?)db.Rows("SELECT id FROM sourceSync WHERE library=$lib AND plugin=$id AND collection=$kind",
+        (long?)db.Rows("SELECT id FROM sourceSync WHERE library=$lib AND sourceId=$id AND collection=$kind",
             ("lib", library), ("id", id), ("kind", collection)).FirstOrDefault()?["id"]
         ?? throw new ApiError(404, "unknown_collection", "The collection is not cached.");
 
@@ -33,11 +33,11 @@ static class SourceCache
                 SELECT s.collection,s.state,s.intervalMinutes,s.images,s.completedAt,s.due,s.processed,s.error,
                     (SELECT count(*) FROM sourceRecords WHERE job=s.id AND pending=0) AS records,
                     (SELECT coalesce(sum(bytes),0) FROM sourceRecords WHERE job=s.id) AS bytes
-                FROM sourceSync s WHERE s.library=$lib AND s.plugin=$id ORDER BY s.collection
+                FROM sourceSync s WHERE s.library=$lib AND s.sourceId=$id ORDER BY s.collection
                 """, ("lib", library), ("id", id));
         });
 
-        app.MapPut(Root + "/{collection}", (HttpContext ctx, PluginHost host, string library, string id, string collection, SyncSettings input) =>
+        app.MapPut(Root + "/{collection}", (HttpContext ctx, SourceRegistry host, string library, string id, string collection, SyncSettings input) =>
         {
             using var db = store.Open();
             using var tx = db.BeginTransaction();
@@ -48,21 +48,21 @@ static class SourceCache
                 throw new ApiError(400, "unsupported_collection", "Check the enabled source, collection, profile and image support.");
             if (input.IntervalMinutes is not (0 or >= MinInterval and <= 525_600))
                 throw new ApiError(400, "invalid_field", "Use 0 for manual sync or 5–525600 minutes.", "intervalMinutes");
-            if (input.IntervalMinutes != 0 && db.Rows("SELECT 1 FROM libraryPlugins WHERE library=$lib AND plugin=$id AND matchMode='offline'",
+            if (input.IntervalMinutes != 0 && db.Rows("SELECT 1 FROM librarySources WHERE library=$lib AND sourceId=$id AND matchMode='offline'",
                 ("lib", library), ("id", id)).Count != 0)
                 throw new ApiError(400, "offline_schedule", "Use manual sync in offline mode.");
-            var args = new (string, object?)[] { ("lib", library), ("plugin", id), ("kind", collection), ("images", input.Images),
+            var args = new (string, object?)[] { ("lib", library), ("sourceId", id), ("kind", collection), ("images", input.Images),
                 ("interval", input.IntervalMinutes), ("now", Scanner.Now), ("rebuild", input.Rebuild) };
             db.Run("""
-                INSERT INTO sourceSync(library,plugin,collection,images,intervalMinutes,state,due)
-                VALUES($lib,$plugin,$kind,$images,$interval,'syncing',$now)
-                ON CONFLICT(library,plugin,collection) DO UPDATE SET
+                INSERT INTO sourceSync(library,sourceId,collection,images,intervalMinutes,state,due)
+                VALUES($lib,$sourceId,$kind,$images,$interval,'syncing',$now)
+                ON CONFLICT(library,sourceId,collection) DO UPDATE SET
                     checkpoint=CASE WHEN NOT $rebuild AND images=$images THEN checkpoint END,
                     cursor=CASE WHEN NOT $rebuild AND images=$images THEN cursor END,
                     processed=CASE WHEN NOT $rebuild AND images=$images AND cursor IS NOT NULL THEN processed ELSE 0 END,
                     images=$images,intervalMinutes=$interval,state='syncing',due=$now,error=NULL,attempts=0,recovering=0,revision=revision+1;
                 DELETE FROM sourceRecords WHERE pending=1 AND job IN
-                    (SELECT id FROM sourceSync WHERE library=$lib AND plugin=$plugin AND collection=$kind AND cursor IS NULL)
+                    (SELECT id FROM sourceSync WHERE library=$lib AND sourceId=$sourceId AND collection=$kind AND cursor IS NULL)
                 """, args);
             tx.Commit();
             return Results.Accepted();

@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 sealed class Database
 {
-    public const int SchemaVersion = 27;
+    public const int SchemaVersion = 28;
     readonly string connectionString;
     public Database(string directory)
     {
@@ -27,6 +27,10 @@ sealed class Database
         using var tx = db.BeginTransaction();
         if (legacy)
         {
+            foreach (var trigger in db.Rows("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync!_%' ESCAPE '!'"))
+                db.Run("DROP TRIGGER [" + trigger["name"] + "]");
+            db.Run("DROP TRIGGER IF EXISTS shareGrantRemoved; DROP TRIGGER IF EXISTS shareSourceDisabled");
+            if (version < 28) MigrateSourceTables(db);
             // Column additions are idempotent, so an upgrade from any earlier schema
             // converges on the current definition. Data steps follow below by version.
             void AddColumn(string table, string column, string definition)
@@ -64,10 +68,10 @@ sealed class Database
                 AddColumn("sprites", "format", "TEXT NOT NULL DEFAULT 'jpeg'");
             }
             AddColumn("profiles", "revision", "INTEGER NOT NULL DEFAULT 1");
-            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='libraryPlugins'").Count > 0)
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='librarySources'").Count > 0)
             {
-                AddColumn("libraryPlugins", "matchMode", "TEXT NOT NULL DEFAULT 'remote'");
-                AddColumn("libraryPlugins", "matchGeneration", "TEXT NOT NULL DEFAULT ''");
+                AddColumn("librarySources", "matchMode", "TEXT NOT NULL DEFAULT 'remote'");
+                AddColumn("librarySources", "matchGeneration", "TEXT NOT NULL DEFAULT ''");
             }
             AddColumn("libraries", "scanInterval", "INTEGER NOT NULL DEFAULT 3600");
             AddColumn("libraries", "previewEnabled", "INTEGER NOT NULL DEFAULT 1");
@@ -93,28 +97,26 @@ sealed class Database
             AddColumn("profiles", "updatedAt", "INTEGER");
             AddColumn("profiles", "publisherRevision", "INTEGER");
             AddColumn("videos", "owner", "TEXT");
-            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugins'").Count > 0)
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalogSources'").Count > 0)
             {
-                AddColumn("plugins", "name", "TEXT");
-                AddColumn("plugins", "recheckDays", "INTEGER NOT NULL DEFAULT 0");
+                AddColumn("catalogSources", "name", "TEXT");
+                AddColumn("catalogSources", "recheckDays", "INTEGER NOT NULL DEFAULT 0");
             }
             if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sourceRecords'").Count > 0)
                 AddColumn("sourceRecords", "publishedOn", "TEXT");
-            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pluginMatches'").Count > 0)
+            if (db.Rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sourceMatches'").Count > 0)
             {
-                AddColumn("pluginMatches", "confidence", "TEXT");
+                AddColumn("sourceMatches", "confidence", "TEXT");
                 if (db.Rows("SELECT 1 FROM sqlite_master WHERE name='observationQueue'").Count > 0)
                     db.Run("DELETE FROM observationQueue WHERE remote IS NULL");
                 // Suggestions are gone. Their files are matched again under the current rules.
-                db.Run("DELETE FROM pluginMatches WHERE state IN ('suggested','dismissed')");
+                db.Run("DELETE FROM sourceMatches WHERE state IN ('suggested','dismissed')");
             }
             // Metadata is written on the share only. Editing, locks, handovers and the comparison
             // with the share leave the schema, and none of their data is kept.
-            foreach (var trigger in db.Rows("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync!_%' ESCAPE '!'"))
-                db.Run("DROP TRIGGER [" + trigger["name"] + "]");
             foreach (var table in new[] { "editorPaths", "editorItems", "editorOperations", "handovers", "shareDecisions", "shareLinkProof", "retries" })
                 db.Run("DROP TABLE IF EXISTS " + table);
-            foreach (var (table, column) in new[] { ("videos", "locked"), ("plugins", "autoApply"), ("libraries", "profileLocked"), ("pluginMatches", "result"), ("shareRecords", "held"), ("shareRecords", "base"), ("shareRecords", "localBase") })
+            foreach (var (table, column) in new[] { ("videos", "locked"), ("catalogSources", "autoApply"), ("libraries", "profileLocked"), ("sourceMatches", "result"), ("shareRecords", "held"), ("shareRecords", "base"), ("shareRecords", "localBase") })
                 if (db.Rows("PRAGMA table_info(" + table + ")").Any(r => (string?)r["name"] == column))
                     db.Run("ALTER TABLE " + table + " DROP COLUMN " + column);
             // Schedules count in minutes.
@@ -175,19 +177,19 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS intervals(user TEXT REFERENCES users ON DELETE CASCADE,file TEXT REFERENCES files,session TEXT NOT NULL,startMs INTEGER NOT NULL,endMs INTEGER NOT NULL,actionAt INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS feedback(user TEXT REFERENCES users ON DELETE CASCADE,subject TEXT NOT NULL,favorite INTEGER,favoriteAt INTEGER,reaction TEXT,reactionAt INTEGER,rating INTEGER,ratingAt INTEGER,watched INTEGER,watchedAt INTEGER,PRIMARY KEY(user,subject));
             CREATE TABLE IF NOT EXISTS progress(user TEXT REFERENCES users, file TEXT REFERENCES files, positionMs INTEGER NOT NULL,actionAt INTEGER NOT NULL DEFAULT 0,hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user,file));
-            CREATE TABLE IF NOT EXISTS plugins(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,version TEXT,enabled INTEGER NOT NULL DEFAULT 1,
-                settings TEXT NOT NULL DEFAULT '{}',failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT,
+            CREATE TABLE IF NOT EXISTS catalogSources(id TEXT PRIMARY KEY,provider TEXT NOT NULL UNIQUE REFERENCES providers,enabled INTEGER NOT NULL DEFAULT 1,
+                apiKey TEXT,failures INTEGER NOT NULL DEFAULT 0,disabledReason TEXT,name TEXT,
                 -- Remote lookup asks again for files without a match after this many days; 0 never does.
                 recheckDays INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS metadataSources(plugin TEXT PRIMARY KEY REFERENCES plugins ON DELETE CASCADE,connection TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS libraryPlugins(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,
+            CREATE TABLE IF NOT EXISTS metadataSources(sourceId TEXT PRIMARY KEY REFERENCES catalogSources ON DELETE CASCADE,connection TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS librarySources(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,sourceId TEXT NOT NULL REFERENCES catalogSources ON DELETE CASCADE,
                 priority INTEGER NOT NULL,settings TEXT NOT NULL DEFAULT '{}',matchMode TEXT NOT NULL DEFAULT 'remote',
-                matchGeneration TEXT NOT NULL DEFAULT '',PRIMARY KEY(library,plugin));
+                matchGeneration TEXT NOT NULL DEFAULT '',PRIMARY KEY(library,sourceId));
             CREATE TABLE IF NOT EXISTS observationGrants(
-                library TEXT NOT NULL,plugin TEXT NOT NULL,token TEXT NOT NULL UNIQUE,endpoint TEXT NOT NULL,
+                library TEXT NOT NULL,sourceId TEXT NOT NULL,token TEXT NOT NULL UNIQUE,endpoint TEXT NOT NULL,
                 identity TEXT,permission TEXT NOT NULL,checkedAt INTEGER,lastAt INTEGER,results TEXT,error TEXT,
                 attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(library,plugin),FOREIGN KEY(library,plugin) REFERENCES libraryPlugins ON DELETE CASCADE);
+                PRIMARY KEY(library,sourceId),FOREIGN KEY(library,sourceId) REFERENCES librarySources ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS observationQueue(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,token TEXT NOT NULL REFERENCES observationGrants(token) ON DELETE CASCADE,
                 file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,hash TEXT NOT NULL,localVideo TEXT,
@@ -199,17 +201,17 @@ sealed class Database
             CREATE TABLE IF NOT EXISTS observationReceipts(digest TEXT PRIMARY KEY,status TEXT NOT NULL);
             -- Provenance outlives cached pages, library grants and removal of the remote service.
             CREATE TABLE IF NOT EXISTS sourceLinks(
-                library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,kind TEXT NOT NULL,remoteId TEXT NOT NULL,
+                library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,sourceId TEXT NOT NULL,kind TEXT NOT NULL,remoteId TEXT NOT NULL,
                 sourceName TEXT NOT NULL,record TEXT REFERENCES records ON DELETE CASCADE,video TEXT REFERENCES videos ON DELETE CASCADE,
-                CHECK ((record IS NULL) <> (video IS NULL)),PRIMARY KEY(library,plugin,kind,remoteId));
+                CHECK ((record IS NULL) <> (video IS NULL)),PRIMARY KEY(library,sourceId,kind,remoteId));
             CREATE INDEX IF NOT EXISTS sourceLinkedRecord ON sourceLinks(record);
             CREATE INDEX IF NOT EXISTS sourceLinkedVideo ON sourceLinks(video);
             CREATE TABLE IF NOT EXISTS sourceSync(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,plugin TEXT NOT NULL REFERENCES metadataSources ON DELETE CASCADE,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,library TEXT NOT NULL,sourceId TEXT NOT NULL REFERENCES metadataSources ON DELETE CASCADE,
                 collection TEXT NOT NULL,images INTEGER NOT NULL,intervalMinutes INTEGER NOT NULL,state TEXT NOT NULL,
                 revision INTEGER NOT NULL DEFAULT 0,checkpoint TEXT,cursor TEXT,processed INTEGER NOT NULL DEFAULT 0,
                 completedAt INTEGER,due INTEGER,error TEXT,attempts INTEGER NOT NULL DEFAULT 0,recovering INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(library,plugin,collection),FOREIGN KEY(library,plugin) REFERENCES libraryPlugins ON DELETE CASCADE);
+                UNIQUE(library,sourceId,collection),FOREIGN KEY(library,sourceId) REFERENCES librarySources ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS sourceRecords(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER NOT NULL REFERENCES sourceSync ON DELETE CASCADE,
                 pending INTEGER NOT NULL,remoteId TEXT NOT NULL,name TEXT COLLATE NOCASE,externalId1 TEXT,externalId2 TEXT,
@@ -227,18 +229,14 @@ sealed class Database
                 record INTEGER NOT NULL REFERENCES sourceRecords ON DELETE CASCADE,version TEXT NOT NULL,algorithm TEXT NOT NULL,
                 value TEXT NOT NULL,PRIMARY KEY(record,version,algorithm));
             CREATE INDEX IF NOT EXISTS sourceHashLookup ON sourceHashes(value,algorithm,record);
-            CREATE TABLE IF NOT EXISTS pluginMatches(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,
+            CREATE TABLE IF NOT EXISTS sourceMatches(sourceId TEXT NOT NULL REFERENCES catalogSources ON DELETE CASCADE,file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,
                 -- applied, none, failed or outranked. An applied match carries exact or probable.
-                state TEXT NOT NULL,video TEXT,error TEXT,at INTEGER NOT NULL,confidence TEXT,PRIMARY KEY(plugin,file));
+                state TEXT NOT NULL,video TEXT,error TEXT,at INTEGER NOT NULL,confidence TEXT,PRIMARY KEY(sourceId,file));
             -- The viewer data of a video waits here for its only file, which a source released, to join its next video.
             CREATE TABLE IF NOT EXISTS fileFollows(file TEXT PRIMARY KEY REFERENCES files ON DELETE CASCADE,video TEXT NOT NULL REFERENCES videos ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS sourceRequests(address TEXT NOT NULL,day TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(address,day));
-            CREATE TABLE IF NOT EXISTS pluginTasks(plugin TEXT NOT NULL REFERENCES plugins ON DELETE CASCADE,name TEXT NOT NULL,lastRun INTEGER,lastError TEXT,PRIMARY KEY(plugin,name));
-            CREATE TABLE IF NOT EXISTS fileHashes(file TEXT NOT NULL REFERENCES files ON DELETE CASCADE,algorithm TEXT NOT NULL,value TEXT,error TEXT,PRIMARY KEY(file,algorithm));
-            CREATE TABLE IF NOT EXISTS serverSettings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS pluginMatches_file ON pluginMatches(file);
-            CREATE INDEX IF NOT EXISTS pluginMatches_state ON pluginMatches(state);
-            CREATE INDEX IF NOT EXISTS fileHashes_value ON fileHashes(algorithm,value);
+            CREATE INDEX IF NOT EXISTS sourceMatches_file ON sourceMatches(file);
+            CREATE INDEX IF NOT EXISTS sourceMatches_state ON sourceMatches(state);
             CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
             CREATE INDEX IF NOT EXISTS files_video ON files(video);
             CREATE INDEX IF NOT EXISTS files_oshash ON files(oshash);
@@ -270,35 +268,29 @@ sealed class Database
             """, ("id", Guid.NewGuid().ToString()));
         if (legacy) db.Run("REINDEX NOCASE");
         Alternatives.Initialize(db, legacy);
-        Sync.Initialize(db, resetMedia: legacy && version < 27);
         // Data steps, keyed on the schema version the database is upgraded from.
         if (legacy && version < 11)
             db.Run("UPDATE sessions SET lastUsed=$now WHERE lastUsed IS NULL; UPDATE changes SET at=$now WHERE at IS NULL", ("now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         if (legacy && version < 13)
         {
-            // Profiles that a plugin registered belong to the plugin; all others are now managed by the administrator.
-            db.Run("""
-                UPDATE profiles SET source='plugin',origin=(SELECT id FROM plugins WHERE provider=profiles.owner) WHERE owner IN(SELECT provider FROM plugins);
-                UPDATE profiles SET name=id WHERE name IS NULL;
-                UPDATE plugins SET name=(SELECT substr(name,9) FROM providers WHERE id=plugins.provider AND name LIKE 'Plugin: %') WHERE name IS NULL;
-                """);
-            // A video imported by a plugin belongs to that plugin. Otherwise the only writable API key of the
+            db.Run("UPDATE profiles SET name=id WHERE name IS NULL");
+            // A video imported by a source belongs to that source. Otherwise the only writable API key of the
             // library is taken as the owner; with several keys the video has no owner until one takes it over.
             db.Run("""
-                UPDATE videos SET owner=(SELECT p.provider FROM pluginMatches m JOIN plugins p ON p.id=m.plugin WHERE m.video=videos.id AND m.state='applied' ORDER BY m.at LIMIT 1)
-                WHERE owner IS NULL AND EXISTS(SELECT 1 FROM pluginMatches m WHERE m.video=videos.id AND m.state='applied' AND m.plugin IN(SELECT id FROM plugins));
-                UPDATE videos SET owner=(SELECT a.provider FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM plugins))
-                WHERE owner IS NULL AND (SELECT count(*) FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM plugins))=1;
-                INSERT OR IGNORE INTO libraryPlugins(library,plugin,priority)
-                SELECT a.library,p.id,row_number() OVER (PARTITION BY a.library ORDER BY p.id) FROM providerAccess a JOIN plugins p ON p.provider=a.provider WHERE a.writable;
+                UPDATE videos SET owner=(SELECT p.provider FROM sourceMatches m JOIN catalogSources p ON p.id=m.sourceId WHERE m.video=videos.id AND m.state='applied' ORDER BY m.at LIMIT 1)
+                WHERE owner IS NULL AND EXISTS(SELECT 1 FROM sourceMatches m WHERE m.video=videos.id AND m.state='applied' AND m.sourceId IN(SELECT id FROM catalogSources));
+                UPDATE videos SET owner=(SELECT a.provider FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM catalogSources))
+                WHERE owner IS NULL AND (SELECT count(*) FROM providerAccess a WHERE a.library=videos.library AND a.writable AND a.provider NOT IN(SELECT provider FROM catalogSources))=1;
+                INSERT OR IGNORE INTO librarySources(library,sourceId,priority)
+                SELECT a.library,p.id,row_number() OVER (PARTITION BY a.library ORDER BY p.id) FROM providerAccess a JOIN catalogSources p ON p.provider=a.provider WHERE a.writable;
                 """);
         }
         // Preserve reference-only grants from before local matching was available.
         if (legacy && version < 19)
             db.Run("""
-                UPDATE libraryPlugins AS lp SET matchMode='off' WHERE plugin IN (SELECT plugin FROM metadataSources)
-                AND NOT EXISTS(SELECT 1 FROM plugins p JOIN providerAccess a ON a.provider=p.provider
-                    WHERE p.id=lp.plugin AND a.library=lp.library AND a.writable)
+                UPDATE librarySources AS lp SET matchMode='off' WHERE sourceId IN (SELECT sourceId FROM metadataSources)
+                AND NOT EXISTS(SELECT 1 FROM catalogSources p JOIN providerAccess a ON a.provider=p.provider
+                    WHERE p.id=lp.sourceId AND a.library=lp.library AND a.writable)
                 """);
         // Release dates of videos synchronized before they were indexed. date(x)=x accepts only real yyyy-MM-dd days.
         if (legacy && version < 22)
@@ -308,10 +300,69 @@ sealed class Database
                         WHERE p.record=sourceRecords.id AND json_valid(p.payload)))
                 WHERE job IN (SELECT id FROM sourceSync WHERE collection='videos')
                 """);
+        if (legacy && version < 28) RetirePackages(db);
+        // Owner kinds and match confidence in journal projections must agree with the new catalog.
+        Sync.Initialize(db, resetMedia: legacy && version < 28);
         Metashare.Initialize(db);
         Profiles.Seed(db);
         tx.Commit();
     }
+
+    // Schema 27 shared storage for executable packages, API connections and file names.
+    // Rename in place so IDs, foreign keys, match generations, cache jobs and share pins survive.
+    static void MigrateSourceTables(SqliteConnection db)
+    {
+        bool Exists(string name) => db.Rows("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=$name", ("name", name)).Count != 0;
+        bool Has(string table, string column) => db.Rows("PRAGMA table_info(" + table + ")").Any(r => (string?)r["name"] == column);
+        db.Run("""
+            DROP TABLE IF EXISTS pluginTasks;
+            DROP TABLE IF EXISTS fileHashes;
+            DROP INDEX IF EXISTS pluginMatches_file;
+            DROP INDEX IF EXISTS pluginMatches_state;
+            """);
+        if (Exists("serverSettings"))
+        {
+            db.Run("DELETE FROM serverSettings WHERE key='pluginRepositories'");
+            if (db.Rows("SELECT 1 FROM serverSettings LIMIT 1").Count == 0) db.Run("DROP TABLE serverSettings");
+        }
+        if (Exists("plugins"))
+        {
+            db.Run("ALTER TABLE plugins RENAME TO catalogSources; ALTER TABLE catalogSources ADD COLUMN apiKey TEXT");
+            if (Has("catalogSources", "settings"))
+            {
+                if (Exists("metadataSources"))
+                    db.Run("UPDATE catalogSources SET apiKey=json_extract(settings,'$.apiKey') WHERE id IN (SELECT plugin FROM metadataSources)");
+                db.Run("ALTER TABLE catalogSources DROP COLUMN settings");
+            }
+            if (Has("catalogSources", "version")) db.Run("ALTER TABLE catalogSources DROP COLUMN version");
+        }
+        if (Exists("libraryPlugins")) db.Run("ALTER TABLE libraryPlugins RENAME TO librarySources");
+        if (Exists("pluginMatches")) db.Run("ALTER TABLE pluginMatches RENAME TO sourceMatches");
+        foreach (var table in new[] { "librarySources", "sourceMatches", "metadataSources", "observationGrants",
+            "sourceLinks", "sourceSync", "sharePins", "metashare", "shareRecords", "shareRedirects" })
+            if (Has(table, "plugin")) db.Run("ALTER TABLE " + table + " RENAME COLUMN plugin TO sourceId");
+    }
+
+    // Treat package removal like removing a source. Keep imported records, files, personal
+    // data and profile definitions. An old internal identity must never become a usable API key.
+    static void RetirePackages(SqliteConnection db) => db.Run("""
+        UPDATE profiles SET source='admin',origin=NULL,owner=NULL
+            WHERE source='plugin' OR owner IN (SELECT provider FROM catalogSources);
+        CREATE TEMP TABLE retiredProviders AS SELECT provider FROM catalogSources c
+            WHERE id<>$names AND NOT EXISTS(SELECT 1 FROM metadataSources s WHERE s.sourceId=c.id);
+        DELETE FROM sourceMatches WHERE state='outranked' AND file IN (
+            SELECT f.id FROM files f JOIN videos v ON v.id=f.video JOIN retiredProviders r ON r.provider=v.owner);
+        UPDATE videos SET owner=NULL WHERE owner IN (SELECT provider FROM retiredProviders);
+        DELETE FROM providerAccess WHERE provider IN (SELECT provider FROM retiredProviders);
+        DELETE FROM staged WHERE owner IN (SELECT provider FROM retiredProviders);
+        DELETE FROM catalogSources WHERE provider IN (SELECT provider FROM retiredProviders);
+        DELETE FROM providers WHERE id IN (SELECT provider FROM retiredProviders);
+        DROP TABLE retiredProviders;
+        UPDATE catalogSources SET name=coalesce(name,id);
+        UPDATE providers SET name='Source: ' || (SELECT name FROM catalogSources WHERE provider=providers.id)
+            WHERE id IN (SELECT provider FROM catalogSources);
+        """, ("names", FileNames.Id));
+
     public SqliteConnection Open()
     {
         var db = new SqliteConnection(connectionString);

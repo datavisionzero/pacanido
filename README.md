@@ -2,7 +2,7 @@
 
 A self-hosted video catalog and Direct Play server with a .NET 10 server, SQLite storage, a React administration console and a browser player. See the [product vision](VISION.md) and [API changes](#updates-and-compatibility).
 
-**Metadata is edited on Metashare.** The server creates playable placeholders from file names and matches files by hash against a share or another [metadata source](#metadata-sources). The console shows the results. See the Metashare-first plan (`metashare-first-plan.md` in the Editor repository), [server tasks](metashare-first-server.md), [share setup](docs/metashare.md) and [0.5.1 changes](docs/releases/v0.5.1.md).
+**Metadata is edited on Metashare.** The server creates playable placeholders from file names and matches files by hash against a share or another [metadata source](#metadata-sources). The console shows the results. See [share setup](docs/metashare.md) and [0.6.0 changes](docs/releases/v0.6.0.md).
 
 **Using a metadata service?** [Connect a source](#metadata-sources) to match files by hash, keep a local reference catalog or work offline.
 
@@ -18,7 +18,7 @@ docker run -d --name pacanido-test -p 127.0.0.1:8080:8080 \
   -v pacanido-test-data:/data -v "$PWD/samples/library:/media:ro" pacanido:metashare-first
 ```
 
-The [published release](https://github.com/datavisionzero/pacanido/releases/tag/v0.5.1) includes the developer kit and offline image archives.
+The [published release](https://github.com/datavisionzero/pacanido/releases/tag/v0.6.0) includes the developer kit and offline image archives.
 
 On a NAS, paste [`compose.yaml`](compose.yaml) into the container manager as a new project or stack and change the media folder line to the folder with your videos. [Install Pacanido on a NAS](docs/nas.md) has step-by-step guides for Synology, QNAP, UGREEN, TrueNAS, Portainer and Unraid, and describes the image tags.
 
@@ -38,7 +38,7 @@ The server writes only to its data folder (`/data`) and reads the media folder (
 
 By default the data lives in a Docker volume, which works with any `PUID` and `PGID`. To keep it with your other NAS data and backups, set `PACANIDO_DATA_SOURCE` or change the data line in `compose.yaml` to a folder such as `/volume1/docker/pacanido`. Create the folder before the first start and make `PUID:PGID` its owner. Docker creates a missing folder as root, which the server cannot write. Keep the data folder on a local disk of the NAS, not on an NFS or SMB mount, because the SQLite database does not work reliably on network file systems.
 
-If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.5.1 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
+If the data folder is not writable, the server stops and its log names the user and group it runs as. **System → Processing** in the admin console shows whether the data folder is writable, whether the media folder is readable and which user and group the server runs as. After changing `PUID` or `PGID` for an existing data folder or volume, give the new user its files, for example with `sudo chown -R 1026:100 /volume1/docker/pacanido`. For a Docker volume, run `docker run --rm -u 0 -v pacanido_data:/data --entrypoint chown ghcr.io/datavisionzero/pacanido:0.6.0 -R 1026:100 /data`; the volume name has the Compose project name as prefix.
 
 ### Connect Android TV over HTTP on your LAN
 
@@ -101,11 +101,11 @@ Select **Catalog** in the administration console, then **All files**. Search pat
 
 ## Updates and compatibility
 
-Upgrade to [0.5.1](docs/releases/v0.5.1.md) before moving a bound share to Metashare 0.1.0-rc.4. The database schema is unchanged from 0.5.0. If you run an earlier version, review the [breaking changes in 0.5.0](docs/releases/v0.5.0.md) before upgrading. Keep a complete backup of the stopped data volume. A fresh installation is the simplest way to try the new server.
+**Back up the stopped data volume before upgrading to [0.6.0](docs/releases/v0.6.0.md).** The server takes an additional SQLite backup before migrating to schema 28. For installations older than 0.5.0, review the [earlier breaking changes](docs/releases/v0.5.0.md) too.
 
-- **Data.** Schema 27 discards the old editing queues, decisions, locks and pending operations. The server takes a database copy before changing a previous installation. Restore a complete backup to go back.
-- **Media and provider APIs.** Use the [version 3.0.0 contract](contracts/openapi-v1.json) and start a fresh snapshot. The [sidecar schema](contracts/sidecar-v1.schema.json) remains at version 1. The Editor connects directly to Metashare.
-- **Plugins.** Build matchers with the [plugin API](PLUGINS.md) from this tree. They return a match result for the server to import. Provider keys can read metadata and optionally upload generated sprites.
+- **Existing libraries.** Metashare bindings, API connections, priorities, file name settings, matches, downloaded collections and viewer data carry over. The server keeps profiles supplied by packages as administrator profiles.
+- **Removed extensions.** The server no longer loads .NET plugins. Videos imported by a package retain their metadata and file assignments and become unowned. The migration removes package registrations, grants, tasks, custom hashes and repository settings. It leaves old package and data directories untouched. To keep using an external catalog, connect a [Metadata Source service](#metadata-sources).
+- **Media and provider APIs.** The [HTTP contract](contracts/openapi-v1.json) remains at 3.0.0 and the [sidecar schema](contracts/sidecar-v1.schema.json) at version 1. Clients that inspect video ownership should accept `owner.kind` values `source` and `key`, or a null owner. Take a new snapshot when a pre-upgrade cursor returns `snapshot_required`.
 - **Separate interfaces.** The [Metadata Source API](contracts/metadata-source-v1.md#compatibility-and-releases) remains a draft. The [SDKs](sdk/README.md) have their own versions. Administration routes under `/admin` are internal and can change.
 
 To update Compose, [back up the stopped data volume](#backup-and-restore), change both server and discovery image tags to the same exact version, then run `docker compose pull` and `docker compose up -d`. Preserve the existing volume and media paths. To roll back, stop the new server, restore the complete backup and start the previous image.
@@ -124,13 +124,12 @@ Open the database only through the server. The server replaces SQLite's `NOCASE`
 | --- | --- | --- |
 | A service that offers metadata to pacanido users | [Metadata Source API v1 draft](contracts/metadata-source-v1.md) | pacanido calls your HTTPS service. |
 | An application that reads a pacanido library, exports sidecars or supplies sprite sheets | [Provider API](contracts/README.md#provider-workflow) | Your application calls pacanido with a provider key. |
-| A .NET extension for matching, hashing or scheduled tasks | [Plugin API](PLUGINS.md#writing-a-plugin) | Your code runs inside the pacanido server. |
 
-No interface of the server edits metadata. Titles, people, studios and covers are written on a Metashare share or arrive with the match of a metadata source or plugin.
+No interface of the server edits metadata. Titles, people, studios and covers are written on a Metashare share or come from a metadata source.
 
 ### Implement the Metadata Source API
 
-Start with [discovery and a single lookup](contracts/metadata-source-v1.md#getting-started-in-5-minutes), or offer just a searchable collection such as people. Each service advertises its own capabilities. Administrators can connect it without installing a plugin or restarting the server.
+Start with [discovery and a single lookup](contracts/metadata-source-v1.md#getting-started-in-5-minutes), or offer just a searchable collection such as people. Each service advertises its own capabilities. Administrators can connect it while the server is running.
 
 Use the [OpenAPI document](contracts/metadata-source-v1.json) with its [sidecar schema](contracts/sidecar-v1.schema.json). [Run the Python example](examples/metadata-source/README.md) and [check your service](contracts/metadata-source-v1.md#implement-and-test-a-service) with the [conformance tests](tests/metadata-source-contract.py).
 
@@ -138,21 +137,25 @@ Use the [OpenAPI document](contracts/metadata-source-v1.json) with its [sidecar 
 
 The live OpenAPI document is at `/openapi/v1.json`. The [checked-in API contract](contracts/openapi-v1.json), version 3.0.0, and the [portable document schema](contracts/sidecar-v1.schema.json) accompany each release kit. A provider presents its key as a Bearer credential. Native media clients use a separate, revocable user credential. See the [SDK compatibility and examples](sdk/README.md).
 
-A video has at most one owner: the metadata source or plugin whose match wrote it. A video that an API key wrote under 0.4.x keeps that key as its owner. Video lists and details carry `generated`, which marks a placeholder made from the file name, and `matchConfidence`, which is `exact`, `probable` or null. Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
+A video has at most one owner, usually the metadata source that supplied the match. A video that an API key wrote under 0.4.x keeps that key as its owner. Video lists and details carry `generated`, which marks a placeholder made from the file name, and `matchConfidence`, which is `exact`, `probable` or null. Providers can discover granted libraries, read per-library `/scan-status`, synchronize a compact file inventory with `/snapshot?view=hashes` and `/changes?view=hashes`, and look up records by exact `externalId1` or `externalId2`. Independent `fileMissing` and `folderReachable` flags distinguish obsolete file versions from disconnected media folders. See [the provider contract](contracts/README.md) for counts, filters and cursor handling.
 
 Use `examples/export-sidecar.py` to write a video document and download its referenced artwork. The API no longer imports sidecars, creates videos or changes records.
 
 ## Metadata sources
 
+**Folder and file names** runs last in every library. It makes a playable placeholder for each unrecognized file, including those too small for OSHash. Under **Libraries → your library → Metadata → Configure**, choose a file name, folder title, date and title or a custom pattern such as `**/{date} {title}`. Preview the titles, dates and version labels before saving. Each media folder can override the library defaults.
+
+The [library profile](contracts/profiles.md) defines field labels, codes and external IDs. Manage independent profiles under **System → Profiles**. A bound library follows the profile published by its Metashare share.
+
 Building a service? See the [Metadata Source API guide](contracts/metadata-source-v1.md). Using a Metashare share? See [Use a Metashare share](docs/metashare.md).
 
-Open **Metadata sources → Add source → Connect an API source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority on each library's **Metadata** tab. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
+Open **Metadata sources → Add source**. Enter the base URL and any key supplied by the service operator, then select the libraries. Each connection is independent and starts immediately. Choose its priority on each library's **Metadata** tab. Only connect services you trust. Protect the data volume and backups because the server stores recoverable service keys there.
 
 Every match is applied, an exact one and a probable one alike. Clients and the catalog mark a probable match. A source replaces the placeholder of **Folder and file names** and the videos of sources below it in the library's order. Its match for a video that a source of the same or a higher priority holds is recorded as outranked. The server tries such a match again when the order changes, when a source is enabled or disabled for the library and when you choose **Check unmatched files again**. Nothing waits for a review, and there is nothing to accept or dismiss.
 
 The server recognizes people and studios through a source link or a unique `externalId1`. Two people or studios with the same name can be separate records. Alternative names are searchable and never establish identity.
 
-Choose **File matching** for each source on its **Libraries** tab. **Connect an API source** starts with **Reference only** selected. The available modes depend on the service.
+Choose **File matching** for each source on its **Libraries** tab. **Add source** starts with **Reference only** selected. The available modes depend on the service.
 
 | Mode | What to sync first | Requests during matching and import |
 | --- | --- | --- |
@@ -197,19 +200,13 @@ A library takes its metadata from one share or from none. Connect the share as a
 
 Binding installs the profile the share publishes and turns on file matching against the share. From then on the published records replace local metadata, and the server follows every later change, also while no other application runs. [Use a Metashare share](docs/metashare.md) describes the key, the binding, placeholders, rechecks, match observations and the share's daily request allowance.
 
-With a share that advertises the hash index and video fetch, the server matches locally and checks for newly published versions every 15 minutes by default. Published corrections arrive through the Contribution API. Server 0.5.0 accepts draft 3 and stable 1.x versions only. Upgrade the server to 0.5.1 or later before moving a bound share to draft 4.
+With a share that advertises the hash index and video fetch, the server matches locally and checks for newly published versions every 15 minutes by default. Published corrections arrive through the Contribution API. Server 0.5.0 accepts draft 3 and stable 1.x versions only. Draft 4 requires server 0.5.1 or later.
 
 Metashare 0.1.0-rc.3 offers Remote lookup. Choose **Check unmatched files again** to find versions added after the initial scan or configure a periodic recheck.
 
 ### Automatic match observations for Metashare
 
 Observations are off by default. With explicit consent the server reports a file it holds for a published version, which counts toward the share's trust in that match. Use a member key with **Read** and **Confirm** and choose **Remote lookup** or **Local hash index**. See [match observations](docs/metashare.md#match-observations).
-
-## Plugins
-
-Plugins add metadata matching against external services, scheduled tasks, additional file hashes and administration endpoints. They are .NET assemblies that run inside the server. Open **Metadata sources → Add source** in the admin console. Choose **Install from the plugin catalog** or **Install from a file** to install a plugin. To [update a plugin](PLUGINS.md#updating-a-plugin), choose **Check for updates** or **Manage → Settings → Update from file**. Restart the server from the console to apply the changes. The reference plugin looks up new files by hash at a web service of your choice and imports the sidecar document it returns. See [PLUGINS.md](PLUGINS.md) for using, writing and publishing plugins.
-
-Plugin packages and plugin data live in the data volume and are part of its backup.
 
 ## Reverse proxy
 
@@ -231,8 +228,8 @@ Run `sh tests/share-run.sh SERVER_IMAGE METASHARE_IMAGE` against a disposable Me
 | --- | --- | --- |
 | Test | Pull requests and pushes to `main` | Runs .NET unit and migration tests, metadata source conformance and integration tests, a Docker build and the OpenAPI check. |
 | Nightly acceptance | Daily at 01:17 UTC on `main`, or manually | Builds both release archives. Runs the complete package suite with real scanner delays, migration and restart tests. |
-| Package release | Manually for a selected ref, or called by Nightly and Release | Packages AMD64 and ARM64 in parallel. Checks catalog integration, file and plugin integration, Chromium with proxy restore and SDKs against the packaged AMD64 image. Keeps both archives for seven days. |
-| Release | Explicitly dispatched on `main` for an existing tag | Reuses a verified pair of packages or calls Package release. Checks the main Test result, publishes eight verified assets and calls Publish release images. |
+| Package release | Manually for a selected ref, or called by Nightly and Release | Packages AMD64 and ARM64 in parallel. Checks catalog integration, file handling and upgrades from 0.5.1, Chromium with proxy restore and SDKs against the packaged AMD64 image. Keeps both archives for seven days. |
+| Release | Explicitly dispatched on `main` for an existing tag | Reuses a verified pair of packages or calls Package release. Checks the main Test result, publishes six verified assets and calls Publish release images. |
 | Publish release images | Called by Release, or manually for recovery | Checks the published assets, versions and revisions and pushes both platforms to GHCR. |
 
 ### Publish a release
@@ -255,11 +252,11 @@ For fresh synthetic media, release jobs backdate the observation timestamp insid
 
 ## Package a release locally
 
-On an x86-64 Linux host with Docker, .NET 10, FFmpeg (including FFprobe), Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image and plugin packages, checks the sample hashes and schema, and compares the live OpenAPI document with the contract. It writes the image archive, developer kit, plugin packages, API document and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
+On an x86-64 Linux host with Docker, .NET 10, FFmpeg (including FFprobe), Python 3 and the Python `jsonschema` package, run `sh scripts/package-pilot.sh` from a clean checkout. It exports the committed tree, runs unit tests, builds the server image, checks the sample hashes and schema, and compares the live OpenAPI document with the contract. It writes the image archive, developer kit, API document and checksums to `dist/pilot` (or `PACANIDO_RELEASE_DIRECTORY`), which must be empty or absent.
 
-Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `integration`, `browser` or `sdk`.
+Use `sh scripts/package-pilot.sh --acceptance` to run the nightly suites against the exact image before packaging. To test an existing local image separately, run `sh tests/acceptance.sh IMAGE` and optionally append `catalog`, `files`, `integration`, `browser` or `sdk`. The `files` suite runs `python3 tests/source-upgrade.py IMAGE` against a disposable database created with the published 0.5.1 image.
 
-Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.5.1 ghcr.io/datavisionzero/pacanido:0.5.1` so that Compose starts it with `docker compose up -d` instead of downloading it.
+Use `docker load -i dist/pilot/pacanido-image.tar.gz` to install the packaged image locally, then `docker tag pacanido:0.6.0 ghcr.io/datavisionzero/pacanido:0.6.0` so that Compose starts it with `docker compose up -d` instead of downloading it.
 
 Run `sh scripts/package-arm64.sh` to export the ARM64 release image with Buildx. It uses a temporary builder and writes a separate archive and checksum. The full acceptance suite runs on Linux x86-64. ARM64 packaging checks the .NET runtime, FFprobe and first administrator creation.
 

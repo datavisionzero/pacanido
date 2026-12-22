@@ -55,13 +55,13 @@ static class AdminCatalog
     /// <summary>What each enabled source answered for the given files, in the library's order. It shows why a file is still a placeholder.</summary>
     static ILookup<string, object> Matches(SqliteConnection db, string library, string files) =>
         db.Rows("""
-            SELECT m.file,m.plugin,coalesce(p.name,m.plugin) AS pluginName,m.state,m.confidence,m.error,m.at
-            FROM pluginMatches m LEFT JOIN plugins p ON p.id=m.plugin LEFT JOIN libraryPlugins lp ON lp.library=$lib AND lp.plugin=m.plugin
-            WHERE m.file IN(SELECT value FROM json_each($files)) ORDER BY lp.priority IS NULL,lp.priority,m.plugin
+            SELECT m.file,m.sourceId,coalesce(p.name,m.sourceId) AS sourceName,m.state,m.confidence,m.error,m.at
+            FROM sourceMatches m LEFT JOIN catalogSources p ON p.id=m.sourceId LEFT JOIN librarySources lp ON lp.library=$lib AND lp.sourceId=m.sourceId
+            WHERE m.file IN(SELECT value FROM json_each($files)) ORDER BY lp.priority IS NULL,lp.priority,m.sourceId
             """, ("lib", library), ("files", files))
             .ToLookup(r => (string)r["file"]!, r => (object)new
             {
-                plugin = r["plugin"], pluginName = r["pluginName"], state = r["state"], confidence = r["confidence"], error = r["error"], at = r["at"]
+                sourceId = r["sourceId"], sourceName = r["sourceName"], state = r["state"], confidence = r["confidence"], error = r["error"], at = r["at"]
             });
 
 

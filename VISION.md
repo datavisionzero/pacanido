@@ -15,7 +15,7 @@ External applications use two APIs that share the same library metadata model.
 
 An API key identifies the external application making a request. The library's profile, which the administrator selects, identifies the metadata standard that the library's metadata follows. Playback clients authenticate as a user, and pacanido derives ownership of personal feedback from that login.
 
-Metadata is not edited on the server. A library receives it from its metadata sources: a Metashare share to which the library is bound, other services that implement the open protocol, installed plugins, and the built-in file name source. People correct metadata where it is published, and the server follows.
+Metadata is not edited on the server. A library receives it from its metadata sources: a Metashare share to which the library is bound, other services that implement the open protocol, and the built-in file name source. People correct metadata where it is published, and the server follows.
 
 ### Metadata sources
 
@@ -33,9 +33,9 @@ Each library can choose how it uses a source.
 
 A synchronized catalog lives separately from library records. Administrators control the collections, update schedules and optional artwork for each source and library. A completed copy remains searchable offline while an update is in progress. Only complete updates become visible. A match creates or reuses library records and links each to the source's record by the source identity and the stable external record ID, so later updates reach the same record and namesakes remain distinct. Incremental synchronization must preserve existing links when a source changes or disappears.
 
-Plugins remain available for local files, additional hash algorithms, scheduled work, administration endpoints and integrations with proprietary services. The built-in folder and file name plugin provides the last fallback. Administrators can install trusted .NET packages from the [plugin catalog](PLUGINS.md). A separate adapter service can also translate a proprietary API into the open protocol.
+Folder and file names provides the last fallback in every library. External integrations run as separate services. An adapter service can translate a proprietary API into the open protocol.
 
-The provider API lets applications read from pacanido with a named key and explicit library grants. For the source protocol, pacanido calls the external service with credentials issued by that service. Everything a source supplies follows the same validation, revision, ownership and synchronization rules. A provider is a configured metadata source, a plugin or an application with a pacanido API key.
+The provider API lets applications read from pacanido with a named key and explicit library grants. For the source protocol, pacanido calls the external service with credentials issued by that service. Everything a source supplies follows the same validation, revision, ownership and synchronization rules. A provider is a configured metadata source or an application with a pacanido API key.
 
 ### Playback
 
@@ -95,19 +95,19 @@ Each Video, Person, and Studio record has five custom string fields of up to 255
 
 A profile describes a metadata standard: the display label of each field, relationship, and credit role, the meaning of custom fields and external ID slots, and the numeric codes of coded fields. For example, a profile can label `Person.orientationId` as “Department” and define code `2` as “Production”. Each library uses exactly one profile. The administrator selects it when creating the library; the standard profile is preselected.
 
-The server keeps a catalog of profiles from three sources:
+Profiles enter the server catalog in three ways.
 
 | Source | How a profile arrives |
 | --- | --- |
 | Built-in | Shipped with pacanido. The standard profile `org.pacanido.standard` labels the standard fields and defines no custom fields or codes. |
-| Plugin | A plugin package can contain profiles. Installing or updating the plugin registers them or their new revisions. |
+| Metashare | Binding a library installs the published profile. The server follows revisions from the share. |
 | Administrator | The administrator uploads a profile file in the administration app or enters an HTTP or HTTPS URL from which the server downloads it. For a profile loaded from a URL, the administrator can check the URL for a newer revision. |
 
-A profile file contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the provider API reads them but cannot register or change them.
+A [profile file](contracts/profiles.md) contains the permanent profile ID, a display name, an optional description, and the definition with labels, external ID sources, and code tables. The publisher chooses the ID, such as `org.example.archive`, so a standard keeps the same ID on every server and in portable JSON. Profiles are managed in the administration app only; the provider API reads them but cannot register or change them.
 
 A source's result does not name the profile. pacanido validates everything a source supplies against the library's profile, for example that a coded field uses an active code. A metadata source declares the profiles it supports, or that it writes only standard fields and suits any profile. The administration app offers a source for a library only when it supports the library's profile.
 
-The administrator can change a library's profile as long as no record in the library uses a custom field, a coded field, or an external ID, because only these values depend on the profile's meanings. Titles, descriptions, dates, studios, tags, and the other standard fields keep their meaning under every profile, so a library filled only by the file name plugin remains free to change. When a change is blocked, the app reports how many records are affected.
+The administrator can change a library's profile as long as no record in the library uses a custom field, a coded field, or an external ID, because only these values depend on the profile's meanings. Titles, descriptions, dates, studios, tags, and the other standard fields keep their meaning under every profile, so a library filled only by the file name source remains free to change. When a change is blocked, the app reports how many records are affected.
 
 Through the media access API, a signed-in client can retrieve the assigned profile ID and its machine-readable definitions for any library the user can read. This gives playback clients the labels and value mappings they need to display that library's metadata.
 
@@ -117,7 +117,7 @@ Clients display the profile label when supplied and fall back to the English def
 
 Each profile has a revision that increases whenever its definition changes. A revision can change display labels, add previously unused codes, and deprecate codes. Deprecated codes remain resolvable for existing records. Assigning a new meaning to an existing code or changing the source system of an external ID slot requires a new profile ID, and pacanido rejects such a revision.
 
-Only the source that registered a profile can revise it: a plugin through its updates, the administrator through a new upload or a refreshed URL. An upload that uses the ID of a built-in or plugin profile is rejected. Removing a plugin keeps its profiles and their library assignments.
+An administrator can revise an imported profile by uploading a new file or refreshing its URL. The server also follows published profile revisions for bound libraries. The built-in profile is reserved.
 
 Each library using the profile reports its new revision through its change cursor. Clients can refresh cached labels and mappings without reloading the catalog.
 
@@ -151,9 +151,9 @@ Report a wrong match on the share. Each completed index or offline publication c
 
 The administration app has a Catalog page with a list for each kind of entry in a library: videos, files without a video, all files, people, studios, categories, genres, tags, and sources. The page reads. It has no editor. The video list can be searched and filtered by folder, owner, placeholders, probable matches, videos that are not playable, and missing metadata such as a studio or tags. Each video, file, person, studio, category, genre, tag, and source has a page that shows the record and its links. The page of a file shows what each source of the library answered for it.
 
-### Built-in file name plugin
+### Built-in file name source
 
-pacanido ships the plugin `org.pacanido.filenames`. It is part of every library and can be neither removed nor disabled. It creates a video for each file from its folder and file names, so that files no other source recognizes still appear in the catalog as placeholders. It writes a title, a recording date, and version labels, and suits every profile.
+The built-in source **Folder and file names** has the ID `org.pacanido.filenames`. It is part of every library and can be neither removed nor disabled. It creates a video for each file from its folder and file names, so that files no other source recognizes still appear in the catalog as placeholders. It writes a title, a recording date, and version labels, and suits every profile.
 
 The administrator configures it for each library, with optional settings for individual media folders:
 
@@ -527,7 +527,7 @@ Administrators browse the catalog in the web app (see "Browsing in the administr
 
 ## Open formats and developer tools
 
-The [interface guide](README.md#updates-and-compatibility) covers public media and provider operations, plugins and data upgrades. The [SDK table](sdk/README.md) identifies the HTTP contract, portable JSON schema and Swift, TypeScript, .NET and Kotlin packages. The [Metadata Source API](contracts/metadata-source-v1.md) has its own release process.
+The [interface guide](README.md#updates-and-compatibility) covers public media and provider operations and data upgrades. The [SDK table](sdk/README.md) identifies the HTTP contract, portable JSON schema and Swift, TypeScript, .NET and Kotlin packages. The [Metadata Source API](contracts/metadata-source-v1.md) has its own release process.
 
 ### Pilot client API
 
@@ -559,7 +559,7 @@ One JSON document describes one Video and all its file versions. It includes a `
 
 The document includes the metadata records referenced by the video. Document-local identifiers connect these records, so a credit can refer unambiguously to one of two people with the same name. Relative paths reference accompanying image files. Sprite sheet references and their time maps belong to the corresponding file version.
 
-The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. The server does not import sidecars. Library scans leave them untouched, which supports read-only media folders, and no public API accepts one. A plugin's matcher returns its result for a file in the same document format, see [PLUGINS.md](PLUGINS.md#the-sidecar-document).
+The API exports the current metadata for a Video as JSON. A client can save it as a sidecar, for example `interview.pacanido.json`, with a companion directory for images. The server does not import sidecars. Library scans leave them untouched, which supports read-only media folders, and no public API accepts one. A [Metadata Source service](contracts/metadata-source-v1.md) supplies matches over HTTP.
 
 ## Pilot installation and operation
 

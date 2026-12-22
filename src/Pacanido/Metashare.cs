@@ -9,29 +9,29 @@ static partial class Metashare
     // removing a source or unbinding. A different connection never inherits this history.
     internal static void Initialize(SqliteConnection db) => db.Run("""
         CREATE TABLE IF NOT EXISTS sharePins(
-            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,share TEXT,endpoint TEXT,
-            PRIMARY KEY(library,plugin));
+            library TEXT REFERENCES libraries ON DELETE CASCADE,sourceId TEXT,share TEXT,endpoint TEXT,
+            PRIMARY KEY(library,sourceId));
         CREATE TABLE IF NOT EXISTS metashare(
-            library TEXT PRIMARY KEY REFERENCES libraries ON DELETE CASCADE,plugin TEXT NOT NULL,
+            library TEXT PRIMARY KEY REFERENCES libraries ON DELETE CASCADE,sourceId TEXT NOT NULL,
             share TEXT NOT NULL,member TEXT NOT NULL,endpoint TEXT NOT NULL,generation TEXT NOT NULL,
             profile TEXT NOT NULL,revision INTEGER NOT NULL,rules TEXT NOT NULL,
             cursor TEXT NOT NULL DEFAULT '',due INTEGER DEFAULT 0,checked INTEGER,error TEXT,attempts INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS shareRecords(
-            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,remote TEXT,
+            library TEXT REFERENCES libraries ON DELETE CASCADE,sourceId TEXT,kind TEXT,target TEXT,remote TEXT,
             -- current, incoming, dependency, blocked, ambiguous, missing or archived.
             appliedRevision INTEGER,published TEXT,state TEXT NOT NULL,version INTEGER DEFAULT 1,
             readProof TEXT,proofScope TEXT,lastSuccessfulAt INTEGER,appliedLogo TEXT,
-            PRIMARY KEY(library,plugin,kind,target));
-        CREATE INDEX IF NOT EXISTS sharePage ON sourceLinks(library,plugin,kind||'/'||remoteId);
+            PRIMARY KEY(library,sourceId,kind,target));
+        CREATE INDEX IF NOT EXISTS sharePage ON sourceLinks(library,sourceId,kind||'/'||remoteId);
         CREATE TABLE IF NOT EXISTS shareRedirects(
-            library TEXT REFERENCES libraries ON DELETE CASCADE,plugin TEXT,kind TEXT,target TEXT,
-            previous TEXT,survivor TEXT,at INTEGER,PRIMARY KEY(library,plugin,kind,previous));
-        CREATE TRIGGER IF NOT EXISTS shareGrantRemoved AFTER DELETE ON libraryPlugins BEGIN
+            library TEXT REFERENCES libraries ON DELETE CASCADE,sourceId TEXT,kind TEXT,target TEXT,
+            previous TEXT,survivor TEXT,at INTEGER,PRIMARY KEY(library,sourceId,kind,previous));
+        CREATE TRIGGER IF NOT EXISTS shareGrantRemoved AFTER DELETE ON librarySources BEGIN
             UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16))
-            WHERE library=OLD.library AND plugin=OLD.plugin;
+            WHERE library=OLD.library AND sourceId=OLD.sourceId;
         END;
-        CREATE TRIGGER IF NOT EXISTS shareSourceDisabled AFTER UPDATE OF enabled ON plugins WHEN NOT NEW.enabled BEGIN
-            UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16)) WHERE plugin=NEW.id;
+        CREATE TRIGGER IF NOT EXISTS shareSourceDisabled AFTER UPDATE OF enabled ON catalogSources WHEN NOT NEW.enabled BEGIN
+            UPDATE metashare SET error='source_changed',due=NULL,generation=hex(randomblob(16)) WHERE sourceId=NEW.id;
         END;
         """);
 
@@ -39,15 +39,15 @@ static partial class Metashare
         db.Rows("SELECT 1 FROM metashare WHERE library=$lib", ("lib", library)).Count > 0;
 
     /// <summary>Whether the library takes its records from the share behind this source.</summary>
-    internal static bool Follows(SqliteConnection db, string library, string plugin) =>
-        db.Rows("SELECT 1 FROM metashare WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", plugin)).Count > 0;
+    internal static bool Follows(SqliteConnection db, string library, string sourceId) =>
+        db.Rows("SELECT 1 FROM metashare WHERE library=$lib AND sourceId=$sourceId", ("lib", library), ("sourceId", sourceId)).Count > 0;
 
     /// <summary>Whether the local video already carries the published record with this ID.</summary>
-    internal static bool Adopted(SqliteConnection db, string library, string plugin, string video, string remote) =>
+    internal static bool Adopted(SqliteConnection db, string library, string sourceId, string video, string remote) =>
         db.Rows("""
-            SELECT 1 FROM shareRecords WHERE library=$lib AND plugin=$plugin AND kind='videos' AND target=$video
+            SELECT 1 FROM shareRecords WHERE library=$lib AND sourceId=$sourceId AND kind='videos' AND target=$video
             AND remote=$remote AND appliedRevision IS NOT NULL
-            """, ("lib", library), ("plugin", plugin), ("video", video), ("remote", remote)).Count > 0;
+            """, ("lib", library), ("sourceId", sourceId), ("video", video), ("remote", remote)).Count > 0;
 
     /// <summary>
     /// A match identifies the video and assigns the file. The worker adopts references,
@@ -132,20 +132,20 @@ static partial class Metashare
         _ => throw Malformed()
     };
 
-    sealed record Grant(LoadedPlugin Plugin, string Key, string? MatchGeneration)
+    sealed record Grant(CatalogSource Registration, string Key, string? MatchGeneration)
     {
-        internal MetadataSource Source => Plugin.Source!;
+        internal MetadataSource Source => Registration.Source!;
     }
 
-    static Grant Connection(SqliteConnection db, PluginHost host, string library, string plugin, string endpoint, bool setup = false)
+    static Grant Connection(SqliteConnection db, SourceRegistry host, string library, string sourceId, string endpoint, bool setup = false)
     {
         var row = db.Rows("""
-            SELECT lp.matchGeneration,json_extract(p.settings,'$.apiKey') AS secret FROM plugins p
-            JOIN metadataSources s ON p.id=s.plugin LEFT JOIN libraryPlugins lp ON lp.library=$lib AND lp.plugin=p.id
+            SELECT lp.matchGeneration,p.apiKey AS secret FROM catalogSources p
+            JOIN metadataSources s ON p.id=s.sourceId LEFT JOIN librarySources lp ON lp.library=$lib AND lp.sourceId=p.id
             WHERE p.enabled AND p.id=$id
-            """, ("lib", library), ("id", plugin)).FirstOrDefault();
+            """, ("lib", library), ("id", sourceId)).FirstOrDefault();
         if (row?["secret"] is not string key || !setup && row["matchGeneration"] == null ||
-            host.Find(plugin) is not { Loaded: true, Source: { } source } loaded ||
+            host.Find(sourceId) is not { Source: { } source } loaded ||
             source.Endpoint.AbsoluteUri != endpoint || !source.Endpoint.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
             source.Endpoint.Scheme != "https" && !source.Endpoint.IsLoopback || source.Capabilities.Authentication != "bearer")
             throw Changed();
@@ -170,7 +170,7 @@ static partial class Metashare
         internal JsonArray Semantics() => Known(Types, semantics: true);
     }
 
-    static async Task<Discovery> Discover(PluginHost host, Grant grant, CancellationToken cancel)
+    static async Task<Discovery> Discover(SourceRegistry host, Grant grant, CancellationToken cancel)
     {
         var d = await grant.Source.ShareRead(host.Http, grant.Key, null, null, cancel);
         if (Text(d["apiVersion"]) != "1" || !SupportedContract(Text(d["contractVersion"])))

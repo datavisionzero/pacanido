@@ -2,43 +2,43 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
-sealed partial class MatchObservations(PluginHost host) : BackgroundService
+sealed partial class MatchObservations(SourceRegistry host) : BackgroundService
 {
     readonly ConcurrentDictionary<string, CancellationTokenSource> active = new();
-    sealed record Grant(string Library, string Plugin, string Token, string? Identity, MetadataSource Source,
+    sealed record Grant(string Library, string SourceId, string Token, string? Identity, MetadataSource Source,
         string Key, string Mode, long Attempts);
 
-    static Grant? Current(SqliteConnection db, PluginHost host, string library, string plugin)
+    static Grant? Current(SqliteConnection db, SourceRegistry host, string library, string sourceId)
     {
         var row = db.Rows("""
-            SELECT lp.matchMode,p.enabled,l.profile,json_extract(p.settings,'$.apiKey') AS credential,
-                g.token,g.identity,g.attempts,g.endpoint FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin
-            JOIN libraries l ON l.id=lp.library JOIN metadataSources s ON s.plugin=p.id
-            LEFT JOIN observationGrants g ON g.library=lp.library AND g.plugin=lp.plugin
-            WHERE lp.library=$lib AND lp.plugin=$id
-            """, ("lib", library), ("id", plugin)).FirstOrDefault()
+            SELECT lp.matchMode,p.enabled,l.profile,p.apiKey AS credential,
+                g.token,g.identity,g.attempts,g.endpoint FROM librarySources lp JOIN catalogSources p ON p.id=lp.sourceId
+            JOIN libraries l ON l.id=lp.library JOIN metadataSources s ON s.sourceId=p.id
+            LEFT JOIN observationGrants g ON g.library=lp.library AND g.sourceId=lp.sourceId
+            WHERE lp.library=$lib AND lp.sourceId=$id
+            """, ("lib", library), ("id", sourceId)).FirstOrDefault()
             ?? throw new ApiError(404, "unknown_source", "This source is not enabled for the library.");
         if (row["matchMode"] is not ("remote" or "index") || row["enabled"] is not 1L || row["credential"] is not string key ||
-            host.Find(plugin) is not { Loaded: true, Source: { } source } || source.Capabilities.Authentication != "bearer" ||
+            host.Find(sourceId) is not { Source: { } source } || source.Capabilities.Authentication != "bearer" ||
             (row["matchMode"] is "index" ? !source.Capabilities.HasIndex :
                 !source.Capabilities.HasLookup || source.Capabilities.HashAlgorithms?.Contains("oshash") != true) ||
             !source.Endpoint.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
             row["endpoint"] is string endpoint && endpoint != source.Endpoint.AbsoluteUri ||
             !source.SupportsProfile(db, (string)row["profile"]!)) return null;
-        return new(library, plugin, (string?)row["token"] ?? "", (string?)row["identity"], source,
+        return new(library, sourceId, (string?)row["token"] ?? "", (string?)row["identity"], source,
             key, (string)row["matchMode"]!, (long?)row["attempts"] ?? 0);
     }
 
-    internal static object? Offer(SqliteConnection db, PluginHost host, string library, string plugin) =>
-        Current(db, host, library, plugin) is { } grant ? new { enabled = grant.Identity != null } : null;
+    internal static object? Offer(SqliteConnection db, SourceRegistry host, string library, string sourceId) =>
+        Current(db, host, library, sourceId) is { } grant ? new { enabled = grant.Identity != null } : null;
 
-    static object Status(SqliteConnection db, PluginHost host, string library, string id)
+    static object Status(SqliteConnection db, SourceRegistry host, string library, string id)
     {
         var grant = Current(db, host, library, id);
         var row = db.Rows("""
             SELECT identity,permission,checkedAt,lastAt,results,error,due,
                 (SELECT count(*) FROM observationQueue q WHERE q.token=g.token) AS pending
-            FROM observationGrants g WHERE library=$lib AND plugin=$id
+            FROM observationGrants g WHERE library=$lib AND sourceId=$id
             """, ("lib", library), ("id", id)).FirstOrDefault();
         return new
         {
@@ -53,11 +53,11 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
     internal static void Map(WebApplication app, Database store)
     {
         const string route = "/admin/libraries/{library}/references/{id}/match-observations";
-        app.MapGet(route, (HttpContext ctx, PluginHost plugins, string library, string id) =>
+        app.MapGet(route, (HttpContext ctx, SourceRegistry catalogSources, string library, string id) =>
         {
             using var db = store.Open();
             AdminCatalog.Authorize(ctx, db, library);
-            return Status(db, plugins, library, id);
+            return Status(db, catalogSources, library, id);
         });
         app.MapPut(route, (HttpContext ctx, MatchObservations worker, string library, string id, JsonObject body) =>
             worker.Configure(ctx, library, id, body));
@@ -76,7 +76,7 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
                 throw new ApiError(400, "invalid_field", "Supply enabled and, when enabling, the exact Metashare endpoint.");
             if (!enabled)
             {
-                var old = db.Rows("DELETE FROM observationGrants WHERE library=$lib AND plugin=$id RETURNING token",
+                var old = db.Rows("DELETE FROM observationGrants WHERE library=$lib AND sourceId=$id RETURNING token",
                     ("lib", library), ("id", id)).FirstOrDefault();
                 tx.Commit();
                 if (old?["token"] is string token && active.TryGetValue(token, out var work))
@@ -90,7 +90,7 @@ sealed partial class MatchObservations(PluginHost host) : BackgroundService
             if (connection.Identity != null) return Status(db, host, library, id);
             grant = connection with { Token = Guid.NewGuid().ToString("N") };
             db.Run("""
-                INSERT OR REPLACE INTO observationGrants(library,plugin,token,endpoint,permission)
+                INSERT OR REPLACE INTO observationGrants(library,sourceId,token,endpoint,permission)
                 VALUES($lib,$id,$token,$endpoint,'checking')
                 """, ("lib", library), ("id", id), ("token", grant.Token), ("endpoint", grant.Source.Endpoint.AbsoluteUri));
             tx.Commit();

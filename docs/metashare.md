@@ -14,7 +14,7 @@ The key acts for its member. The share counts requests per member, so a second k
 
 ## Connect the share
 
-1. Open **Metadata sources → Add source → Connect an API source**.
+1. Open **Metadata sources → Add source**.
 2. Enter the share's API address and the key. You can leave the library selection empty, because binding a library adds it.
 3. Choose **Connect source**. The server reads the share's capabilities and keeps the key in its database. Protect the data volume and its backups.
 
@@ -50,7 +50,7 @@ The server pauses the binding and asks for a new review when the address answers
 
 The built-in source **Folder and file names** is part of every library and cannot be turned off. For every file that no other source recognized it creates a video with a title from the file or folder name, a recording date when the name starts with one, and a version label. It creates no person, studio, category or tag. This video is a placeholder. APIs mark it with `generated: true`, and the catalog shows **Placeholder**.
 
-A placeholder is playable as soon as the scanner and file name plugin have processed it. It keeps favorites, ratings, playlist entries and history like any video. When a source later recognizes the file, the match normally keeps the same video ID. If this file belongs to a video already in the library, the server moves its viewer data to that video. Viewers see a placeholder turn into a described video.
+A placeholder is playable as soon as the scanner and file name source have processed it. It keeps favorites, ratings, playlist entries and history like any video. When a source later recognizes the file, the match normally keeps the same video ID. If this file belongs to a video already in the library, the server moves its viewer data to that video. Viewers see a placeholder turn into a described video.
 
 There are several reasons a file can remain a placeholder.
 

@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {Button,Section} from './actions.jsx';
-import {MatchObservations} from './library-plugins.jsx';
+import {MatchObservations} from './library-sources.jsx';
 
 const states={current:'up to date',incoming:'waiting for the published record',dependency:'waiting for a referenced record',blocked:'not applied',
   ambiguous:'ambiguous',missing:'currently unavailable',archived:'archived'};
@@ -14,22 +14,22 @@ const matching={
 /** The share a library takes its metadata from. A library is bound to one share or to none. */
 export function LibraryMode({lib,api,run,busy}){
   const path='libraries/'+lib.id+'/metashare';
-  const [current,setCurrent]=useState(null),[plugin,setPlugin]=useState('');
+  const [current,setCurrent]=useState(null),[sourceId,setSourceId]=useState('');
   const [review,setReview]=useState(null),[file,setFile]=useState(null),[error,setError]=useState('');
   function load(data){
-    setCurrent(data);setPlugin(data.plugin||'');setReview(null);setError('');setFile(null);
+    setCurrent(data);setSourceId(data.sourceId||'');setReview(null);setError('');setFile(null);
   }
   useEffect(()=>{
     let live=true;
     api(path).then(data=>{if(live)load(data);}).catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
   },[path,api]);
-  const source=current?.sources.find(s=>s.id===plugin), r=review?.review;
+  const source=current?.sources.find(s=>s.id===sourceId), r=review?.review;
   async function preview(bind){
     setReview(null);
     const body={};
     if(bind){
-      body.plugin=plugin;body.endpoint=source.endpoint;
+      body.sourceId=sourceId;body.endpoint=source.endpoint;
       if(file)body.profileFile=JSON.parse(await file.text());
     }
     const result=await api(path+'/preview','POST',body);
@@ -46,16 +46,16 @@ export function LibraryMode({lib,api,run,busy}){
         <p>Last check {current.checkedAt?new Date(current.checkedAt*1000).toLocaleString():'pending'}.{current.states.length>0&&' Linked records: '+current.states.map(s=>s.count+' '+(states[s.state]||s.state)).join(' · ')}</p>
         {current.nextCheck!=null&&<p>Next library check {new Date(current.nextCheck*1000).toLocaleString()}</p>}
         {current.requestsToday!=null&&<p>Requests sent to this service today (UTC): {Number(current.requestsToday).toLocaleString()}. The daily allowance is set by the share for each role. The default is 10,000 requests per member across all keys.</p>}
-        {current.sources.some(s=>s.id===current.plugin&&s.matchMode)&&<MatchObservations key={current.generation} lib={lib}
-          plugin={{id:current.plugin,endpoint:current.endpoint}} api={api} run={run} busy={busy}/>}
+        {current.sources.some(s=>s.id===current.sourceId&&s.matchMode)&&<MatchObservations key={current.generation} lib={lib}
+          source={{id:current.sourceId,endpoint:current.endpoint}} api={api} run={run} busy={busy}/>}
       </>:<p className="hint">Without a share the library shows placeholders from its file names, or what another metadata source supplies.</p>}
       <form key={current.generation||'unbound'} onSubmit={e=>{e.preventDefault();run(()=>preview(true),'');}} onChange={()=>setReview(null)}>
-        <label>Server connection<select required value={plugin} onChange={e=>{setPlugin(e.target.value);setFile(null);}}>
+        <label>Server connection<select required value={sourceId} onChange={e=>{setSourceId(e.target.value);setFile(null);}}>
           <option value="">Select a verified API source</option>
           {current.sources.map(s=><option key={s.id} value={s.id}>{s.name} — {s.endpoint} ({s.id})</option>)}
         </select></label>
         <p>Preview uses the server key to check the share and account and download the published profile when available. You can review the changes before confirming.</p>
-        <details key={plugin}><summary>Import the profile file manually</summary>
+        <details key={sourceId}><summary>Import the profile file manually</summary>
           <label>Official pacanido profile export<input type="file" accept=".json,application/json" onChange={e=>setFile(e.target.files[0])}/>
             <small>Choose the share’s JSON export for a new or revised custom profile. Standard and matching installed profiles need no file.</small></label>
         </details>
@@ -66,7 +66,7 @@ export function LibraryMode({lib,api,run,busy}){
       </form>
       {r&&<div className="notice">
         <h3>{r.bound?'Review the binding':'Review removing the binding'}</h3>
-        <p>{r.impact.videos} videos and {r.impact.records} shared records.{r.previousPlugin&&' '+r.impact.unresolved+' linked records of the previous connection are not up to date.'} {r.impact.observationGrants} existing observation grants.</p>
+        <p>{r.impact.videos} videos and {r.impact.records} shared records.{r.previousSourceId&&' '+r.impact.unresolved+' linked records of the previous connection are not up to date.'} {r.impact.observationGrants} existing observation grants.</p>
         {r.bound?<>
           <p>{r.endpoint}<br/>Share <code>{r.shareId}</code><br/>Server member <code>{r.serverMemberId}</code></p>
           <p>{r.enablesMatching?'This enables the following matching mode. ':'File matching stays as it is. '}{matching[r.matchMode]||r.matchMode||'It is not set for this connection.'}
@@ -88,7 +88,7 @@ export function LibraryMode({lib,api,run,busy}){
           load(await api(path,'PUT',{...review.body,confirmation:review.confirmation}));
           if(r.bound&&review.sendObservations){
             try{
-              const consent=await api('libraries/'+lib.id+'/references/'+encodeURIComponent(r.plugin)+'/match-observations',
+              const consent=await api('libraries/'+lib.id+'/references/'+encodeURIComponent(r.sourceId)+'/match-observations',
                 'PUT',{enabled:true,endpoint:r.endpoint});
               if(!consent.enabled)throw new Error('Permission: '+consent.permission.replaceAll('_',' ')+'.');
             }catch(e){throw new Error('Library bound. Check match observations. '+e.message);}

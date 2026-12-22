@@ -9,13 +9,13 @@ import {Folders,ScanSettings,GeneralSettings,LibraryProfile} from './library-set
 import {Processing,Server,Demo,systemSections,systemRedirects,processingLabel} from './system.jsx';
 import {Setup,AccessList,Overview,librarySections,libraryRedirects} from './library.jsx';
 import {Catalog,CatalogNav} from './catalog.jsx';
-import {Plugins,pluginSections,sourceTabs} from './plugins.jsx';
+import {MetadataSources,sourceTabs} from './metadata-sources.jsx';
 import {ProfileCatalog} from './profiles.jsx';
-import {LibraryPlugins} from './library-plugins.jsx';
+import {LibrarySources} from './library-sources.jsx';
 
-const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',plugins:'Metadata sources',system:'System'};
+const pages={libraries:'Libraries',catalog:'Catalog',users:'Users',providers:'API keys',sources:'Metadata sources',system:'System'};
 // Each area defines its own sections next to the components that render them.
-const sections={libraries:librarySections,plugins:pluginSections,system:systemSections};
+const sections={libraries:librarySections,system:systemSections};
 // Users and API keys are one view each; their former tabs lead there.
 const formerTabs={users:['details','permissions','recovery'],providers:['overview','keys']};
 const detailPages=new Set(['libraries','providers']);
@@ -30,7 +30,7 @@ const icons={
   catalog:'M3 5h18v14H3z M7 5v14 M17 5v14 M3 9.5h4 M3 14.5h4 M17 9.5h4 M17 14.5h4',
   users:'M16 20v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a4 4 0 0 1 0 7m1 3c2 0 3 2 3 4v2',
   providers:'M14 4a5 5 0 1 1-2 9l-6 6H3v-3l7-7a5 5 0 0 1 4-5zM16 7h.01',
-  plugins:'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
+  sources:'M4 5a8 3 0 1 0 16 0 8 3 0 1 0-16 0v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0',
   system:'M3 6h8m5 0h5M3 17h3m5 0h10 M15 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   player:'M6 3l14 9-14 9z',logout:'M10 3H4v18h6m4-14 5 5-5 5m-6-5h11'
 };
@@ -69,16 +69,12 @@ function resolve(route,state){
   if(!Object.hasOwn(pages,page)||extra.length)return none;
   if(page==='system'&&Object.hasOwn(systemRedirects,id)&&!child)return {page,valid:true,redirect:'#system/'+systemRedirects[id]};
   if(page==='system'){const tab=id||'server';return Object.hasOwn(sections.system,tab)&&!child?{page,tab,valid:true,view:'page'}:none;}
-  if(page==='plugins'){
+  if(page==='sources'){
     if(state.readOnly)return none;
-    if(!id)return {page,tab:'sources',valid:true,view:'page'};
-    // Former sections: installed sources and plugins share one list, profiles live under System.
-    const moved={installed:'#plugins',packages:'#plugins',profiles:'#system/profiles'}[id];
-    if(moved)return child?none:{page,valid:true,redirect:moved};
-    if(id==='catalog')return child?none:{page,tab:'catalog',valid:true,view:'page'};
+    if(!id)return {page,valid:true,view:'page'};
     if(child&&!Object.hasOwn(sourceTabs,child))return none;
-    // A malformed escape such as #plugins/% would otherwise throw during render.
-    try{return {page,tab:'detail',pluginId:decodeURIComponent(id),sourceTab:child||'overview',valid:true,view:'page'};}catch{return none;}
+    // A malformed escape such as #sources/% would otherwise throw during render.
+    try{return {page,tab:'detail',sourceId:decodeURIComponent(id),sourceTab:child||'overview',valid:true,view:'page'};}catch{return none;}
   }
   if(state.readOnly&&(id==='new'||child==='setup'))return none;
   const first=!state.readOnly&&page==='libraries'&&state.libraries.length===0&&!route;
@@ -98,7 +94,7 @@ function resolve(route,state){
 }
 function isPageRoute(hash){
   const [page,id,child]=hash.split('/');
-  return !!id&&(page==='system'||page==='plugins'||page==='catalog'||detailPages.has(page)&&id!=='new'&&child!=='setup');
+  return !!id&&(page==='system'||page==='sources'||page==='catalog'||detailPages.has(page)&&id!=='new'&&child!=='setup');
 }
 function Console(){
   const [state,setState]=useState(null),[loading,setLoading]=useState(true),[route,setRoute]=useState(location.hash.slice(1));
@@ -144,7 +140,7 @@ function Console(){
         // Lists update their filters with replaceState, so use the actual departing URL.
         lastCatalog.current={id:previousId,href:new URL(event.oldURL).hash};
       }
-      if(nextPage!==previousPage||nextPage==='plugins'&&nextId!==previousId){
+      if(nextPage!==previousPage||nextPage==='sources'&&nextId!==previousId){
         returnTo.current=null;main.current?.focus();window.scrollTo(0,0);
       }else if(nextId&&!previousId){
         returnTo.current={id:nextId,scroll:window.scrollY,trigger:main.current?.contains(trigger)?trigger:null};
@@ -172,7 +168,7 @@ function Console(){
     return ()=>clearInterval(timer);
   },[page,entity?.id,tab]);
   const createTitle={libraries:view.first?'Create your first library':'Add library',users:'Add user',providers:'Add API key'}[page];
-  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page][tab]||(view.pluginId?sourceTabs[view.sourceTab]+' · Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
+  const title=!state?setup?'Set up':'Sign in':!view.valid?'Page not found':page==='catalog'?['Catalog',entity?.name].filter(Boolean).join(' · '):[entity?.name,view.drawer==='create'?createTitle:tab?sections[page]?.[tab]||(view.sourceId?sourceTabs[view.sourceTab]+' · Metadata source':'Choose access'):pages[page]].filter(Boolean).join(' · ');
   useEffect(()=>{document.title=title+' · pacanido';},[title]);
   async function run(work,success='Saved.'){
     if(lock.current)return;
@@ -261,14 +257,14 @@ function Console(){
       <header className="page-heading"><h1>System</h1></header>
       <Tabs label="System sections" current={tab} items={Object.entries(systemSections).map(([slug,label])=>['#system/'+slug,slug==='processing'?processingLabel(state.errors.length):label,slug])}/><Notice notice={notice}/>
       <div className="stack">{{server:<Server state={state} api={api}/>,processing:<Processing {...props}/>,profiles:state.readOnly?<p className="empty">Profiles are not shown in the read-only demo.</p>:<ProfileCatalog {...props} notice={notice}/>,demo:<Demo {...props}/>}[tab]}</div></>;
-    if(page==='plugins')return <Plugins key={view.pluginId||tab} id={view.pluginId} tab={tab} sourceTab={view.sourceTab} notice={notice} {...props}/>;
+    if(page==='sources')return <MetadataSources key={view.sourceId||tab} id={view.sourceId} sourceTab={view.sourceTab} notice={notice} {...props}/>;
     if(page==='libraries')return <>
       <header className="page-heading"><a className="back" href="#libraries"><Glyph icon="back"/>Libraries</a><div className="heading"><h1>{entity.name}</h1>
         <Button icon="scan" label="Scan now" onClick={()=>run(()=>api('libraries/'+id+'/scan','POST'),'Scan requested.')}/></div></header>
       {tabsFor('#libraries/'+id,tab)}<Notice notice={notice}/>
       <div className="stack">{{overview:<Overview state={state} lib={entity}/>,
         folders:<><Folders {...props} lib={entity}/><ScanSettings {...props} lib={entity}/></>,
-        metadata:<><LibraryPlugins key={id} {...props} lib={entity} notice={notice}/><LibraryProfile {...props} lib={entity}/></>,
+        metadata:<><LibrarySources key={id} {...props} lib={entity} notice={notice}/><LibraryProfile {...props} lib={entity}/></>,
         access,general:<GeneralSettings {...props} lib={entity}/>}[tab]}</div></>;
     return <>
       <header className="page-heading"><a className="back" href="#providers"><Glyph icon="back"/>API keys</a><h1>{entity.name}</h1></header>
@@ -303,7 +299,7 @@ function Console(){
       <button className="menu-toggle quiet" ref={menuButton} aria-expanded={menuOpen} aria-controls="menu" onClick={()=>setMenuOpen(!menuOpen)}><Glyph icon={menuOpen?'close':'menu'}/>Menu</button></header>
     <div id="menu" ref={menu} onClick={e=>{if(e.target.closest('a')){setMenuOpen(false);main.current?.focus();}}}>
       {inCatalog&&!showMain?<CatalogNav lib={id} path={view.catalogPath} onMain={()=>switchNavigation(true)}/>:
-      <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='plugins'||key==='catalog'))).map(([key,label])=>
+      <nav aria-label="Main navigation">{Object.entries(pages).filter(([key])=>!(state.readOnly&&(key==='sources'||key==='catalog'))).map(([key,label])=>
         key==='catalog'&&inCatalog?<button key={key} className="quiet" type="button" aria-current="location" onClick={()=>switchNavigation(false)}><Icon name={key}/>{label}</button>:
         <a key={key} href={key==='catalog'?catalogHref:'#'+key} aria-current={page===key?(id?'location':'page'):undefined}><Icon name={key}/>{label}</a>)}</nav>}
       <footer><a href={state.readOnly?"/player.html#demo":"/player.html"}><Icon name="player"/>Open player</a><button className="quiet" onClick={logout}><Icon name="logout"/>Sign out</button></footer>

@@ -1,21 +1,20 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
-using Pacanido.Plugins;
 
 // A result belongs to one grant and one published index. Switching mode or replacing the
 // index invalidates in-flight work.
-sealed record SourceMatching(string Library, string Plugin, string Mode, string Generation)
+sealed record SourceMatching(string Library, string SourceId, string Mode, string Generation)
 {
     internal Metashare.IndexBatch? Batch { get; init; }
 
-    internal static void Reset(SqliteConnection db, string library, string plugin)
+    internal static void Reset(SqliteConnection db, string library, string sourceId)
     {
         db.Run("""
-            UPDATE libraryPlugins SET matchGeneration=lower(hex(randomblob(16))) WHERE library=$lib AND plugin=$plugin;
-            DELETE FROM pluginMatches WHERE plugin=$plugin AND state IN ('none','failed','outranked') AND file IN
+            UPDATE librarySources SET matchGeneration=lower(hex(randomblob(16))) WHERE library=$lib AND sourceId=$sourceId;
+            DELETE FROM sourceMatches WHERE sourceId=$sourceId AND state IN ('none','failed','outranked') AND file IN
                 (SELECT f.id FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=$lib)
-            """, ("lib", library), ("plugin", plugin));
-        PluginRunner.Wake();
+            """, ("lib", library), ("sourceId", sourceId));
+        MatchingWorker.Wake();
     }
 
     /// <summary>
@@ -25,13 +24,13 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
     internal static void Published(SqliteConnection db, long job)
     {
         var row = db.Rows("""
-            SELECT s.library,s.plugin,lp.matchMode,s.completedAt FROM sourceSync s JOIN libraryPlugins lp ON lp.library=s.library AND lp.plugin=s.plugin
+            SELECT s.library,s.sourceId,lp.matchMode,s.completedAt FROM sourceSync s JOIN librarySources lp ON lp.library=s.library AND lp.sourceId=s.sourceId
             WHERE s.id=$job AND ((s.collection='videos' AND lp.matchMode='offline') OR (s.collection='hashIndex' AND lp.matchMode='index'))
             """, ("job", job)).FirstOrDefault();
         if (row == null) return;
-        Reset(db, (string)row["library"]!, (string)row["plugin"]!);
+        Reset(db, (string)row["library"]!, (string)row["sourceId"]!);
         // A job that never completed has published nothing a match could be compared with.
-        if (row["completedAt"] != null) Reevaluate(db, (string)row["library"]!, (string)row["plugin"]!, (string)row["matchMode"]!);
+        if (row["completedAt"] != null) Reevaluate(db, (string)row["library"]!, (string)row["sourceId"]!, (string)row["matchMode"]!);
     }
 
     // A version can be offline when a correction arrives. On its return use only the last
@@ -39,35 +38,35 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
     internal static void Returned(SqliteConnection db, string file)
     {
         foreach (var row in db.Rows("""
-            SELECT d.library,m.plugin,lp.matchMode FROM pluginMatches m
+            SELECT d.library,m.sourceId,lp.matchMode FROM sourceMatches m
             JOIN files f ON f.id=m.file AND m.video=f.video JOIN folders d ON d.id=f.folder
-            JOIN libraryPlugins lp ON lp.library=d.library AND lp.plugin=m.plugin
-            JOIN plugins p ON p.id=lp.plugin AND p.enabled
-            JOIN sourceSync s ON s.library=lp.library AND s.plugin=lp.plugin AND s.completedAt IS NOT NULL
+            JOIN librarySources lp ON lp.library=d.library AND lp.sourceId=m.sourceId
+            JOIN catalogSources p ON p.id=lp.sourceId AND p.enabled
+            JOIN sourceSync s ON s.library=lp.library AND s.sourceId=lp.sourceId AND s.completedAt IS NOT NULL
             WHERE m.file=$file AND m.state='applied' AND
                 ((s.collection='videos' AND lp.matchMode='offline') OR (s.collection='hashIndex' AND lp.matchMode='index'))
             """, ("file", file)))
-            Reevaluate(db, (string)row["library"]!, (string)row["plugin"]!, (string)row["matchMode"]!, file);
+            Reevaluate(db, (string)row["library"]!, (string)row["sourceId"]!, (string)row["matchMode"]!, file);
     }
 
     // Read the original assignments together. When several versions leave at once the last
     // one visited has no special claim to the video's feedback or playlist entries.
-    static void Reevaluate(SqliteConnection db, string library, string plugin, string mode, string? returned = null)
+    static void Reevaluate(SqliteConnection db, string library, string sourceId, string mode, string? returned = null)
     {
-        var scope = new SourceMatching(library, plugin, mode, "");
+        var scope = new SourceMatching(library, sourceId, mode, "");
         var only = returned == null ? "" : " AND f.id=$returned";
         foreach (var row in db.Rows("""
             SELECT f.id,f.video,f.oshash,f.sha256,m.confidence,l.remoteId,g.identity AS observer,
                 NOT EXISTS(SELECT 1 FROM files sibling WHERE sibling.video=f.video AND sibling.id<>f.id) AS lone
-            FROM pluginMatches m JOIN files f ON f.id=m.file JOIN folders d ON d.id=f.folder
-            JOIN videos v ON v.id=f.video JOIN plugins p ON p.id=m.plugin
-            JOIN sourceLinks l ON l.video=f.video AND l.library=d.library AND l.plugin=m.plugin AND l.kind='videos'
-            LEFT JOIN observationGrants g ON g.library=d.library AND g.plugin=m.plugin
-            WHERE m.plugin=$plugin AND m.state='applied' AND m.video=f.video AND v.owner=p.provider
+            FROM sourceMatches m JOIN files f ON f.id=m.file JOIN folders d ON d.id=f.folder
+            JOIN videos v ON v.id=f.video JOIN catalogSources p ON p.id=m.sourceId
+            JOIN sourceLinks l ON l.video=f.video AND l.library=d.library AND l.sourceId=m.sourceId AND l.kind='videos'
+            LEFT JOIN observationGrants g ON g.library=d.library AND g.sourceId=m.sourceId
+            WHERE m.sourceId=$sourceId AND m.state='applied' AND m.video=f.video AND v.owner=p.provider
                 AND d.library=$lib AND NOT f.missing AND NOT d.removed
                 AND NOT EXISTS(SELECT 1 FROM sourceLinks other WHERE other.video=l.video AND other.library=l.library
-                    AND other.plugin=l.plugin AND other.kind=l.kind AND other.remoteId<>l.remoteId)
-            """ + only, ("lib", library), ("plugin", plugin), ("returned", returned)))
+                    AND other.sourceId=l.sourceId AND other.kind=l.kind AND other.remoteId<>l.remoteId)
+            """ + only, ("lib", library), ("sourceId", sourceId), ("returned", returned)))
         {
             string file = (string)row["id"]!, video = (string)row["video"]!;
             var hashes = new Dictionary<string, string>();
@@ -81,10 +80,10 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
             if (hit?.Id == (string)row["remoteId"]!)
             {
                 if (!Equals(row["confidence"], hit.Confidence))
-                    db.Run("UPDATE pluginMatches SET confidence=$confidence WHERE plugin=$plugin AND file=$file",
-                        ("confidence", hit.Confidence), ("plugin", plugin), ("file", file));
+                    db.Run("UPDATE sourceMatches SET confidence=$confidence WHERE sourceId=$sourceId AND file=$file",
+                        ("confidence", hit.Confidence), ("sourceId", sourceId), ("file", file));
                 if (mode == "index" && row["observer"] is string identity)
-                    MatchObservations.Recheck(db, library, plugin, file, identity, hit);
+                    MatchObservations.Recheck(db, library, sourceId, file, identity, hit);
                 continue;
             }
             VideoLifecycle.Release(db, file, video, (long)row["lone"]! != 0);
@@ -92,9 +91,9 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
     }
 
     public bool Current(SqliteConnection db) => db.Rows("""
-        SELECT 1 FROM libraryPlugins lp JOIN plugins p ON p.id=lp.plugin WHERE p.enabled AND lp.library=$lib AND lp.plugin=$plugin
+        SELECT 1 FROM librarySources lp JOIN catalogSources p ON p.id=lp.sourceId WHERE p.enabled AND lp.library=$lib AND lp.sourceId=$sourceId
         AND lp.matchMode=$mode AND lp.matchMode IN ('remote','index','offline') AND lp.matchGeneration=$generation
-        """, ("lib", Library), ("plugin", Plugin), ("mode", Mode), ("generation", Generation)).Count != 0;
+        """, ("lib", Library), ("sourceId", SourceId), ("mode", Mode), ("generation", Generation)).Count != 0;
 
     internal sealed record Candidate(long Record, string Id, string Version, Dictionary<string, string> Shared, string Confidence);
 
@@ -105,9 +104,9 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
         var hits = db.Rows("""
             SELECT DISTINCT r.id,r.remoteId,h.version FROM sourceHashes h
             CROSS JOIN sourceRecords r ON r.id=h.record JOIN sourceSync s ON s.id=r.job
-            WHERE s.library=$lib AND s.plugin=$plugin AND s.collection=$collection AND s.completedAt IS NOT NULL AND r.pending=0
+            WHERE s.library=$lib AND s.sourceId=$sourceId AND s.collection=$collection AND s.completedAt IS NOT NULL AND r.pending=0
             AND h.value IN ($os,$sha) AND ((h.algorithm='oshash' AND h.value=$os) OR (h.algorithm='sha256' AND h.value=$sha)) LIMIT 2
-            """, ("lib", Library), ("plugin", Plugin), ("collection", Mode == "index" ? "hashIndex" : "videos"),
+            """, ("lib", Library), ("sourceId", SourceId), ("collection", Mode == "index" ? "hashIndex" : "videos"),
             ("os", hashes.GetValueOrDefault("oshash")), ("sha", hashes.GetValueOrDefault("sha256")));
         if (hits.Count == 0) return null;
         if (hits.Count > 1) throw new ApiError(409, "ambiguous_hash", "The hashes identify multiple records or versions. Report the conflicting hashes to the source.");
@@ -147,23 +146,23 @@ sealed record SourceMatching(string Library, string Plugin, string Mode, string 
         if (id == null) return null;
         return (byte[]?)db.Rows("""
             SELECT p.image FROM sourceSync s JOIN sourceRecords r ON r.job=s.id JOIN sourcePayloads p ON p.record=r.id
-            WHERE s.library=$lib AND s.plugin=$plugin AND s.collection=$kind AND r.pending=0 AND r.remoteId=$id
+            WHERE s.library=$lib AND s.sourceId=$sourceId AND s.collection=$kind AND r.pending=0 AND r.remoteId=$id
               AND ($kind='videos' OR json_extract(p.payload,'$.portrait')=$path)
-            """, ("lib", Library), ("plugin", Plugin), ("kind", kind), ("id", id), ("path", path)).FirstOrDefault()?["image"];
+            """, ("lib", Library), ("sourceId", SourceId), ("kind", kind), ("id", id), ("path", path)).FirstOrDefault()?["image"];
     }
 }
 
 sealed partial record MetadataSource
 {
-    internal async Task<JsonObject?> FetchVideo(PluginHost host, string plugin, string id, CancellationToken cancel)
+    internal async Task<JsonObject?> FetchVideo(SourceRegistry host, string sourceId, string id, CancellationToken cancel)
     {
-        var key = Key(host, plugin);
+        var key = host.Key(sourceId);
         if (Capabilities.Authentication == "bearer") CheckKey(key);
         using var request = Post(new Uri(Endpoint, "v1/video"), new { id });
         return await Send(host.Http, request, key, 8 * 1024 * 1024, cancel, lookup: true, single: true);
     }
 
-    internal async Task<MatchResult?> Local(PluginHost host, SourceMatching scope, LookupFile file, CancellationToken cancel)
+    internal async Task<MatchResult?> Local(SourceRegistry host, SourceMatching scope, LookupFile file, CancellationToken cancel)
     {
         SourceMatching.Candidate? hit;
         JsonObject snapshot;
@@ -180,7 +179,7 @@ sealed partial record MetadataSource
         if (scope.Mode == "index")
         {
             if (!Capabilities.HasIndex) throw Invalid("Selective video fetch is unavailable.");
-            doc = await FetchVideo(host, scope.Plugin, hit.Id, cancel)
+            doc = await FetchVideo(host, scope.SourceId, hit.Id, cancel)
                 ?? throw Invalid("The indexed video disappeared. Refresh the hash index.");
             var fetched = ReadRecord("videos", doc, file.ProfileId);
             var indexed = ReadRecord("hashIndex", snapshot, file.ProfileId);

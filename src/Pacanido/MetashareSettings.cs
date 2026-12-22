@@ -20,7 +20,7 @@ static partial class Metashare
         var b = Binding(db, library);
         return new
         {
-            bound = b != null, plugin = b?["plugin"], endpoint = b?["endpoint"],
+            bound = b != null, sourceId = b?["sourceId"], endpoint = b?["endpoint"],
             shareId = b?["share"], serverMemberId = b?["member"], generation = b?["generation"],
             profile = AdminCatalog.Profile(db, library), recordTypes = Parse(b?["rules"]),
             checkedAt = b?["checked"], nextCheck = b?["due"], error = b?["error"],
@@ -28,13 +28,13 @@ static partial class Metashare
             requestsToday = b == null ? (long?)null : MetadataSource.Requests(db, (string)b["endpoint"]!),
             sources = db.Rows("""
                 SELECT p.id,p.name,json_extract(s.connection,'$.Endpoint') endpoint,lp.matchMode
-                FROM metadataSources s JOIN plugins p ON p.id=s.plugin
-                LEFT JOIN libraryPlugins lp ON lp.library=$lib AND lp.plugin=p.id WHERE p.enabled ORDER BY p.id
+                FROM metadataSources s JOIN catalogSources p ON p.id=s.sourceId
+                LEFT JOIN librarySources lp ON lp.library=$lib AND lp.sourceId=p.id WHERE p.enabled ORDER BY p.id
                 """, ("lib", library)),
             states = db.Rows($$"""
                 SELECT state,count(*) AS count FROM shareRecords s
-                WHERE library=$lib AND plugin=$plugin AND {{LiveTarget}} GROUP BY state
-                """, ("lib", library), ("plugin", b?["plugin"]))
+                WHERE library=$lib AND sourceId=$sourceId AND {{LiveTarget}} GROUP BY state
+                """, ("lib", library), ("sourceId", b?["sourceId"]))
         };
     }
 
@@ -47,9 +47,9 @@ static partial class Metashare
             using var tx = db.BeginTransaction(deferred: true);
             return Status(db, library);
         });
-        app.MapPost(Root + "/preview", (HttpContext ctx, PluginHost host, string library, JsonObject body) =>
+        app.MapPost(Root + "/preview", (HttpContext ctx, SourceRegistry host, string library, JsonObject body) =>
             Configure(ctx, host, library, body, false));
-        app.MapPut(Root, (HttpContext ctx, PluginHost host, string library, JsonObject body) =>
+        app.MapPut(Root, (HttpContext ctx, SourceRegistry host, string library, JsonObject body) =>
             Configure(ctx, host, library, body, true));
     }
 
@@ -59,12 +59,12 @@ static partial class Metashare
 
     static void CheckPin(SqliteConnection db, string library, Grant grant, Discovery discovery)
     {
-        if (db.Rows("SELECT 1 FROM sharePins WHERE library=$lib AND plugin=$plugin AND (share<>$share OR endpoint<>$endpoint)",
-            ("lib", library), ("plugin", grant.Plugin.Id), ("share", discovery.Share),
+        if (db.Rows("SELECT 1 FROM sharePins WHERE library=$lib AND sourceId=$sourceId AND (share<>$share OR endpoint<>$endpoint)",
+            ("lib", library), ("sourceId", grant.Registration.Id), ("share", discovery.Share),
             ("endpoint", grant.Source.Endpoint.AbsoluteUri)).Count > 0) throw Changed();
     }
 
-    static async Task<ProfileFile> DownloadProfile(PluginHost host, Grant grant, Discovery discovery, CancellationToken cancel)
+    static async Task<ProfileFile> DownloadProfile(SourceRegistry host, Grant grant, Discovery discovery, CancellationToken cancel)
     {
         var source = await MetadataSource.Discover(host.Http, grant.Source.Endpoint.AbsoluteUri, grant.Key, cancel, metashare: true);
         var info = source.Capabilities;
@@ -97,7 +97,7 @@ static partial class Metashare
         return parsed;
     }
 
-    static async Task<object> Configure(HttpContext ctx, PluginHost host, string library, JsonObject body, bool commit)
+    static async Task<object> Configure(HttpContext ctx, SourceRegistry host, string library, JsonObject body, bool commit)
     {
         using var db = host.Store.Open();
         AdminCatalog.Authorize(ctx, db, library);
@@ -105,12 +105,12 @@ static partial class Metashare
         Discovery? discovery = null;
         ProfileFile? candidate = null;
         // A body that names a source binds the library to its share. A body without one removes the binding.
-        var bind = body["plugin"] != null;
-        if (!bind) Only(body, "plugin", "confirmation");
+        var bind = body["sourceId"] != null;
+        if (!bind) Only(body, "sourceId", "confirmation");
         else
         {
-            Only(body, "plugin", "endpoint", "profileFile", "confirmation");
-            grant = Connection(db, host, library, Required(body, "plugin"), Required(body, "endpoint"), true);
+            Only(body, "sourceId", "endpoint", "profileFile", "confirmation");
+            grant = Connection(db, host, library, Required(body, "sourceId"), Required(body, "endpoint"), true);
             try
             {
                 var cancel = ctx.RequestAborted;
@@ -139,24 +139,24 @@ static partial class Metashare
         AdminCatalog.Authorize(ctx, db, library);
         var previous = Binding(db, library);
         var before = AdminCatalog.Profile(db, library);
-        var plugin = grant?.Plugin.Id;
-        var args = new (string, object?)[] { ("lib", library), ("plugin", plugin), ("old", previous?["plugin"]) };
+        var sourceId = grant?.Registration.Id;
+        var args = new (string, object?)[] { ("lib", library), ("sourceId", sourceId), ("old", previous?["sourceId"]) };
         var impact = db.Rows($$"""
             SELECT (SELECT count(*) FROM videos WHERE library=$lib) videos,
                 (SELECT count(*) FROM records WHERE library=$lib) records,
-                (SELECT count(*) FROM sourceLinks WHERE library=$lib AND plugin=$plugin) linked,
+                (SELECT count(*) FROM sourceLinks WHERE library=$lib AND sourceId=$sourceId) linked,
                 (SELECT max(seq) FROM changes WHERE library=$lib) catalogRevision,
-                (SELECT count(*) FROM shareRecords s WHERE library=$lib AND plugin=$old AND state<>'current' AND {{LiveTarget}}) unresolved,
+                (SELECT count(*) FROM shareRecords s WHERE library=$lib AND sourceId=$old AND state<>'current' AND {{LiveTarget}}) unresolved,
                 (SELECT count(*) FROM observationGrants WHERE library=$lib AND identity IS NOT NULL) observationGrants
             """, args).Single();
         List<Row> affected = [];
         Row? next = null;
-        var existing = (string?)db.Rows("SELECT matchMode FROM libraryPlugins WHERE library=$lib AND plugin=$plugin", args)
+        var existing = (string?)db.Rows("SELECT matchMode FROM librarySources WHERE library=$lib AND sourceId=$sourceId", args)
             .FirstOrDefault()?["matchMode"];
         var mode = grant == null ? null : ShareMode(grant.Source.Capabilities);
         var enablesMatching = mode is "index" or "remote" && (existing is null or "off" ||
             mode == "index" && (existing != mode || db.Rows("""
-                SELECT 1 FROM sourceSync WHERE library=$lib AND plugin=$plugin AND collection='hashIndex'
+                SELECT 1 FROM sourceSync WHERE library=$lib AND sourceId=$sourceId AND collection='hashIndex'
                     AND intervalMinutes>0 AND state<>'paused'
                 """, args).Count == 0));
         // An unprocessed index read belongs to the reviewed binding. Re-read it after a change of binding.
@@ -164,62 +164,62 @@ static partial class Metashare
         if (discovery is { } d && grant != null)
         {
             var endpoint = grant.Source.Endpoint.AbsoluteUri;
-            if (Connection(db, host, library, plugin!, endpoint, true) != grant) throw Changed();
+            if (Connection(db, host, library, sourceId!, endpoint, true) != grant) throw Changed();
             CheckPin(db, library, grant, d);
 
             (next, affected) = Install(db, host, library, d, candidate);
             // The share is the library's source of metadata, so its files are matched from now on.
             if (enablesMatching || existing == null)
             {
-                PluginAdmin.EnableForLibrary(db, grant.Plugin, library, true, mode);
+                SourceAdmin.EnableForLibrary(db, grant.Registration, library, true, mode);
                 // The index needs no further setting: it is read now and then on the default schedule.
                 if (mode == "index")
                     db.Run("""
-                        INSERT INTO sourceSync(library,plugin,collection,images,intervalMinutes,state,due)
-                        VALUES($lib,$plugin,'hashIndex',0,$interval,'syncing',$now)
-                        ON CONFLICT(library,plugin,collection) DO UPDATE SET
+                        INSERT INTO sourceSync(library,sourceId,collection,images,intervalMinutes,state,due)
+                        VALUES($lib,$sourceId,'hashIndex',0,$interval,'syncing',$now)
+                        ON CONFLICT(library,sourceId,collection) DO UPDATE SET
                             intervalMinutes=CASE WHEN intervalMinutes=0 THEN $interval ELSE intervalMinutes END,
                             state='syncing',due=$now,error=NULL,attempts=0,revision=revision+1
                         """, [.. args, ("interval", SourceCache.DefaultInterval), ("now", Scanner.Now)]);
             }
             else if (!grant.Source.SupportsProfile(db, d.Profile)) throw Profile();
             db.Run("""
-                INSERT OR IGNORE INTO sharePins VALUES($lib,$plugin,$share,$endpoint);
-                INSERT OR REPLACE INTO metashare(library,plugin,share,member,endpoint,generation,profile,revision,rules)
-                VALUES($lib,$plugin,$share,$member,$endpoint,hex(randomblob(16)),$profile,$revision,$rules)
+                INSERT OR IGNORE INTO sharePins VALUES($lib,$sourceId,$share,$endpoint);
+                INSERT OR REPLACE INTO metashare(library,sourceId,share,member,endpoint,generation,profile,revision,rules)
+                VALUES($lib,$sourceId,$share,$member,$endpoint,hex(randomblob(16)),$profile,$revision,$rules)
                 """, [.. args, ("share", d.Share), ("member", d.Member), ("endpoint", endpoint),
                     ("profile", d.Profile), ("revision", next!["revision"]), ("rules", Encode(d.Types))]);
         }
         else db.Run("DELETE FROM metashare WHERE library=$lib", args);
         // Lookups belong to the binding. The source that loses it keeps its grant and stops matching.
-        var stopsMatching = previous?["plugin"] is string && !Equals(previous["plugin"], plugin) &&
-            db.Run("UPDATE libraryPlugins SET matchMode='off' WHERE library=$lib AND plugin=$old AND matchMode<>'off'", args) > 0;
+        var stopsMatching = previous?["sourceId"] is string && !Equals(previous["sourceId"], sourceId) &&
+            db.Run("UPDATE librarySources SET matchMode='off' WHERE library=$lib AND sourceId=$old AND matchMode<>'off'", args) > 0;
         if (stopsMatching)
         {
             db.Run("""
-                UPDATE providerAccess SET writable=0 WHERE library=$lib AND provider=(SELECT provider FROM plugins WHERE id=$old);
+                UPDATE providerAccess SET writable=0 WHERE library=$lib AND provider=(SELECT provider FROM catalogSources WHERE id=$old);
                 UPDATE sourceSync SET state='paused',due=NULL,revision=revision+1
-                    WHERE library=$lib AND plugin=$old AND collection='hashIndex';
-                DELETE FROM observationGrants WHERE library=$lib AND plugin=$old
+                    WHERE library=$lib AND sourceId=$old AND collection='hashIndex';
+                DELETE FROM observationGrants WHERE library=$lib AND sourceId=$old
                 """, args);
-            SourceMatching.Reset(db, library, (string)previous!["plugin"]!);
+            SourceMatching.Reset(db, library, (string)previous!["sourceId"]!);
         }
 
         var matching = db.Rows("""
-            SELECT lp.matchMode,s.intervalMinutes FROM libraryPlugins lp
-            LEFT JOIN sourceSync s ON s.library=lp.library AND s.plugin=lp.plugin AND s.collection='hashIndex'
-            WHERE lp.library=$lib AND lp.plugin=$plugin
+            SELECT lp.matchMode,s.intervalMinutes FROM librarySources lp
+            LEFT JOIN sourceSync s ON s.library=lp.library AND s.sourceId=lp.sourceId AND s.collection='hashIndex'
+            WHERE lp.library=$lib AND lp.sourceId=$sourceId
             """, args).FirstOrDefault();
         var review = new
         {
-            bound = bind, plugin, endpoint = grant?.Source.Endpoint.AbsoluteUri, shareId = discovery?.Share,
+            bound = bind, sourceId, endpoint = grant?.Source.Endpoint.AbsoluteUri, shareId = discovery?.Share,
             profileSource = discovery?.ExportAvailable == true ? "download" : candidate != null ? "file" : "installed",
             profileDescription = candidate?.Description,
-            serverMemberId = discovery?.Member, previousPlugin = previous?["plugin"], previousShare = previous?["share"],
+            serverMemberId = discovery?.Member, previousSourceId = previous?["sourceId"], previousShare = previous?["share"],
             previousGeneration = previous?["generation"], enablesMatching, stopsMatching,
             matchMode = matching?["matchMode"],
             indexIntervalMinutes = matching?["matchMode"] is "index" ? matching["intervalMinutes"] : null,
-            observations = plugin == null ? null : MatchObservations.Offer(db, host, library, plugin),
+            observations = sourceId == null ? null : MatchObservations.Offer(db, host, library, sourceId),
             before, after = AdminCatalog.Profile(db, library), affected, impact, recordTypes = discovery?.Types,
             observationsUnchanged = !stopsMatching
         };
@@ -233,17 +233,17 @@ static partial class Metashare
 
     // Installs the profile the share publishes and selects it for the library. Every library that uses
     // the profile must be able to take the new definition. Other bound libraries follow at their next pass.
-    static (Row Profile, List<Row> Affected) Install(SqliteConnection db, PluginHost host, string library, Discovery d, ProfileFile? candidate)
+    static (Row Profile, List<Row> Affected) Install(SqliteConnection db, SourceRegistry host, string library, Discovery d, ProfileFile? candidate)
     {
         var installed = db.Rows("SELECT * FROM profiles WHERE id=$id", ("id", d.Profile)).FirstOrDefault();
         var old = Parse(installed?["definition"]);
         var affected = db.Rows("""
-            SELECT l.id,l.name,l.profile,m.plugin,m.generation FROM libraries l LEFT JOIN metashare m ON m.library=l.id
+            SELECT l.id,l.name,l.profile,m.sourceId,m.generation FROM libraries l LEFT JOIN metashare m ON m.library=l.id
             WHERE l.profile=$profile OR l.id=$lib ORDER BY l.id
             """, ("lib", library), ("profile", d.Profile));
         if (candidate != null)
         {
-            if (d.Profile == Profiles.Standard || installed?["source"] is "plugin")
+            if (d.Profile == Profiles.Standard)
             {
                 if (!JsonNode.DeepEquals(old, candidate.Definition)) throw Profile();
             }
@@ -261,13 +261,13 @@ static partial class Metashare
             lib["dependentRecords"] = Profiles.ProfileDependentRecords(db, id);
             lib["catalogRevision"] = db.Rows("SELECT max(seq) AS head FROM changes WHERE library=$lib", ("lib", id))[0]["head"];
             if (!updated && id != library) continue;
-            foreach (var row in db.Rows("SELECT plugin FROM libraryPlugins WHERE library=$id", ("id", id)))
-                if (host.Find((string)row["plugin"]!) is not { Loaded: true } p || !p.SupportsProfile(db, d.Profile))
-                    throw new ApiError(409, "profile_unsupported", $"Check plugin {row["plugin"]} in library {lib["name"]}.");
+            foreach (var row in db.Rows("SELECT sourceId FROM librarySources WHERE library=$id", ("id", id)))
+                if (host.Find((string)row["sourceId"]!) is not { } p || !p.SupportsProfile(db, d.Profile))
+                    throw new ApiError(409, "profile_unsupported", $"Check source {row["sourceId"]} in library {lib["name"]}.");
             if ((string)lib["profile"]! == d.Profile)
                 CheckValues(db, id, old, definition);
         }
-        Profiles.Select(db, library, d.Profile, host.Plugins, reviewed: true);
+        Profiles.Select(db, library, d.Profile, host.Sources, reviewed: true);
         // The other libraries bound with this profile take the new revision at their next pass.
         if (updated) db.Run("UPDATE metashare SET due=0 WHERE profile=$id AND library<>$lib AND due IS NOT NULL", ("id", d.Profile), ("lib", library));
         return (next, affected);
@@ -275,7 +275,7 @@ static partial class Metashare
 
     // The share published a new revision of the library's profile. The worker installs it as the
     // administrator would, without a review. A different profile or share still needs one.
-    static async Task<Row> FollowProfile(PluginHost host, SqliteConnection db, Row b, Grant grant, Discovery live, CancellationToken cancel)
+    static async Task<Row> FollowProfile(SourceRegistry host, SqliteConnection db, Row b, Grant grant, Discovery live, CancellationToken cancel)
     {
         var library = (string)b["library"]!;
         if (live.Share != (string)b["share"]! || live.Member != (string)b["member"]!) throw Changed();

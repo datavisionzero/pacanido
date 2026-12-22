@@ -77,8 +77,7 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
             (path / "openapi-v1.json").write_bytes((Path("contracts") / "openapi-v1.json").read_bytes())
-            for name in (*release.ARCHIVES.values(), "pacanido-developer-kit.tar.gz",
-                         "Pacanido.Plugins.Abstractions.1.nupkg", "org.pacanido.hash-lookup-1.zip"):
+            for name in (*release.ARCHIVES.values(), "pacanido-developer-kit.tar.gz"):
                 (path / name).write_bytes(b"fixture")
             for item in list(path.iterdir()):
                 manifest = "SHA256SUMS.arm64" if item.name == release.ARCHIVES["arm64"] else "SHA256SUMS"
@@ -86,9 +85,13 @@ class ReleaseTests(unittest.TestCase):
                     print(release.sha256(item), item.name, sep="  ", file=out)
             self.assertEqual(set(release.verify_files(path)), {
                 *release.ARCHIVES.values(), "pacanido-developer-kit.tar.gz", "openapi-v1.json",
-                "Pacanido.Plugins.Abstractions.1.nupkg", "org.pacanido.hash-lookup-1.zip",
                 "SHA256SUMS", "SHA256SUMS.arm64",
             })
+            extra = path / "obsolete.zip"
+            extra.write_bytes(b"unexpected")
+            with self.assertRaises(SystemExit):
+                release.verify_files(path)
+            extra.unlink()
             (path / release.ARCHIVES["amd64"]).write_bytes(b"tampered")
             with self.assertRaises(SystemExit):
                 release.verify_files(path)
@@ -157,11 +160,11 @@ class ReleaseTests(unittest.TestCase):
         # Trace the launcher without starting any containers or running the scripts.
         def trace(suite):
             return subprocess.check_output(["sh", "-c",
-                'sh() { echo "$*"; }; env() { echo "$*"; }; . tests/acceptance.sh',
+                'sh() { echo "$*"; }; python3() { echo "$*"; }; env() { echo "$*"; }; . tests/acceptance.sh',
                 "test", "image", suite], text=True, env={"PATH": os.environ["PATH"]})
         catalog, files = trace("catalog"), trace("files")
         self.assertEqual(trace("integration"), catalog + files)
-        self.assertEqual((catalog + files).count("Running "), 14)
+        self.assertEqual((catalog + files).count("Running "), 13)
 
 
 if __name__ == "__main__":

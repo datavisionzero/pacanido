@@ -8,12 +8,12 @@ public class LifecycleAndSyncTests
         INSERT INTO folders(id,library,path) VALUES('d','lib','/media');
         INSERT INTO files(id,folder,rel,size,modified,observed,video) VALUES('f','d','f.mp4',1,1,1,'v');
         INSERT INTO providers(id,name,token) VALUES('prov2','Other','other-token');
-        INSERT INTO plugins(id,provider) VALUES('org.example.test','prov'),('org.example.other','prov2');
-        INSERT INTO pluginMatches(plugin,file,state,video,at) VALUES('org.example.test','f','applied','v',1),('org.example.other','f','none',NULL,1);
+        INSERT INTO catalogSources(id,provider) VALUES('org.example.test','prov'),('org.example.other','prov2');
+        INSERT INTO sourceMatches(sourceId,file,state,video,at) VALUES('org.example.test','f','applied','v',1),('org.example.other','f','none',NULL,1);
         """);
 
     [Fact]
-    public void RemovingAVideoLetsThePluginsMatchItsFilesAgain()
+    public void RemovingAVideoLetsTheSourcesMatchItsFilesAgain()
     {
         using var test = new TestStore();
         using var db = test.Open();
@@ -29,7 +29,7 @@ public class LifecycleAndSyncTests
         }
         Assert.Empty(db.Rows("SELECT 1 FROM videos WHERE id='v'"));
         Assert.Null(db.Rows("SELECT video FROM files WHERE id='f'")[0]["video"]);
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='f'"));
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE file='f'"));
     }
 
     [Fact]

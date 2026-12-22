@@ -48,7 +48,7 @@ root = "/admin/libraries/" + library
 files = wait_for(lambda: api(root + "/files?limit=100"), lambda r: r["total"] == 4 and all(i["analysisStatus"] == "ready" for i in r["items"]),
                  "The fixture was not scanned and analyzed")["items"]
 by_name = {item["relativePath"]: item["id"] for item in files}
-# No source is connected, so the file name plugin gives every file a placeholder video.
+# No source is connected, so the file name source gives every file a placeholder video.
 videos = wait_for(lambda: api(root + "/catalog?filter=videos&limit=100"), lambda r: r["total"] == 4 and all(v["generated"] for v in r["items"]),
                   "The files did not get their placeholder videos")["items"]
 by_title = {video["title"]: video for video in videos}

@@ -2,7 +2,7 @@
 # Isolated fixture: never mount a real library or data volume into this test.
 set -eu
 . "$(dirname "$0")/lib.sh"
-image=${1:-pacanido:0.5.1}
+image=${1:-pacanido:0.6.0}
 work=$(mktemp -d)
 server=
 cleanup() {

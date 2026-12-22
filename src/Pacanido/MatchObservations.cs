@@ -9,18 +9,18 @@ sealed partial class MatchObservations
 
     // A correction can give an existing video and hash a different version ID. Reuse
     // consent, but never queue a known receipt again just because the index changed.
-    internal static void Recheck(SqliteConnection db, string library, string plugin, string file,
+    internal static void Recheck(SqliteConnection db, string library, string sourceId, string file,
         string identity, SourceMatching.Candidate match)
     {
         if (!match.Shared.TryGetValue("oshash", out var hash)) return;
         var digest = Receipt(identity, new(match.Id, match.Version, hash));
         if (db.Rows("SELECT 1 FROM observationReceipts WHERE digest=$digest", ("digest", digest)).Count == 0)
-            Enqueue(db, library, plugin, file);
+            Enqueue(db, library, sourceId, file);
     }
 
     // Backfill and live matches take the same path. Never look up an unknown file to send an
     // observation. Index matches already carry the share's version ID in the published snapshot.
-    internal static void Enqueue(SqliteConnection db, string library, string plugin, string? file = null)
+    internal static void Enqueue(SqliteConnection db, string library, string sourceId, string? file = null)
     {
         // A new sequence number prevents an in-flight batch for the old version from
         // consuming the replacement queue entry when the request finishes.
@@ -28,18 +28,18 @@ sealed partial class MatchObservations
         db.Run($$"""
             INSERT INTO observationQueue(token,file,hash,localVideo,remote,version)
             SELECT g.token,f.id,f.oshash,f.video,b.remoteId,h.version FROM observationGrants g
-            JOIN libraryPlugins lp USING(library,plugin)
-            JOIN pluginMatches m ON m.plugin=g.plugin AND m.state='applied'
+            JOIN librarySources lp USING(library,sourceId)
+            JOIN sourceMatches m ON m.sourceId=g.sourceId AND m.state='applied'
             JOIN files f ON f.id=m.file AND f.video=m.video
             JOIN videos v ON v.id=f.video AND v.library=g.library
-            JOIN plugins p ON p.id=g.plugin AND p.provider=v.owner
+            JOIN catalogSources p ON p.id=g.sourceId AND p.provider=v.owner
             JOIN folders d ON d.id=f.folder AND d.library=g.library
-            JOIN sourceLinks b ON b.library=g.library AND b.plugin=g.plugin AND b.kind='videos' AND b.video=f.video
-            LEFT JOIN sourceSync s ON lp.matchMode='index' AND s.library=g.library AND s.plugin=g.plugin
+            JOIN sourceLinks b ON b.library=g.library AND b.sourceId=g.sourceId AND b.kind='videos' AND b.video=f.video
+            LEFT JOIN sourceSync s ON lp.matchMode='index' AND s.library=g.library AND s.sourceId=g.sourceId
                 AND s.collection='hashIndex' AND s.completedAt IS NOT NULL
             LEFT JOIN sourceRecords r ON r.job=s.id AND r.remoteId=b.remoteId AND NOT r.pending
             LEFT JOIN sourceHashes h ON h.record=r.id AND h.algorithm='oshash' AND h.value=f.oshash
-            WHERE g.library=$lib AND g.plugin=$id AND g.identity IS NOT NULL {{only}}
+            WHERE g.library=$lib AND g.sourceId=$id AND g.identity IS NOT NULL {{only}}
                 AND f.oshash IS NOT NULL AND NOT f.missing AND d.reachable AND NOT d.removed
                 AND (lp.matchMode='remote' OR h.version IS NOT NULL)
             ON CONFLICT(token,file) DO UPDATE SET seq=excluded.seq,remote=excluded.remote,localVideo=excluded.localVideo,
@@ -47,12 +47,11 @@ sealed partial class MatchObservations
                 WHERE observationQueue.remote IS NOT excluded.remote OR observationQueue.hash IS NOT excluded.hash
                    OR observationQueue.localVideo IS NOT excluded.localVideo
                    OR (excluded.version IS NOT NULL AND observationQueue.version IS NOT excluded.version)
-            """, ("lib", library), ("id", plugin), ("file", file));
+            """, ("lib", library), ("id", sourceId), ("file", file));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        if (host.SafeMode) return;
         while (!stop.IsCancellationRequested)
         {
             try { await RunOnce(stop); }
@@ -69,15 +68,15 @@ sealed partial class MatchObservations
     {
         using var db = host.Store.Open();
         var next = db.Rows("""
-            SELECT g.library,g.plugin,g.token FROM observationGrants g JOIN plugins p ON p.id=g.plugin
+            SELECT g.library,g.sourceId,g.token FROM observationGrants g JOIN catalogSources p ON p.id=g.sourceId
             WHERE p.enabled AND g.identity IS NOT NULL AND g.due<=$now
             AND EXISTS(SELECT 1 FROM observationQueue q WHERE q.token=g.token)
             ORDER BY g.due,g.rowid LIMIT 1
             """, ("now", Scanner.Now)).FirstOrDefault();
         if (next == null) return;
         var library = (string)next["library"]!;
-        var plugin = (string)next["plugin"]!;
-        if (Current(db, host, library, plugin) is not { Identity: not null } grant)
+        var sourceId = (string)next["sourceId"]!;
+        if (Current(db, host, library, sourceId) is not { Identity: not null } grant)
         {
             db.Run("DELETE FROM observationGrants WHERE token=$token", ("token", next["token"]));
             return;
@@ -87,7 +86,7 @@ sealed partial class MatchObservations
         active[grant.Token] = work;
         try
         {
-            if (Current(db, host, library, plugin) != grant) return;
+            if (Current(db, host, library, sourceId) != grant) return;
             if (!await Verify(db, grant, work.Token)) return;
             await Process(db, grant, work.Token);
         }
@@ -105,7 +104,7 @@ sealed partial class MatchObservations
     async Task<bool> Verify(SqliteConnection db, Grant grant, CancellationToken cancel)
     {
         var identity = await grant.Source.ObservationIdentity(host.Http, grant.Key, cancel);
-        if (Current(db, host, grant.Library, grant.Plugin) != grant) return false;
+        if (Current(db, host, grant.Library, grant.SourceId) != grant) return false;
         if (identity != grant.Identity) { Revoke(db, grant, "identity_changed"); return false; }
         db.Run("UPDATE observationGrants SET permission='allowed',checkedAt=$now WHERE token=$token",
             ("now", Scanner.Now), ("token", grant.Token));
@@ -150,13 +149,13 @@ sealed partial class MatchObservations
                 SELECT d.path,f.rel,f.size,f.modified,f.sha256 FROM observationQueue q
                 JOIN files f ON f.id=q.file AND f.video=q.localVideo
                 JOIN folders d ON d.id=f.folder JOIN videos v ON v.id=f.video
-                JOIN plugins p ON p.id=$plugin AND v.owner=p.provider
-                JOIN pluginMatches m ON m.file=f.id AND m.plugin=p.id AND m.state='applied' AND m.video=f.video
-                JOIN sourceLinks b ON b.library=d.library AND b.plugin=p.id AND b.kind='videos' AND b.video=f.video
+                JOIN catalogSources p ON p.id=$sourceId AND v.owner=p.provider
+                JOIN sourceMatches m ON m.file=f.id AND m.sourceId=p.id AND m.state='applied' AND m.video=f.video
+                JOIN sourceLinks b ON b.library=d.library AND b.sourceId=p.id AND b.kind='videos' AND b.video=f.video
                 WHERE q.seq=$seq AND q.token=$token AND d.library=$lib AND NOT f.missing AND NOT d.removed AND d.reachable
                 AND f.oshash=$hash AND q.hash=$hash AND q.remote=$video AND b.remoteId=$video
                 AND NOT EXISTS(SELECT 1 FROM observationQueue other WHERE other.token=q.token AND other.hash=q.hash AND other.remote<>$video)
-                """, ("seq", Seq), ("lib", grant.Library), ("plugin", grant.Plugin), ("token", grant.Token),
+                """, ("seq", Seq), ("lib", grant.Library), ("sourceId", grant.SourceId), ("token", grant.Token),
                 ("hash", Hash), ("video", Video)).FirstOrDefault();
             if (data == null) return false;
             if (grant.Mode == "index")
@@ -166,7 +165,7 @@ sealed partial class MatchObservations
                 if (data["sha256"] is string sha) hashes["sha256"] = sha;
                 try
                 {
-                    var hit = new SourceMatching(grant.Library, grant.Plugin, "index", "").Find(db, hashes);
+                    var hit = new SourceMatching(grant.Library, grant.SourceId, "index", "").Find(db, hashes);
                     if (hit?.Id != Video || hit.Version != Version) return false;
                 }
                 catch (ApiError) { return false; }
@@ -201,10 +200,10 @@ sealed partial class MatchObservations
         var ids = candidates.Select(c => c.Video!).Distinct().ToArray();
         if (ids.Length > 0 && grant.Mode == "remote")
         {
-            if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
+            if (Current(db, host, grant.Library, grant.SourceId) != grant) return;
             var records = await source.PublishedVersions(host.Http, grant.Key, ids, cancel);
             // The account or destination may have changed during lookup or resolution.
-            if (Current(db, host, grant.Library, grant.Plugin) != grant || !await Verify(db, grant, cancel)) return;
+            if (Current(db, host, grant.Library, grant.SourceId) != grant || !await Verify(db, grant, cancel)) return;
             candidates.RemoveAll(c =>
             {
                 if (!records.TryGetValue(c.Video!, out var versions) ||
@@ -231,7 +230,7 @@ sealed partial class MatchObservations
             var operation = Access.Digest(batch + JsonSerializer.Serialize(send));
             using (var tx = db.BeginTransaction())
             {
-                if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
+                if (Current(db, host, grant.Library, grant.SourceId) != grant) return;
                 foreach (var c in candidates)
                     if (db.Run("""
                         UPDATE observationQueue SET remote=$remote,version=$version,batch=$batch
@@ -240,13 +239,13 @@ sealed partial class MatchObservations
                 tx.Commit();
             }
             cancel.ThrowIfCancellationRequested();
-            if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
+            if (Current(db, host, grant.Library, grant.SourceId) != grant) return;
             statuses = await source.Observe(host.Http, grant.Key, operation, send.ToArray(), cancel);
             results.AddRange(statuses);
         }
 
         using var finish = db.BeginTransaction();
-        if (Current(db, host, grant.Library, grant.Plugin) != grant) return;
+        if (Current(db, host, grant.Library, grant.SourceId) != grant) return;
         foreach (var (item, status) in send.Zip(statuses))
             db.Run("INSERT OR IGNORE INTO observationReceipts VALUES($digest,$status)", ("digest", Receipt(grant.Identity!, item)), ("status", status));
         foreach (var row in rows)

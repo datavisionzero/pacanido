@@ -59,12 +59,12 @@ assert library()["profileId"] == "org.pacanido.standard"
 wait(lambda: library()["discovered"] == 4, "scan")
 
 builtin = "org.pacanido.filenames"
-plugins = A(f"libraries/{lib}/plugins")["plugins"]
-assert plugins[-1]["id"] == builtin and plugins[-1]["enabled"], plugins
-A(f"plugins/{builtin}/libraries/{lib}", "PUT", {"enabled": False}, expect=409)
-A("plugins/" + builtin, "PATCH", {"enabled": False}, expect=409)
-A("plugins/" + builtin, "DELETE", expect=409)
-settings = f"libraries/{lib}/plugins/{builtin}"
+sources = A(f"libraries/{lib}/metadata-sources")["sources"]
+assert sources[-1]["id"] == builtin and sources[-1]["enabled"], sources
+A(f"metadata-sources/{builtin}/libraries/{lib}", "PUT", {"enabled": False}, expect=409)
+A("metadata-sources/" + builtin, "PATCH", {"enabled": False}, expect=409)
+A("metadata-sources/" + builtin, "DELETE", expect=409)
+settings = f"libraries/{lib}/file-names"
 preview = A(settings + "/preview", "POST", {"template": "fileName"})
 rows = {row["file"]: row for row in preview}
 trip = rows["Studio A/The.Big.Trip.2019.1080p.BluRay.mkv"]
@@ -73,18 +73,19 @@ assert "tags" not in rows["Studio A/Extras/Making of.mp4"]
 assert rows["Trips/2023-05-01 Birthday party.mp4"]["recordedOn"] == "2023-05-01", preview
 for invalid in ({"template": "studioTitle"}, {"template": "categories"}, {"extraFolders": "tags"},
                 {"template": "custom", "pattern": "{studio}/{title}"}):
-    A(settings + "/settings", "PUT", invalid, expect=400)
-A(settings + "/settings", "PUT", {"template": "fileName"}, expect=204)
-done = wait(lambda: (l := library())["assigned"] == 4 and l, "file name plugin", 180)
+    A(settings, "PUT", invalid, expect=400)
+A(settings, "PUT", {"template": "fileName"}, expect=204)
+done = wait(lambda: (l := library())["assigned"] == 4 and l, "file name source", 180)
 assert done["videoCount"] == 4 and done["unowned"] == 0, done
 key = A("providers", "POST", {"name": "Script", "libraries": [{"id": lib, "writable": False}]})
 root = f"/api/provider/libraries/{lib}"
 files = call(root + "/files?limit=500", token=key["token"])[0]
 assert len({f["videoId"] for f in files}) == 4
+assert {f["versionLabel"] for f in files if f["fileName"].startswith("The.Big.Trip")} == {"1080p", "720p"}
 for file in files:
     assert file["oshash"] is None
     detail, etag = call(root + "/videos/" + file["videoId"], token=key["token"])
-    assert detail["owner"]["id"] == builtin and "locked" not in detail, detail
+    assert detail["owner"]["kind"] == "source" and detail["owner"]["id"] == builtin and "locked" not in detail, detail
     assert detail["generated"] and detail.get("matchConfidence") is None and not detail["associations"]
 for kind in ("studios", "categories", "tags"):
     assert call(root + "/records/" + kind, token=key["token"])[0] == []
@@ -95,7 +96,7 @@ groups = call(media_root + "/directories", token=admin)[0]["items"]
 assert [(r["path"], r["videoCount"]) for r in groups] == [("Studio A", 3), ("Trips", 1)], groups
 assert len(call(media_root + "/videos?directory=Studio%20A", token=admin)[0]) == 2
 assert len(call(media_root + "/videos?directory=Studio%20A&includeSubdirectories=true", token=admin)[0]) == 3
-A("plugins/suggestions", expect=405)
+A("plugins/suggestions", expect=404)
 A(f"libraries/{lib}/files/{files[0]['id']}/video", "DELETE", expect=404)
 
 # Selecting a profile leaves the file-name titles intact.

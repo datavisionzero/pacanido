@@ -1,10 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Pacanido.Plugins;
 
 /// <summary>
-/// The built-in plugin org.pacanido.filenames. It creates a video for every file from its folder and file
+/// The built-in fallback creates a video for every file from its folder and file
 /// names, so that files no source recognizes still appear in the catalog. It is part of every library and
 /// writes a title, a recording date and version labels. It never creates a studio, category or tag.
 /// </summary>
@@ -12,26 +11,22 @@ static partial class FileNames
 {
     public const string Id = "org.pacanido.filenames";
     public const string Name = "Folder and file names";
-    /// <summary>The file name plugin always comes after every other plugin of a library.</summary>
+    /// <summary>The file name source always comes after every other source of a library.</summary>
     public const int LastPriority = 1_000_000;
     public static readonly string[] Templates = ["fileName", "folderTitle", "dateTitle", "custom"];
 
-    public static PluginManifest Manifest => new(Id, Name, Server.Version, "pacanido", PluginApi.Major,
-        "Creates a video for each file that no metadata source recognizes, from its folder and file names: title, recording date and version labels.",
-        "pacanido", null, null, null, Profiles: ["*"]);
-
-    /// <summary>SQL for "the file name plugin created the video <c>v</c>": a placeholder until a source recognizes the file.</summary>
-    public const string Generated = "EXISTS(SELECT 1 FROM plugins g WHERE g.provider=v.owner AND g.id='" + Id + "')";
+    /// <summary>SQL for "the file name source created the video <c>v</c>": a placeholder until a source recognizes the file.</summary>
+    public const string Generated = "EXISTS(SELECT 1 FROM catalogSources g WHERE g.provider=v.owner AND g.id='" + Id + "')";
     /// <summary>The same test as SQL for an owner expression, for example in a trigger.</summary>
-    public static string GeneratedBy(string owner) => "EXISTS(SELECT 1 FROM plugins g WHERE g.provider=" + owner + " AND g.id='" + Id + "')";
+    public static string GeneratedBy(string owner) => "EXISTS(SELECT 1 FROM catalogSources g WHERE g.provider=" + owner + " AND g.id='" + Id + "')";
 
-    /// <summary>Makes the plugin part of a library. It always ranks after every metadata source.</summary>
+    /// <summary>Enable the fallback for a library. It always ranks after every metadata source.</summary>
     public static void Enable(Microsoft.Data.Sqlite.SqliteConnection db, string library)
     {
-        var provider = PluginHost.Register(db, Manifest);
+        var provider = SourceRegistry.Register(db, Id, Name);
         db.Run("""
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES($lib,$id,$last)
-            ON CONFLICT(library,plugin) DO UPDATE SET priority=$last,matchMode='remote';
+            INSERT INTO librarySources(library,sourceId,priority) VALUES($lib,$id,$last)
+            ON CONFLICT(library,sourceId) DO UPDATE SET priority=$last,matchMode='remote';
             INSERT INTO providerAccess VALUES($p,$lib,1) ON CONFLICT DO UPDATE SET writable=1
             """, ("lib", library), ("id", Id), ("last", LastPriority), ("p", provider));
     }
@@ -98,7 +93,7 @@ static partial class FileNames
         return result;
     }
 
-    /// <summary>What the plugin reads from one path.</summary>
+    /// <summary>What the naming rule reads from one path.</summary>
     public sealed record Entry(string Title, string? RecordedOn, string? VersionLabel);
 
     public static Entry Describe(string? relativeDirectory, string fileName, Options options)
@@ -318,23 +313,14 @@ static partial class FileNames
         var hashes = new JsonObject();
         foreach (var key in new[] { "oshash", "sha256" }) if (file.Hashes.TryGetValue(key, out var value)) hashes[key] = value;
         var version = new JsonObject { ["fileName"] = file.FileName, ["relativeDirectory"] = file.RelativeDirectory ?? "", ["hashes"] = hashes };
+        if (entry.VersionLabel != null) version["versionLabel"] = entry.VersionLabel;
         return new JsonObject { ["schemaVersion"] = "1", ["video"] = video, ["associatedIds"] = new JsonArray(), ["versions"] = new JsonArray(version) };
     }
 
-    public sealed class Matcher : IMetadataMatcher
+    public static MatchResult Match(MediaFileInfo file, JsonObject settings)
     {
-        public Task<MatchResult?> MatchAsync(MatchRequest request, CancellationToken cancel)
-        {
-            var settings = request.LibrarySettings.Values.Count == 0 ? null : new JsonObject(request.LibrarySettings.Values.Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
-            var file = request.File;
-            var options = Options.From(settings, file.FolderId);
-            var entry = Describe(file.RelativeDirectory, file.FileName, options);
-            return Task.FromResult<MatchResult?>(new MatchResult
-            {
-                Document = Document(entry, file),
-                Confidence = MatchConfidence.Exact
-            });
-        }
+        var entry = Describe(file.RelativeDirectory, file.FileName, Options.From(settings, file.FolderId));
+        return new MatchResult { Document = Document(entry, file) };
     }
 
     /// <summary>The result for sample files of a library, with the proposed settings.</summary>

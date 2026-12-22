@@ -40,7 +40,7 @@ Return HTTP 404 for an unknown hash. For the sample return HTTP 200 with a title
 }
 ```
 
-**3. Try it in pacanido.** Add the sample MP4 to a test library, then open **Metadata sources → Add source → Connect an API source**. Enter your base URL, select the library and choose **Remote lookup**. After scanning, look for *Signal study* in **Catalog → Videos**. See the [example walkthrough](../examples/metadata-source/README.md#connect-pacanido) for Docker and local setup.
+**3. Try it in pacanido.** Add the sample MP4 to a test library, then open **Metadata sources → Add source**. Enter your base URL, select the library and choose **Remote lookup**. After scanning, look for *Signal study* in **Catalog → Videos**. See the [example walkthrough](../examples/metadata-source/README.md#connect-pacanido) for Docker and local setup.
 
 **For a protected service**, set `authentication` to `bearer` and give the administrator a service key to enter in **API key**. Require the Authorization header even on the first request. Set `METADATA_SOURCE_KEY` in your shell and substitute your own discovery URL in this command.
 
@@ -105,7 +105,7 @@ List 1–100 supported profile IDs of up to 100 characters each. Use `["*"]` for
 
 ### Profile revisions
 
-A revision requirement refers to the profile file that the administrator installed. Publish the file with a `publisherRevision`, a positive whole number up to 2^53−1 that you raise with each published change of the profile ID, for example `{"id":"org.example.archive","name":"Archive","publisherRevision":3,"definition":{"labels":{"videos.title":"Title"}}}`.
+A revision requirement refers to the [profile file](profiles.md) installed on the server. Publish the file with a `publisherRevision`, a positive whole number up to 2^53−1 that you raise with each published change of the profile ID, for example `{"id":"org.example.archive","name":"Archive","publisherRevision":3,"definition":{"labels":{"videos.title":"Title"}}}`.
 
 For this file, discovery can require `"profileRevisions": {"org.example.archive": 3}` and a document can carry `"profileId": "org.example.archive", "profileRevision": 3`. A new pacanido installation that imports the file can connect and import at once, although its own revision counter for the profile starts at 1.
 

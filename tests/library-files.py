@@ -23,9 +23,10 @@ if sys.argv[1:] == ["seed"]:
     with connect() as db:
         now = int(time.time())
         user = db.execute("SELECT id FROM users WHERE admin").fetchone()[0]
+        # Leave SHA-256 pending so the file name fallback cannot assign our preview files.
         db.execute("UPDATE worker SET paused=1")
         for library in ("files-test", "other-library"):
-            db.execute("INSERT INTO libraries(id,name,scanInterval) VALUES(?,?,2147483647)", (library, library))
+            db.execute("INSERT INTO libraries(id,name,scanInterval,sha256) VALUES(?,?,2147483647,1)", (library, library))
         for folder, library, reachable, removed, active in [
             ("main", "files-test", 1, 0, None), ("other", "other-library", 1, 0, None),
             ("offline", "files-test", 0, 0, None), ("removed", "files-test", 1, 1, None),

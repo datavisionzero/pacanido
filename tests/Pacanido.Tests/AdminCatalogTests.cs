@@ -6,16 +6,16 @@ using Xunit;
 
 public class AdminCatalogTests
 {
-    // A library with a matched video, a placeholder of the file name plugin, two files without a video and a few records.
+    // A library with a matched video, a placeholder of the file name source, two files without a video and a few records.
     static async Task<(EndpointServer Server, SqliteConnection Db)> Start()
     {
         var server = await EndpointServer.Start((app, store) => { AdminCatalog.Map(app, store); VideoMetadata.Map(app, store); });
         var db = server.Seed();
         db.Run("""
             INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
-            INSERT INTO providers(id,name,token) VALUES('names','Plugin: File names','n');
-            INSERT INTO plugins(id,provider,name) VALUES('org.example.source','prov','Example source'),('org.pacanido.filenames','names','File names');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','org.example.source',1),('lib','org.pacanido.filenames',1000000);
+            INSERT INTO providers(id,name,token) VALUES('names','Source: File names','n');
+            INSERT INTO catalogSources(id,provider,name) VALUES('org.example.source','prov','Example source'),('org.pacanido.filenames','names','File names');
+            INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','org.example.source',1),('lib','org.pacanido.filenames',1000000);
             INSERT INTO videos(id,library,title,createdAt,owner,data) VALUES('v1','lib','Alpine walk','2026-01-01T10:00:00Z','prov','{"description":"Old"}');
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v2','lib','Zebra crossing','2026-02-01T10:00:00Z','names');
             INSERT INTO videos(id,library,title,createdAt) VALUES('v3','lib','Nobody','2026-01-15T10:00:00Z');
@@ -23,9 +23,9 @@ public class AdminCatalogTests
             INSERT INTO files(id,folder,rel,size,modified,observed,video,hashError) VALUES('f4','d','zebra.mp4',10,1,1,'v2','file_too_small');
             INSERT INTO files(id,folder,rel,size,modified,observed) VALUES('f2','d','Loose/Beach.Day.2019.720p.mkv',10,1,5);
             INSERT INTO files(id,folder,rel,size,modified,observed,missing) VALUES('f3','d','Gone.mp4',10,1,2,1);
-            INSERT INTO pluginMatches(plugin,file,state,video,at,confidence) VALUES('org.example.source','f1','applied','v1',5,'probable');
-            INSERT INTO pluginMatches(plugin,file,state,video,at,error) VALUES('org.example.source','f4','failed',NULL,6,'Source unavailable.');
-            INSERT INTO pluginMatches(plugin,file,state,video,at) VALUES('org.pacanido.filenames','f4','applied','v2',7),('org.example.source','f2','none',NULL,8);
+            INSERT INTO sourceMatches(sourceId,file,state,video,at,confidence) VALUES('org.example.source','f1','applied','v1',5,'probable');
+            INSERT INTO sourceMatches(sourceId,file,state,video,at,error) VALUES('org.example.source','f4','failed',NULL,6,'Source unavailable.');
+            INSERT INTO sourceMatches(sourceId,file,state,video,at) VALUES('org.pacanido.filenames','f4','applied','v2',7),('org.example.source','f2','none',NULL,8);
             INSERT INTO records VALUES('t1','lib','tags','{"name":"Outdoor"}',1);
             INSERT INTO records VALUES('s1','lib','studios','{"name":"Hill Films","handle":"hill"}',1);
             INSERT INTO records VALUES('k1','lib','people','{"name":"Kim"}',1);
@@ -82,15 +82,15 @@ public class AdminCatalogTests
         await using var _ = server;
         using var __ = db;
         var all = (await Get(server, "/admin/libraries/lib/catalog"))["items"]!.AsArray();
-        // The placeholder names the source that failed before the file name plugin stepped in, in the library's order.
+        // The placeholder names the source that failed before the file name source stepped in, in the library's order.
         var zebra = all.Single(i => (string)i!["id"]! == "v2")!;
         Assert.True((bool)zebra["generated"]!);
         Assert.Null(zebra["matchConfidence"]);
         var version = zebra["versions"]![0]!;
         Assert.Equal("file_too_small", (string)version["hashError"]!);
         Assert.Equal(new[] { ("org.example.source", "failed"), ("org.pacanido.filenames", "applied") },
-            version["matches"]!.AsArray().Select(m => ((string)m!["plugin"]!, (string)m["state"]!)));
-        Assert.Equal(("Example source", "Source unavailable."), ((string)version["matches"]![0]!["pluginName"]!, (string)version["matches"]![0]!["error"]!));
+            version["matches"]!.AsArray().Select(m => ((string)m!["sourceId"]!, (string)m["state"]!)));
+        Assert.Equal(("Example source", "Source unavailable."), ((string)version["matches"]![0]!["sourceName"]!, (string)version["matches"]![0]!["error"]!));
         var beach = all.Single(i => (string)i!["id"]! == "f2")!;
         Assert.Equal(("file", "none"), ((string)beach["kind"]!, (string)beach["matches"]![0]!["state"]!));
 

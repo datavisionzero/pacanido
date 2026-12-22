@@ -7,10 +7,8 @@ COPY src/Pacanido/wwwroot/ /src/Pacanido/wwwroot/
 RUN npm run build
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
 WORKDIR /source
-COPY src/Pacanido.Plugins.Abstractions/*.csproj Pacanido.Plugins.Abstractions/
 COPY src/Pacanido/*.csproj src/Pacanido/packages.lock.json Pacanido/
 RUN dotnet restore Pacanido --locked-mode
-COPY src/Pacanido.Plugins.Abstractions/ Pacanido.Plugins.Abstractions/
 COPY src/Pacanido/ Pacanido/
 COPY --from=web /web/dist/ Pacanido/wwwroot/
 RUN dotnet publish Pacanido -c Release --no-restore -o /out

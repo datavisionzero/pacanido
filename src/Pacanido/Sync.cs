@@ -24,13 +24,13 @@ static class Sync
     /// </summary>
     public static string VideoConfidence(string v) => $"""
         (SELECT CASE WHEN sum(m.confidence='probable')>0 THEN 'probable' WHEN count(m.confidence)>0 THEN 'exact' END
-         FROM pluginMatches m JOIN plugins p ON p.id=m.plugin JOIN files mf ON mf.id=m.file
+         FROM sourceMatches m JOIN catalogSources p ON p.id=m.sourceId JOIN files mf ON mf.id=m.file
          WHERE mf.video={v}.id AND m.video=mf.video AND m.state='applied' AND p.provider={v}.owner AND p.id<>'{FileNames.Id}')
         """;
 
     /// <summary>The confidence of the match that put the file <paramref name="f"/> into its video, as SQL, or NULL.</summary>
     public static string FileConfidence(string f) => $"""
-        (SELECT m.confidence FROM pluginMatches m JOIN plugins p ON p.id=m.plugin JOIN videos mv ON mv.id={f}.video
+        (SELECT m.confidence FROM sourceMatches m JOIN catalogSources p ON p.id=m.sourceId JOIN videos mv ON mv.id={f}.video
          WHERE m.file={f}.id AND m.video={f}.video AND m.state='applied' AND p.provider=mv.owner AND p.id<>'{FileNames.Id}')
         """;
     const string Clock = "CAST(strftime('%s','now') AS INTEGER)";
@@ -57,8 +57,8 @@ static class Sync
             CREATE INDEX IF NOT EXISTS changes_history ON changes(library,kind,id,seq);
             CREATE INDEX IF NOT EXISTS changes_id_library ON changes(id,library);
             """);
-        // API 3 has no representation for the old editing flags. Discard these projections,
-        // expire their cursors and let Track rebuild the media snapshot from the current tables.
+        // Older projections contain retired owner kinds or editing flags. Expire their
+        // cursors and let Track rebuild the media snapshot from the current tables.
         if (resetMedia)
             db.Run("""
                 INSERT INTO journal(library,horizon) SELECT library,max(seq)+1 FROM changes GROUP BY library
@@ -111,7 +111,7 @@ static class Sync
         })
             db.Run($"""
                 DROP TRIGGER IF EXISTS sync_match_{op};
-                CREATE TRIGGER sync_match_{op} AFTER {op} ON pluginMatches WHEN {when} BEGIN
+                CREATE TRIGGER sync_match_{op} AFTER {op} ON sourceMatches WHEN {when} BEGIN
                     INSERT INTO changes(library,kind,id,data,at) SELECT d.library,'files',f.id,{fileData.Replace("@.", "f.")},{Clock}
                     FROM files f JOIN folders d ON d.id=f.folder WHERE f.id={row}.file;
                     INSERT INTO changes(library,kind,id,data,at) SELECT v.library,'videos',v.id,{videoData.Replace("@.", "v.")},{Clock}

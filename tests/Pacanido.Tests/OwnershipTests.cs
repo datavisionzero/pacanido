@@ -53,6 +53,15 @@ public class FileNameTests
     }
 
     [Fact]
+    public void TheFallbackPublishesTheSameVersionLabelAsThePreview()
+    {
+        var file = new MediaFileInfo("Clip.1080p.mp4", "Holiday", "folder", new Dictionary<string, string>());
+        var match = FileNames.Match(file, new JsonObject { ["template"] = "folderTitle" });
+        Assert.Equal("Holiday", (string?)match.Document["video"]!["title"]);
+        Assert.Equal("1080p", (string?)match.Document["versions"]![0]!["versionLabel"]);
+    }
+
+    [Fact]
     public void FoldersNeverBecomeRecords()
     {
         // Templates that wrote studios, categories and tags are gone. A saved one falls back to the file name.
@@ -62,7 +71,7 @@ public class FileNameTests
         Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"template":"studioTitle"}""")!.AsObject()));
         Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"extraFolders":"tags"}""")!.AsObject()));
         Assert.Throws<ApiError>(() => FileNames.Validate(JsonNode.Parse("""{"template":"custom","pattern":"{studio}/{title}"}""")!.AsObject()));
-        var file = new Pacanido.Plugins.MediaFileInfo("f", "Clip.mp4", "Channel One/Extras", 1, null, null, null, new Dictionary<string, string>(), "/media/Channel One/Extras/Clip.mp4");
+        var file = new MediaFileInfo("Clip.mp4", "Channel One/Extras", "f", new Dictionary<string, string>());
         var doc = FileNames.Document(Describe("Channel One/Extras/Clip.mp4"), file);
         Assert.Equal(new[] { "schemaVersion", "video", "associatedIds", "versions" }, doc.Select(p => p.Key));
         Assert.Empty(doc["associatedIds"]!.AsArray());
@@ -91,15 +100,13 @@ public class FileNameTests
 
 public class OwnershipTests
 {
-    static LoadedPlugin Plugin(SqliteConnection db, string id, long? priority)
+    static CatalogSource Source(SqliteConnection db, string id, long? priority)
     {
-        var builtin = id == FileNames.Id;
-        var manifest = builtin ? FileNames.Manifest : PluginManifest.Parse("{\"id\":\"" + id + "\",\"name\":\"" + id.Split('.')[^1] + "\",\"version\":\"1.0.0\",\"pluginApi\":2,\"assembly\":\"Test.dll\"}");
-        var plugin = new LoadedPlugin(manifest, "") { Builtin = builtin };
-        plugin.ProviderId = PluginHost.Register(db, manifest);
+        var name = id == FileNames.Id ? FileNames.Name : id.Split('.')[^1];
+        var registration = new CatalogSource(id, name, SourceRegistry.Register(db, id, name));
         if (priority != null)
-            db.Run("INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib',$id,$priority)", ("id", id), ("priority", priority));
-        return plugin;
+            db.Run("INSERT INTO librarySources(library,sourceId,priority) VALUES('lib',$id,$priority)", ("id", id), ("priority", priority));
+        return registration;
     }
 
     [Fact]
@@ -111,15 +118,15 @@ public class OwnershipTests
             INSERT INTO libraries(id,name) VALUES('lib','Library');
             INSERT INTO providers(id,name,token) VALUES('key','Import key','k');
             """);
-        var first = Plugin(db, "org.example.first", 1);
-        var second = Plugin(db, "org.example.second", 2);
-        var peer = Plugin(db, "org.example.peer", 2);
-        var absent = Plugin(db, "org.example.absent", null);
-        var names = Plugin(db, FileNames.Id, FileNames.LastPriority);
+        var first = Source(db, "org.example.first", 1);
+        var second = Source(db, "org.example.second", 2);
+        var peer = Source(db, "org.example.peer", 2);
+        var absent = Source(db, "org.example.absent", null);
+        var names = Source(db, FileNames.Id, FileNames.LastPriority);
         foreach (var (id, owner) in new[] { ("first", first.ProviderId), ("second", second.ProviderId), ("peer", peer.ProviderId), ("absent", absent.ProviderId),
             ("names", names.ProviderId), ("key", "key"), ("nobody", null) })
             db.Run("INSERT INTO videos(id,library,title,createdAt,owner) VALUES($id,'lib',$id,'2026-01-01',$owner)", ("id", id), ("owner", owner));
-        string? Refusal(LoadedPlugin plugin, string video) => PluginMatching.Refusal(db, plugin, "lib", video);
+        string? Refusal(CatalogSource registration, string video) => MatchImport.Refusal(db, registration, "lib", video);
 
         // Its own video, a video nobody owns, and the video of a source that ranks below it or left the library.
         foreach (var video in new[] { "second", "nobody", "names", "absent" }) Assert.Null(Refusal(second, video));
@@ -128,7 +135,7 @@ public class OwnershipTests
         Assert.Contains("first, which has the same or a higher priority", Refusal(second, "first"));
         Assert.Contains("same or a higher priority", Refusal(second, "peer"));
         Assert.Contains("API key Import key", Refusal(second, "key"));
-        // The file name plugin ranks last and never replaces a video, not even one without an owner.
+        // The file name source ranks last and never replaces a video, not even one without an owner.
         Assert.Null(Refusal(names, "names"));
         foreach (var video in new[] { "first", "key", "nobody", "absent" }) Assert.NotNull(Refusal(names, video));
     }
@@ -138,9 +145,9 @@ public class OwnershipTests
         var server = await EndpointServer.Start((app, store) => { VideoMetadata.Map(app, store); Catalog.Map(app, store); Sidecars.Map(app, store); Profiles.Map(app, store); });
         var db = server.Seed();
         db.Run("""
-            INSERT INTO providers(id,name,token) VALUES('other','Plugin: Other',$other);
+            INSERT INTO providers(id,name,token) VALUES('other','Source: Other',$other);
             INSERT INTO providerAccess VALUES('other','lib',1);
-            INSERT INTO plugins(id,provider,name) VALUES('org.example.other','other','Other');
+            INSERT INTO catalogSources(id,provider,name) VALUES('org.example.other','other','Other');
             INSERT INTO videos(id,library,title,createdAt,owner,data) VALUES('v','lib','Title','2026-01-01','prov','{"description":"Theirs"}');
             """, ("other", Access.Digest("other-secret")));
         return (server, db);
@@ -154,11 +161,13 @@ public class OwnershipTests
     };
 
     [Fact]
-    public async Task EvenAPluginKeyHasNoImportRoute()
+    public async Task InternalSourceIdentityCannotAuthenticateOrImport()
     {
         var (server, db) = await Start();
         await using var _ = server;
         using var __ = db;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await server.Send(HttpMethod.Get,
+            "/api/provider/libraries/lib/videos/v", "other-secret")).StatusCode);
         foreach (var route in new[] { "imports", "staged" })
             Assert.Equal(HttpStatusCode.NotFound, (await server.Send(HttpMethod.Post,
                 "/api/provider/libraries/lib/" + route, "other-secret", Plan(true))).StatusCode);
@@ -171,7 +180,7 @@ public class OwnershipTests
         var (server, db) = await Start();
         await using var _ = server;
         using var __ = db;
-        // The import is the path of plugins. An API key gets the answer of a route that does not exist.
+        // Only the matching worker imports metadata. An API key gets the answer of a route that does not exist.
         foreach (var takeover in new[] { false, true })
             Assert.Equal(HttpStatusCode.NotFound, (await server.Send(HttpMethod.Post, "/api/provider/libraries/lib/imports", EndpointServer.ProviderToken, Plan(takeover))).StatusCode);
         foreach (var (method, path) in new[] { ("PATCH", "videos/v"), ("DELETE", "videos/v"), ("POST", "videos"), ("POST", "videos/v/merge"), ("PUT", "videos/v/lock") })
@@ -225,15 +234,14 @@ public class ProfileCatalogTests
         using var test = new TestStore();
         using var db = test.Open();
         var file = Profiles.Parse(JsonNode.Parse("""{"id":"org.example.p","name":"P","definition":{"codes":{"people.genderId":{"1":{"meaning":"x"}}}}}"""));
-        Assert.True(Profiles.Register(db, file, "plugin", "org.example.plugin"));
-        Assert.Equal("profile_source", Assert.Throws<ApiError>(() => Profiles.Register(db, file, "admin", null)).Code);
+        Assert.True(Profiles.Register(db, file, "admin", null));
         Assert.Equal("profile_source", Assert.Throws<ApiError>(() => Profiles.Register(db, file with { Name = "Standard" } with { Id = Profiles.Standard }, "admin", null)).Code);
         // A new code is a compatible revision; a new meaning for an existing code is not.
         var revised = Profiles.Parse(JsonNode.Parse("""{"id":"org.example.p","name":"P","definition":{"codes":{"people.genderId":{"1":{"meaning":"x"},"2":{"meaning":"y"}}}}}"""));
-        Assert.True(Profiles.Register(db, revised, "plugin", "org.example.plugin"));
+        Assert.True(Profiles.Register(db, revised, "admin", null));
         Assert.Equal(2L, db.Rows("SELECT revision FROM profiles WHERE id='org.example.p'")[0]["revision"]);
         var incompatible = Profiles.Parse(JsonNode.Parse("""{"id":"org.example.p","name":"P","definition":{"codes":{"people.genderId":{"1":{"meaning":"z"}}}}}"""));
-        Assert.Equal("incompatible_profile", Assert.Throws<ApiError>(() => Profiles.Register(db, incompatible, "plugin", "org.example.plugin")).Code);
+        Assert.Equal("incompatible_profile", Assert.Throws<ApiError>(() => Profiles.Register(db, incompatible, "admin", null)).Code);
     }
 
     static ProfileFile Archive(string definition, long? publisher = null, string name = "Archive") =>
@@ -303,8 +311,6 @@ public class ProfileCatalogTests
         before = Stored(db);
         Assert.Equal("incompatible_profile", Assert.Throws<ApiError>(() => Profiles.Register(db, Archive(Coded.Replace("\"x\"", "\"y\""), 14), "admin", null)).Code);
         Assert.Equal(before, Stored(db));
-        // The registering source still owns the ID.
-        Assert.Equal("profile_source", Assert.Throws<ApiError>(() => Profiles.Register(db, Archive(MoreLabels, 13), "plugin", "org.example.plugin")).Code);
     }
 
     [Fact]

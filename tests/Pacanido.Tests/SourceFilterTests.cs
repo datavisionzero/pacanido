@@ -59,7 +59,7 @@ public class SourceFilterTests
             return new(HttpStatusCode.OK) { Content = new StringContent("{\"items\":[" + Video("a", "2026-02-28") + "],\"nextCursor\":\"2\"}") };
         });
         using var store = new TestStore();
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        var host = new SourceRegistry(store.Store, NullLoggerFactory.Instance, client);
         var source = await Discover();
 
         var page = await source.Preview(host, "source", Dated("2026-02-28", "2026-02-28", "Title"), default);
@@ -95,7 +95,7 @@ public class SourceFilterTests
     public async Task InvalidRangesAreRejectedBeforeContact(string? from, string? to, string collection)
     {
         using var store = new TestStore();
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
+        var host = new SourceRegistry(store.Store, NullLoggerFactory.Instance, new Client(_ => throw new InvalidOperationException()));
         var error = await Assert.ThrowsAsync<ApiError>(async () => await (await Discover()).Preview(host, "source", Dated(from, to, null, collection), default));
         Assert.Equal((400, "invalid_field", "filters"), (error.Status, error.Code, error.Field));
     }
@@ -120,7 +120,7 @@ public class SourceFilterTests
         var client = new Client(_ => new(HttpStatusCode.OK)
             { Content = new StringContent("{\"items\":[" + Video("a", "2026-02-28") + "," + Video("b", published) + "]}") });
         using var store = new TestStore();
-        var host = new PluginHost(store.Store, NullLoggerFactory.Instance, client);
+        var host = new SourceRegistry(store.Store, NullLoggerFactory.Instance, client);
         var error = await Assert.ThrowsAsync<ApiError>(async () => await (await Discover()).Preview(host, "source", Dated("2026-02-28", "2026-02-28"), default));
         Assert.Equal((502, "invalid_source"), (error.Status, error.Code));
     }
@@ -143,10 +143,10 @@ public class SourceFilterTests
             db.Run("""
                 INSERT INTO libraries(id,name,profile) VALUES('lib','Library','org.pacanido.standard');
                 INSERT INTO providers(id,name,token) VALUES('prov','Source','x');
-                INSERT INTO plugins(id,provider) VALUES('src','prov');
+                INSERT INTO catalogSources(id,provider) VALUES('src','prov');
                 INSERT INTO metadataSources VALUES('src','{}');
-                INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','src',1);
-                INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state) VALUES(1,'lib','src','videos',0,0,'idle'),(2,'lib','src','people',0,0,'idle');
+                INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','src',1);
+                INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state) VALUES(1,'lib','src','videos',0,0,'idle'),(2,'lib','src','people',0,0,'idle');
                 INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'a',1),(2,1,0,'b',1),(3,1,1,'c',1),(4,2,0,'d',1),(5,1,0,'e',1);
                 """);
             db.Run("INSERT INTO sourcePayloads(record,payload) VALUES(1,$a),(2,$b),(3,$c),(4,$d),(5,$e)",

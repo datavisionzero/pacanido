@@ -1,4 +1,3 @@
-using Pacanido.Plugins;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
@@ -77,43 +76,50 @@ sealed class EndpointServer : IAsyncDisposable
     }
 }
 
-sealed class Clients : IHttpClientFactory
+public class SourceMatchApplyTests
 {
-    public HttpClient CreateClient(string name) => new();
-}
-
-public class PluginMatchApplyTests
-{
-    static (PluginHost Host, LoadedPlugin Plugin) Plugin(Database store, HttpClient api)
+    sealed class ArtworkClient : HttpMessageHandler, IHttpClientFactory
     {
-        var host = new PluginHost(store, NullLoggerFactory.Instance, new Clients());
-        var plugin = new LoadedPlugin(PluginManifest.Parse("""{"id":"org.example.test","name":"Test","version":"1.0.0","pluginApi":2,"assembly":"Test.dll"}"""), "");
-        using (var db = store.Open()) plugin.ProviderId = PluginHost.Register(db, plugin.Manifest);
-        plugin.Context = new PluginContext(host, plugin, NullLogger.Instance, api);
-        return (host, plugin);
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+        {
+            Assert.Equal("https://example.test/v1/artwork/photo", request.RequestUri!.AbsoluteUri);
+            var image = new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            image.Headers.ContentType = new("image/png");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = image });
+        }
     }
 
-    static MatchResult Match(JsonObject fixture)
+    static (SourceRegistry Host, CatalogSource Source) Connect(Database store)
     {
+        var host = new SourceRegistry(store, NullLoggerFactory.Instance, new ArtworkClient());
+        var source = host.AddSource(new(new Uri("https://example.test/"), new("1", "Test", "none", ["*"],
+            ["hashLookup", "artwork"], ["oshash"])), "Test", null, ["lib"]);
+        return (host, source);
+    }
+
+    // One source lookup per file. Repeated remote video IDs join existing versions.
+    static async Task<string?> Apply(SourceRegistry host, CatalogSource registration, SqliteConnection db, string file, JsonObject stored, string? remote = null)
+    {
+        var doc = stored["document"]!.DeepClone().AsObject();
+        var local = (string?)doc["video"]!["id"] ?? "video";
+        doc["video"]!["id"] = remote ?? local + "-" + file;
+        foreach (var credit in doc["credits"] as JsonArray ?? [])
+            if ((string?)credit!["videoId"] == local) credit["videoId"] = (string)doc["video"]!["id"]!;
+        doc["versions"] ??= new JsonArray(new JsonObject { ["hashes"] = new JsonObject { ["oshash"] = new string(file[0], 3) } });
         var match = new MatchResult
         {
-            Document = fixture["document"]!.AsObject(),
-            Confidence = (string?)fixture["confidence"] == "probable" ? MatchConfidence.Probable : MatchConfidence.Exact
+            Document = doc,
+            Confidence = (string?)stored["confidence"] == "probable" ? MatchConfidence.Probable : MatchConfidence.Exact
         };
-        foreach (var (name, image) in fixture["assets"] as JsonObject ?? [])
-            match.Assets.Add(name, PluginAsset.FromBytes(Convert.FromBase64String((string)image!["content"]!)));
-        return match;
-    }
-
-    // Applies a result and returns what was recorded for the file: null when applied, the reason otherwise.
-    static async Task<string?> Apply(PluginHost host, LoadedPlugin plugin, SqliteConnection db, string file, JsonObject stored)
-    {
-        await PluginRunner.Complete(host, plugin, "lib", file, Match(stored), null, CancellationToken.None);
-        var row = db.Rows("SELECT state,error FROM pluginMatches WHERE plugin=$plugin AND file=$file", ("plugin", plugin.Id), ("file", file)).SingleOrDefault();
+        var generation = (string)db.Rows("SELECT matchGeneration FROM librarySources WHERE sourceId=$id", ("id", registration.Id)).Single()["matchGeneration"]!;
+        var scope = new SourceMatching("lib", registration.Id, "remote", generation);
+        await MatchingWorker.Complete(host, registration, "lib", file, match, scope, CancellationToken.None);
+        var row = db.Rows("SELECT state,error FROM sourceMatches WHERE sourceId=$sourceId AND file=$file", ("sourceId", registration.Id), ("file", file)).SingleOrDefault();
         return row == null ? "No outcome was recorded." : (string)row["state"]! == "applied" ? null : (string?)row["error"] ?? (string)row["state"]!;
     }
 
-    static string State(SqliteConnection db, string file) => (string)db.Rows("SELECT state FROM pluginMatches WHERE file=$file", ("file", file)).Single()["state"]!;
+    static string State(SqliteConnection db, string file) => (string)db.Rows("SELECT state FROM sourceMatches WHERE file=$file", ("file", file)).Single()["state"]!;
 
     static void Files(SqliteConnection db, string path = "/media")
     {
@@ -124,32 +130,86 @@ public class PluginMatchApplyTests
     }
 
     [Fact]
-    public async Task APluginMergesOnlyThePlaceholdersOfEligibleVersions()
+    public async Task ASourceMergesOnlyThePlaceholdersOfEligibleVersions()
     {
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
-            INSERT INTO providers(id,name,token) VALUES('names','Plugin: File names','n');
-            INSERT INTO plugins(id,provider) VALUES('org.pacanido.filenames','names');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib',$plugin,1),('lib','org.pacanido.filenames',1000000);
+            INSERT INTO providers(id,name,token) VALUES('names','Source: File names','n');
+            INSERT INTO catalogSources(id,provider) VALUES('org.pacanido.filenames','names');
+            INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','org.pacanido.filenames',1000000);
             INSERT INTO files(id,folder,rel,size,modified,observed,sha256) VALUES('c','d','c.mp4',131071,1,1,'ccc');
             INSERT INTO videos(id,library,title,createdAt,owner) SELECT id,'lib',rel,'2026-01-01','names' FROM files;
             UPDATE files SET video=id;
             INSERT INTO playlists(id,user,library,name,revision) VALUES('list','admin','lib','List',1);
             INSERT INTO entries(id,playlist,video,position) VALUES('e1','list','b',0),('e2','list','c',1);
-            """, ("plugin", plugin.Id));
+            """, ("sourceId", registration.Id));
         var stored = JsonNode.Parse("""
-            {"document":{"video":{"title":"Trip"},"versions":[{"hashes":{"oshash":"aaa"}},{"hashes":{"oshash":"bbb"}},{"hashes":{"sha256":"ccc"}}]},
-             "confidence":"probable","assets":{}}
+            {"document":{"video":{"title":"Trip"}},
+             "confidence":"probable"}
             """)!.AsObject();
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        Assert.Null(await Apply(host, registration, db, "a", stored, "trip"));
+        Assert.Null(await Apply(host, registration, db, "b", stored, "trip"));
+        Assert.NotNull(await Apply(host, registration, db, "c", stored, "trip"));
         Assert.Equal(["a", "a", "c"], db.Rows("SELECT video FROM files ORDER BY id").Select(r => (string)r["video"]!).ToArray());
         Assert.Equal(["a", "c"], db.Rows("SELECT video FROM entries ORDER BY position").Select(r => (string)r["video"]!).ToArray());
-        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied' AND confidence='probable' AND video='a'").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM sourceMatches WHERE state='applied' AND confidence='probable' AND video='a'").Count);
         Assert.Equal("names", db.Rows("SELECT owner FROM videos WHERE id='c'").Single()["owner"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APreviewPublishedDuringTheArtworkDownloadDoesNotStrandAPlaceholder(bool join)
+    {
+        await using var server = await EndpointServer.Start(Sidecars.Map);
+        using var db = server.Seed();
+        Files(db);
+        var (host, registration) = Connect(server.Test.Store);
+        FileNames.Enable(db, "lib");
+        db.Run("""
+            INSERT INTO videos(id,library,title,createdAt,owner)
+                SELECT 'placeholder','lib','Clip','2026-01-01',provider FROM catalogSources WHERE id=$names;
+            UPDATE files SET video='placeholder' WHERE id='b';
+            CREATE TRIGGER finish_preview AFTER INSERT ON staged BEGIN
+                INSERT INTO previews(id,video,format,width,height,size,sourceFile,origin)
+                    VALUES('preview','placeholder','jpeg',1,1,1,'b','generated');
+                UPDATE videos SET revision=revision+1 WHERE id='placeholder';
+            END
+            """, ("names", FileNames.Id));
+        if (join)
+            Assert.Null(await Apply(host, registration, db, "a", JsonNode.Parse("""{"document":{"video":{"title":"Trip"}}}""")!.AsObject(), "trip"));
+        var result = JsonNode.Parse("""
+            {"document":{"video":{"title":"Trip"},"previewImages":[{"id":"cover","path":"photo"}]}}
+            """)!.AsObject();
+        Assert.Null(await Apply(host, registration, db, "b", result, "trip"));
+        var video = Assert.Single(db.Rows("SELECT id,title,owner FROM videos"));
+        Assert.Equal("Trip", video["title"]);
+        Assert.Equal(registration.ProviderId, video["owner"]);
+        Assert.Equal(join ? 2 : 1, db.Rows("SELECT id FROM files WHERE video=$v", ("v", video["id"])).Count);
+        Assert.Single(db.Rows("SELECT id FROM previews WHERE origin='uploaded' AND video=$v", ("v", video["id"])));
+        Assert.Empty(db.Rows("SELECT 1 FROM staged"));
+    }
+
+    [Fact]
+    public async Task ASourceCanAssignOnlyTheFileWhoseHashItAnswered()
+    {
+        await using var server = await EndpointServer.Start(Sidecars.Map);
+        using var db = server.Seed();
+        Files(db);
+        var (host, registration) = Connect(server.Test.Store);
+        var result = JsonNode.Parse("""
+            {"document":{"video":{"title":"Trip"},"versions":[
+                {"hashes":{"oshash":"aaa"}},{"hashes":{"oshash":"bbb"}}]}}
+            """)!.AsObject();
+        Assert.Contains("one file version", await Apply(host, registration, db, "a", result));
+        result["document"]!["versions"]!.AsArray().RemoveAt(0);
+        Assert.Contains("hashes", await Apply(host, registration, db, "a", result));
+        Assert.Empty(db.Rows("SELECT 1 FROM files WHERE video IS NOT NULL"));
+        Assert.Empty(db.Rows("SELECT 1 FROM videos"));
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE file='b'"));
     }
 
     [Fact]
@@ -161,28 +221,19 @@ public class PluginMatchApplyTests
             db.Run("INSERT INTO providers(id,name,token) VALUES('prov','Provider','x'); INSERT INTO libraries(id,name,profile) VALUES('lib','Library','p'); INSERT INTO profiles(id,owner,definition) VALUES('p','prov','{}')");
             Files(db);
         }
-        var (host, plugin) = Plugin(test.Store, new HttpClient { BaseAddress = new Uri("http://127.0.0.1:9/") });
-        var stored = JsonNode.Parse("""{"document":{"video":{"title":"T"},"people":[{"id":1,"name":"Someone"}]},"assets":{}}""")!.AsObject();
+        var (host, registration) = Connect(test.Store);
+        var stored = JsonNode.Parse("""{"document":{"video":{"title":"T"},"people":[{"id":1,"name":"Someone"}]}}""")!.AsObject();
 
-        await PluginRunner.Complete(host, plugin, "lib", "a", Match(stored), null, CancellationToken.None);
+        using (var read = test.Open()) await Apply(host, registration, read, "a", stored);
         using (var db = test.Open())
         {
-            var row = db.Rows("SELECT state,error FROM pluginMatches WHERE file='a'").Single();
+            var row = db.Rows("SELECT state,error FROM sourceMatches WHERE file='a'").Single();
             Assert.Equal("failed", row["state"]);
             Assert.Contains("people.id", (string)row["error"]!);
         }
         // A file that disappeared is a failure too, not an exception, and leaves no row behind.
-        await PluginRunner.Complete(host, plugin, "lib", "gone", Match(stored), null, CancellationToken.None);
-        using (var db = test.Open()) Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE file='gone'"));
-    }
-
-    static string Authorize(EndpointServer server, SqliteConnection db, LoadedPlugin plugin)
-    {
-        db.Run("INSERT INTO providerAccess VALUES($p,'lib',1)", ("p", plugin.ProviderId));
-        var token = Access.Token();
-        db.Run("UPDATE providers SET token=$t WHERE id=$p", ("t", Access.Digest(token)), ("p", plugin.ProviderId));
-        server.Client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        return token;
+        using (var read = test.Open()) await Apply(host, registration, read, "gone", stored);
+        using (var db = test.Open()) Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE file='gone'"));
     }
 
     [Fact]
@@ -191,8 +242,7 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO records VALUES('person','lib','people',
               '{"name":"Sam","externalId1":"42","description":"  ","customBoolean1":false,"customInteger1":0,"customSocialUrl1":"https://example.org/manual"}',3);
@@ -209,7 +259,7 @@ public class PluginMatchApplyTests
               "studios":[{"id":"s","name":"Studio","description":"Ignored","externalId1":"S"}]}}
             """)!.AsObject();
         // The unique external ID says who the person is. The match applies at once and only fills gaps.
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        Assert.Null(await Apply(host, registration, db, "a", stored));
         var row = db.Rows("SELECT data,revision FROM records WHERE kind='people'").Single();
         Assert.Equal(4L, row["revision"]);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse((string)row["data"]!), JsonNode.Parse("""
@@ -226,7 +276,7 @@ public class PluginMatchApplyTests
         incoming["name"] = "New name";
         incoming["description"] = "Replacement";
         incoming["websiteUrl"] = null;
-        Assert.Null(await Apply(host, plugin, db, "b", stored));
+        Assert.Null(await Apply(host, registration, db, "b", stored));
         Assert.Equal(4L, db.Rows("SELECT revision FROM records WHERE kind='people'").Single()["revision"]);
         Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE record='person'").Count);
     }
@@ -237,8 +287,7 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO records VALUES('a','lib','people','{"name":"First","alternativeNames":["Alex"]}',1),
                 ('s','lib','studios','{"name":"Sun","alternativeNames":["Dawn"]}',1);
@@ -249,7 +298,7 @@ public class PluginMatchApplyTests
               "credits":[{"videoId":"v","personId":"actor","role":"Actor"}],
               "studios":[{"id":"company","name":"Dawn","alternativeNames":["Sun"]}],"associatedIds":["company"]}}
             """)!.AsObject();
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        Assert.Null(await Apply(host, registration, db, "a", stored));
         Assert.Equal(4, db.Rows("SELECT 1 FROM records").Count);
         Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE record NOT IN ('a','s')").Count);
         Assert.Equal(2, db.Rows("SELECT 1 FROM recordsAliases WHERE name IN ('First','Sun')").Count);
@@ -262,8 +311,7 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO records VALUES
               ('a','lib','people','{"name":"Alex","externalId1":"1"}',1),
@@ -286,9 +334,9 @@ public class PluginMatchApplyTests
             """)!.AsObject();
         // A name alone never says who a person is, and neither does an external ID that two people carry.
         // The match applies without a review, and nobody who was in the library before is touched or credited.
-        var error = await Apply(host, plugin, db, "a", stored);
+        var error = await Apply(host, registration, db, "a", stored);
         Assert.Null(error);
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches WHERE state NOT IN ('applied','failed')"));
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches WHERE state NOT IN ('applied','failed')"));
         Assert.Empty(db.Rows("SELECT 1 FROM records WHERE id IN ('a','b','c','d','e','f') AND (revision<>1 OR json_extract(data,'$.description') IS NOT NULL)"));
         Assert.Empty(db.Rows("SELECT 1 FROM associations WHERE record IN ('a','b','c','d','e','f')"));
     }
@@ -299,8 +347,7 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO records VALUES
               ('eli','lib','people','{"name":"Eli"}',1),('kim','lib','people','{"name":"Kim"}',1),
@@ -319,14 +366,14 @@ public class PluginMatchApplyTests
             WHERE f.id=$file AND r.kind=$kind ORDER BY json_extract(r.data,'$.name')
             """, ("file", file), ("kind", kind)).Select(r => (string)r["record"]!).ToList();
 
-        Assert.Null(await Apply(host, plugin, db, "a", Result("First")));
+        Assert.Null(await Apply(host, registration, db, "a", Result("First")));
         var people = Linked("a", "people");
         Assert.Equal(3, people.Count);
         Assert.DoesNotContain("eli", people);
         Assert.DoesNotContain("kim", people);
         Assert.Contains("xan", people);
         Assert.DoesNotContain("sun", Linked("a", "studios"));
-        Assert.Null(await Apply(host, plugin, db, "b", Result("Second")));
+        Assert.Null(await Apply(host, registration, db, "b", Result("Second")));
         Assert.Equal(["xan"], people.Intersect(Linked("b", "people")));
         Assert.Empty(Linked("a", "studios").Intersect(Linked("b", "studios")));
         Assert.Equal(3, db.Rows("SELECT 1 FROM records WHERE kind='people' AND json_extract(data,'$.name')='Eli'").Count);
@@ -339,8 +386,7 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO records VALUES('sam','lib','people','{"name":"Sam","externalId1":"sam-id"}',1);
             CREATE TRIGGER change_person AFTER INSERT ON staged WHEN (SELECT count(*) FROM staged)=1 BEGIN
@@ -348,14 +394,14 @@ public class PluginMatchApplyTests
             END
             """);
         var stored = JsonNode.Parse("""
-            {"document":{"video":{"title":"Test"},"people":[{"id":"p","name":"Sam","externalId1":"sam-id","description":"Plugin","portrait":"photo"}]},
-             "assets":{"photo":{"content":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}}
+            {"document":{"video":{"title":"Test"},"people":[{"id":"p","name":"Sam","externalId1":"sam-id","description":"Source","portrait":"photo"}]},
+             "confidence":"exact"}
             """)!.AsObject();
-        Assert.Contains("Refresh the binding", await Apply(host, plugin, db, "a", stored));
+        Assert.Contains("Refresh the binding", await Apply(host, registration, db, "a", stored));
         Assert.Empty(db.Rows("SELECT 1 FROM portraits"));
         Assert.Empty(db.Rows("SELECT 1 FROM videos"));
         foreach (var file in new[] { "a", "b" })
-            Assert.Null(await Apply(host, plugin, db, file, stored));
+            Assert.Null(await Apply(host, registration, db, file, stored));
         Assert.Single(db.Rows("SELECT 1 FROM portraits WHERE person='sam'"));
         Assert.Single(db.Rows("SELECT 1 FROM staged")); // only the unconsumed asset from the stale attempt
         Assert.Single(db.Rows("SELECT 1 FROM records WHERE id='sam' AND revision=3 AND json_extract(data,'$.description')='Manual'"));
@@ -371,31 +417,31 @@ public class PluginMatchApplyTests
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v','lib','Kept','2026-01-01','prov');
             UPDATE files SET video='v' WHERE id='a';
             """);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         var stored = JsonNode.Parse("""
             {"document":{"video":{"id":"x","title":"Replaced"},
-              "versions":[{"hashes":{"oshash":"aaa"}},{"hashes":{"oshash":"bbb"}}],
               "people":[{"id":"p1","name":"Person"}],"studios":[{"id":"s1","name":"Studio"}],
-              "credits":[{"videoId":"x","personId":"p1","role":"Director"}],"associatedIds":["s1"]},"assets":{}}
+              "credits":[{"videoId":"x","personId":"p1","role":"Director"}],"associatedIds":["s1"]}}
             """)!.AsObject();
 
+        SourceLinks.Insert(db, "lib", registration.Id, "Test", "videos", "x-b", "v");
         // The other version belongs to a video of an API key. The result is recorded as outranked and nothing changes.
-        Assert.Contains("API key", await Apply(host, plugin, db, "b", stored));
+        Assert.Contains("API key", await Apply(host, registration, db, "b", stored));
         Assert.Equal("outranked", State(db, "b"));
         Assert.Null(db.Rows("SELECT video FROM files WHERE id='b'")[0]["video"]);
         Assert.Equal(("Kept", "prov"), ((string)db.Rows("SELECT title FROM videos WHERE id='v'")[0]["title"]!, (string)db.Rows("SELECT owner FROM videos WHERE id='v'")[0]["owner"]!));
         Assert.Empty(db.Rows("SELECT 1 FROM records"));
 
         // Once the video has no owner, the same result takes it with all its versions and replaces its metadata.
-        db.Run("UPDATE videos SET owner=NULL WHERE id='v'; DELETE FROM pluginMatches");
-        Assert.Null(await Apply(host, plugin, db, "b", stored));
+        db.Run("UPDATE videos SET owner=NULL WHERE id='v'; DELETE FROM sourceMatches");
+        Assert.Null(await Apply(host, registration, db, "b", stored));
         Assert.Equal("v", db.Rows("SELECT video FROM files WHERE id='b'")[0]["video"]);
         var video = db.Rows("SELECT title,owner FROM videos WHERE id='v'")[0];
         Assert.Equal("Replaced", video["title"]);
-        Assert.Equal(plugin.ProviderId, video["owner"]);
+        Assert.Equal(registration.ProviderId, video["owner"]);
         Assert.Equal(2, db.Rows("SELECT 1 FROM associations WHERE video='v'").Count);
-        Assert.Equal(new[] { "a", "b" }, db.Rows("SELECT file FROM pluginMatches WHERE state='applied' AND video='v' ORDER BY file").Select(r => (string)r["file"]!));
+        Assert.Null(await Apply(host, registration, db, "a", stored, "x-b"));
+        Assert.Equal(new[] { "a", "b" }, db.Rows("SELECT file FROM sourceMatches WHERE state='applied' AND video='v' ORDER BY file").Select(r => (string)r["file"]!));
     }
 
     [Fact]
@@ -404,30 +450,30 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         db.Run("""
             INSERT INTO providers(id,name,token) VALUES('first','First','f');
-            INSERT INTO plugins(id,provider,name) VALUES('org.example.first','first','First source');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','org.example.first',1),('lib',$plugin,2);
+            INSERT INTO catalogSources(id,provider,name) VALUES('org.example.first','first','First source');
+            INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','org.example.first',1);
+            UPDATE librarySources SET priority=2 WHERE sourceId=$sourceId;
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('v','lib','Kept','2026-01-01','first');
             UPDATE files SET video='v' WHERE id='a';
-            INSERT INTO pluginMatches(plugin,file,state,error,at) VALUES($plugin,'b','failed','Broken',1);
-            """, ("plugin", plugin.Id));
-        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"Replaced"}},"assets":{}}""")!.AsObject();
+            INSERT INTO sourceMatches(sourceId,file,state,error,at) VALUES($sourceId,'b','failed','Broken',1);
+            """, ("sourceId", registration.Id));
+        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"Replaced"}}}""")!.AsObject();
 
         // The video belongs to a source that ranks higher. The answer is kept as outranked and nothing changes.
-        Assert.Contains("First source", await Apply(host, plugin, db, "a", stored));
+        Assert.Contains("First source", await Apply(host, registration, db, "a", stored));
         Assert.Equal("outranked", State(db, "a"));
         Assert.Equal("Kept", db.Rows("SELECT title FROM videos WHERE id='v'")[0]["title"]);
 
         // A new order forgets what was outranked, so the file is asked again. A failure stays.
-        db.Run("UPDATE libraryPlugins SET priority=3-priority WHERE library='lib'");
-        PluginAdmin.Reorder(db, "lib");
-        Assert.Equal(new[] { "b" }, db.Rows("SELECT file FROM pluginMatches").Select(r => (string)r["file"]!));
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        db.Run("UPDATE librarySources SET priority=3-priority WHERE library='lib'");
+        SourceAdmin.Reorder(db, "lib");
+        Assert.Equal(new[] { "b" }, db.Rows("SELECT file FROM sourceMatches").Select(r => (string)r["file"]!));
+        Assert.Null(await Apply(host, registration, db, "a", stored));
         var video = db.Rows("SELECT title,owner FROM videos WHERE id='v'")[0];
-        Assert.Equal(("Replaced", plugin.ProviderId), ((string)video["title"]!, (string)video["owner"]!));
+        Assert.Equal(("Replaced", registration.ProviderId), ((string)video["title"]!, (string)video["owner"]!));
         Assert.Equal("applied", State(db, "a"));
     }
 
@@ -443,20 +489,19 @@ public class PluginMatchApplyTests
             INSERT INTO associations VALUES('v','t','',NULL);
             UPDATE files SET video='v' WHERE id='a';
             """);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
-        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"New"},"versions":[{"hashes":{"oshash":"aaa"}}]},"confidence":"probable","assets":{}}""")!.AsObject();
+        var (host, registration) = Connect(server.Test.Store);
+        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"New"},"versions":[{"hashes":{"oshash":"aaa"}}]},"confidence":"probable"}""")!.AsObject();
 
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        Assert.Null(await Apply(host, registration, db, "a", stored));
         var video = db.Rows("SELECT title,data,owner FROM videos WHERE id='v'")[0];
         Assert.Equal("New", video["title"]);
         // Fields the new owner leaves out are cleared and its links replace the previous ones; the record stays.
         Assert.DoesNotContain("description", (string)video["data"]!);
-        Assert.Equal(plugin.ProviderId, video["owner"]);
+        Assert.Equal(registration.ProviderId, video["owner"]);
         Assert.Empty(db.Rows("SELECT 1 FROM associations WHERE video='v'"));
         Assert.Single(db.Rows("SELECT 1 FROM records WHERE id='t'"));
         // A probable match applies like an exact one and carries its confidence.
-        Assert.Equal("probable", db.Rows("SELECT confidence FROM pluginMatches WHERE file='a'")[0]["confidence"]);
+        Assert.Equal("probable", db.Rows("SELECT confidence FROM sourceMatches WHERE file='a'")[0]["confidence"]);
     }
 
     [Fact]
@@ -465,12 +510,11 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
+        var (host, registration) = Connect(server.Test.Store);
         JsonNode Last(string kind, string id) => JsonNode.Parse((string)db.Rows("SELECT data FROM changes WHERE kind=$kind AND id=$id ORDER BY seq DESC LIMIT 1", ("kind", kind), ("id", id)).Single()["data"]!)!;
-        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"New"},"versions":[{"hashes":{"oshash":"aaa"}}]},"confidence":"probable","assets":{}}""")!.AsObject();
+        var stored = JsonNode.Parse("""{"document":{"video":{"id":"x","title":"New"},"versions":[{"hashes":{"oshash":"aaa"}}]},"confidence":"probable"}""")!.AsObject();
 
-        Assert.Null(await Apply(host, plugin, db, "a", stored));
+        Assert.Null(await Apply(host, registration, db, "a", stored));
         var video = (string)db.Rows("SELECT video FROM files WHERE id='a'")[0]["video"]!;
         // The match row follows the import, so the journal publishes the file and its video once more.
         Assert.Equal("probable", (string?)Last("files", "a")["matchConfidence"]);
@@ -479,18 +523,18 @@ public class PluginMatchApplyTests
 
         // A later confirmation changes the marker and nothing else about the video.
         var revision = db.Rows("SELECT revision FROM videos WHERE id=$id", ("id", video))[0]["revision"];
-        db.Run("UPDATE pluginMatches SET confidence='exact' WHERE file='a'");
+        db.Run("UPDATE sourceMatches SET confidence='exact' WHERE file='a'");
         Assert.Equal("exact", (string?)Last("files", "a")["matchConfidence"]);
         Assert.Equal("exact", (string?)Last("videos", video)["matchConfidence"]);
         Assert.Equal(revision, db.Rows("SELECT revision FROM videos WHERE id=$id", ("id", video))[0]["revision"]);
 
-        // A video of the file name plugin is generated and has no confidence.
+        // A video of the file name source is generated and has no confidence.
         db.Run("""
-            INSERT INTO providers(id,name,token) VALUES('names','Plugin: File names','n');
-            INSERT INTO plugins(id,provider) VALUES('org.pacanido.filenames','names');
+            INSERT INTO providers(id,name,token) VALUES('names','Source: File names','n');
+            INSERT INTO catalogSources(id,provider) VALUES('org.pacanido.filenames','names');
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('g','lib','b','2026-01-01','names');
             UPDATE files SET video='g',revision=revision+1 WHERE id='b';
-            INSERT INTO pluginMatches(plugin,file,state,video,at) VALUES('org.pacanido.filenames','b','applied','g',1);
+            INSERT INTO sourceMatches(sourceId,file,state,video,at) VALUES('org.pacanido.filenames','b','applied','g',1);
             """);
         Assert.Equal((true, null), ((bool)Last("videos", "g")["generated"]!, (string?)Last("videos", "g")["matchConfidence"]));
         Assert.True((bool)Last("files", "b")["generated"]!);
@@ -503,33 +547,31 @@ public class PluginMatchApplyTests
         await using var server = await EndpointServer.Start(Sidecars.Map);
         using var db = server.Seed();
         Files(db);
-        var (host, plugin) = Plugin(server.Test.Store, server.Client);
-        Authorize(server, db, plugin);
-        // The plugin stands for a source that matched three files from its hash index: a video with one file and a video with two.
+        var (host, registration) = Connect(server.Test.Store);
+        // The source matched three files from its hash index: a video with one file and a video with two.
         db.Run("""
             INSERT INTO files(id,folder,rel,size,modified,observed,oshash) VALUES('c','d','c.mp4',131072,1,1,'ccc');
-            INSERT INTO metadataSources VALUES($plugin,'{}');
-            INSERT INTO libraryPlugins(library,plugin,priority,matchMode) VALUES('lib',$plugin,1,'index');
+            UPDATE librarySources SET matchMode='index' WHERE sourceId=$sourceId;
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('lone','lib','Lone','2026-01-01',$owner),('pair','lib','Pair','2026-01-01',$owner);
             UPDATE files SET video=CASE id WHEN 'a' THEN 'lone' ELSE 'pair' END;
-            INSERT INTO pluginMatches(plugin,file,state,video,at,confidence) VALUES
-                ($plugin,'a','applied','lone',1,'exact'),($plugin,'b','applied','pair',1,'exact'),($plugin,'c','applied','pair',1,'exact');
-            INSERT INTO sourceLinks(library,plugin,kind,remoteId,sourceName,video) VALUES
-                ('lib',$plugin,'videos','r-lone','Test','lone'),('lib',$plugin,'videos','r-pair','Test','pair');
+            INSERT INTO sourceMatches(sourceId,file,state,video,at,confidence) VALUES
+                ($sourceId,'a','applied','lone',1,'exact'),($sourceId,'b','applied','pair',1,'exact'),($sourceId,'c','applied','pair',1,'exact');
+            INSERT INTO sourceLinks(library,sourceId,kind,remoteId,sourceName,video) VALUES
+                ('lib',$sourceId,'videos','r-lone','Test','lone'),('lib',$sourceId,'videos','r-pair','Test','pair');
             INSERT INTO playlists(id,user,library,name,revision) VALUES('list','admin','lib','List',1);
             INSERT INTO entries(id,playlist,video,position) VALUES('e1','list','lone',0),('e2','list','pair',1);
             INSERT INTO feedback(user,subject,favorite,favoriteAt,rating,ratingAt) VALUES('admin','lone',1,5,4,5),('admin','pair',1,6,2,6);
             -- The index published now knows only the third file.
-            INSERT INTO sourceSync(id,library,plugin,collection,images,intervalMinutes,state,completedAt) VALUES(1,'lib',$plugin,'hashIndex',0,0,'idle',1);
+            INSERT INTO sourceSync(id,library,sourceId,collection,images,intervalMinutes,state,completedAt) VALUES(1,'lib',$sourceId,'hashIndex',0,0,'idle',1);
             INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) VALUES(1,1,0,'r-pair',1);
             INSERT INTO sourceHashes VALUES(1,'one','oshash','ccc');
             INSERT INTO sourcePayloads(record,payload) VALUES(1,'{"id":"r-pair","versions":[{"id":"one","hashes":{"oshash":"ccc"}}]}');
-            """, ("plugin", plugin.Id), ("owner", plugin.ProviderId));
+            """, ("sourceId", registration.Id), ("owner", registration.ProviderId));
         string? VideoOf(string file) => (string?)db.Rows("SELECT video FROM files WHERE id=$id", ("id", file)).Single()["video"];
         (string? Entry, long? Rating) Stored(string video) => (
             (string?)db.Rows("SELECT id FROM entries WHERE video=$id", ("id", video)).SingleOrDefault()?["id"],
             (long?)db.Rows("SELECT rating FROM feedback WHERE user='admin' AND subject=$id AND favorite=1", ("id", video)).SingleOrDefault()?["rating"]);
-        static JsonObject Result(string title) => new() { ["document"] = new JsonObject { ["video"] = new JsonObject { ["title"] = title } }, ["assets"] = new JsonObject() };
+        static JsonObject Result(string title) => new() { ["document"] = new JsonObject { ["video"] = new JsonObject { ["title"] = title } } };
 
         SourceMatching.Published(db, 1);
         Assert.Equal((null, null, "pair"), (VideoOf("a"), VideoOf("b"), VideoOf("c")));
@@ -537,8 +579,9 @@ public class PluginMatchApplyTests
         Assert.Equal((("e1", 4L), ("e2", 2L)), (Stored("lone"), Stored("pair")));
         Assert.Equal("a", db.Rows("SELECT file FROM fileFollows").Single()["file"]);
 
+        SourceAdmin.EnableForLibrary(db, registration, "lib", true, "remote");
         // The only file of its video takes the favorite, the rating and the playlist entry along.
-        Assert.Null(await Apply(host, plugin, db, "a", Result("Next")));
+        Assert.Null(await Apply(host, registration, db, "a", Result("Next")));
         var next = VideoOf("a")!;
         Assert.NotEqual("lone", next);
         Assert.Equal((("e1", 4L), (null, null)), (Stored(next), Stored("lone")));
@@ -547,7 +590,7 @@ public class PluginMatchApplyTests
         Assert.Equal(2L, db.Rows("SELECT revision FROM playlists").Single()["revision"]);
 
         // A video that kept a file keeps what belongs to it.
-        Assert.Null(await Apply(host, plugin, db, "b", Result("Second")));
+        Assert.Null(await Apply(host, registration, db, "b", Result("Second")));
         var second = VideoOf("b")!;
         Assert.Equal((("e2", 2L), (null, null)), (Stored("pair"), Stored(second)));
 
@@ -580,10 +623,9 @@ public class ImportValidationTests
     {
         await using var server = await EndpointServer.Start((app, store) => Sidecars.Map(app, store));
         using var db = server.Seed();
-        var plugin = new LoadedPlugin(PluginManifest.Parse("""{"id":"org.example.test","name":"Test","version":"1.0.0","pluginApi":2,"assembly":"Test.dll"}"""), "")
-            { ProviderId = "prov" };
-        db.Run("INSERT INTO plugins(id,provider) VALUES('org.example.test','prov')");
-        void Import(object credit) => Sidecars.Import(server.Test.Store, plugin, "lib",
+        var registration = new CatalogSource("org.example.test", "Test", "prov");
+        db.Run("INSERT INTO catalogSources(id,provider) VALUES('org.example.test','prov')");
+        void Import(object credit) => Sidecars.Import(server.Test.Store, registration, "lib",
             System.Text.Json.JsonSerializer.SerializeToNode(Plan(credit))!.AsObject(), "exact");
         var bad = Assert.Throws<ApiError>(() => Import(new { videoId = "v", personId = "p1", role = "Actor", sortOrder = "1" }));
         Assert.Equal("credits.sortOrder", bad.Field);
@@ -614,7 +656,7 @@ public class ImportValidationTests
 public class MergeTests
 {
     [Fact]
-    public void MergeKeepsLinksCoverAndPluginMatches()
+    public void MergeKeepsLinksCoverAndSourceMatches()
     {
         using var test = new TestStore();
         using var db = test.Open();
@@ -628,8 +670,8 @@ public class MergeTests
             INSERT INTO covers VALUES('source','img');
             INSERT INTO folders(id,library,path) VALUES('d','lib','/media');
             INSERT INTO files(id,folder,rel,size,modified,observed,video) VALUES('f','d','f.mp4',1,1,1,'source');
-            INSERT INTO plugins(id,provider) VALUES('org.example.test','prov');
-            INSERT INTO pluginMatches(plugin,file,state,video,at) VALUES('org.example.test','f','applied','source',1);
+            INSERT INTO catalogSources(id,provider) VALUES('org.example.test','prov');
+            INSERT INTO sourceMatches(sourceId,file,state,video,at) VALUES('org.example.test','f','applied','source',1);
             """);
         long Revision(string id) => (long)db.Rows("SELECT revision FROM videos WHERE id=$id", ("id", id))[0]["revision"]!;
         var before = Revision("target");
@@ -641,7 +683,7 @@ public class MergeTests
         Assert.Equal(before + 1, Revision("target"));
         Assert.Equal(new[] { "both", "tag" }, db.Rows("SELECT record FROM associations WHERE video='target' ORDER BY record").Select(r => (string)r["record"]!));
         Assert.Equal("img", db.Rows("SELECT preview FROM covers WHERE video='target'")[0]["preview"]);
-        Assert.Equal("target", db.Rows("SELECT video FROM pluginMatches")[0]["video"]);
+        Assert.Equal("target", db.Rows("SELECT video FROM sourceMatches")[0]["video"]);
         Assert.Empty(db.Rows("SELECT 1 FROM videos WHERE id='source'"));
     }
 }
@@ -830,9 +872,9 @@ public class BrowsePagingTests
         db.Run("""
             INSERT INTO libraries(id,name,profile) VALUES('plain','Plain','p');
             INSERT INTO userAccess VALUES('admin','lib'),('admin','plain');
-            INSERT INTO metashare(library,plugin,share,member,endpoint,generation,profile,revision,rules) VALUES('lib','src','s','m','https://example.test/','g','p',1,'[]');
+            INSERT INTO metashare(library,sourceId,share,member,endpoint,generation,profile,revision,rules) VALUES('lib','src','s','m','https://example.test/','g','p',1,'[]');
             INSERT INTO providers(id,name,token) VALUES('names','File names','n'),('source','Source','s');
-            INSERT INTO plugins(id,provider) VALUES($names,'names'),('src','source');
+            INSERT INTO catalogSources(id,provider) VALUES($names,'names'),('src','source');
             INSERT INTO folders(id,library,path,reachable,removed) VALUES('d','lib','/media',1,0),('old','lib','/old',1,1);
             INSERT INTO videos(id,library,title,createdAt,owner) VALUES('top','lib','A top','2026-01-01','names'),
                 ('series','lib','B series','2026-01-01','source'),('film','lib','C film','2026-01-01','source'),('deep','lib','D deep','2026-01-01',NULL);
@@ -841,7 +883,7 @@ public class BrowsePagingTests
                 ('t','d','top.mp4',1,1,1,'top',0),('s1','d','Series/S1/a.mp4',1,1,1,'series',0),('s2','d','Series\S2\b.mp4',1,1,1,'series',0),
                 ('fm','d','Films/film.mp4',1,1,1,'film',0),('dp','d','Series/S1/Extras/x.mp4',1,1,1,'deep',0),
                 ('lost','d','Lost/film.mp4',1,1,1,'film',1),('removed','old','Removed/film.mp4',1,1,1,'film',0),('loose','d','Loose/u.mp4',1,1,1,NULL,0);
-            INSERT INTO pluginMatches(plugin,file,state,video,at,confidence) VALUES($names,'t','applied','top',1,'exact'),
+            INSERT INTO sourceMatches(sourceId,file,state,video,at,confidence) VALUES($names,'t','applied','top',1,'exact'),
                 ('src','s1','applied','series',1,'exact'),('src','s2','applied','series',1,'probable'),('src','fm','applied','film',1,'exact');
             """, ("names", FileNames.Id));
         async Task<JsonNode> Get(string path)
@@ -852,7 +894,7 @@ public class BrowsePagingTests
         }
         async Task<string[]> Listed(string query) => (await Get("/lib/videos?" + query)).AsArray().Select(v => (string)v!["id"]!).ToArray();
 
-        // A placeholder of the file name plugin is marked. A video of a source says how sure its least certain file is.
+        // A placeholder of the file name source is marked. A video of a source says how sure its least certain file is.
         Assert.Equal([("top", true, null), ("series", false, "probable"), ("film", false, "exact"), ("deep", false, null)],
             (await Get("/lib/videos")).AsArray().Select(v => ((string)v!["id"]!, (bool)v["generated"]!, (string?)v["matchConfidence"])));
         Assert.Equal([("s1", "exact", "Series/S1"), ("s2", "probable", "Series/S2")],
@@ -1055,23 +1097,13 @@ public class BrowsePagingTests
 public class SmallFixTests
 {
     [Fact]
-    public void PluginIdsOutsideThePatternAreRejected()
-    {
-        Assert.True(PluginManifest.ValidId("org.example.lookup"));
-        Assert.False(PluginManifest.ValidId(".."));
-        Assert.False(PluginManifest.ValidId("../org.example"));
-        Assert.Null(PluginPackages.PendingManifest("../../x"));
-        Assert.Throws<ArgumentException>(() => PluginPackages.ScheduleRemoval(".."));
-    }
-
-    [Fact]
     public async Task ResponseWithoutLengthIsLimitedWhileReading()
     {
         // A stream of unknown length is sent chunked, without Content-Length.
         static HttpResponseMessage Response(int size) => new() { Content = new StreamContent(new NonSeekable(new byte[size])) };
         Assert.Null(Response(1).Content.Headers.ContentLength);
-        Assert.Null(await PluginAdmin.ReadLimited(Response(2000), 1000, CancellationToken.None));
-        Assert.Equal(1000, (await PluginAdmin.ReadLimited(Response(1000), 1000, CancellationToken.None))!.Length);
+        Assert.Null(await MetadataSource.ReadLimited(Response(2000), 1000, CancellationToken.None));
+        Assert.Equal(1000, (await MetadataSource.ReadLimited(Response(1000), 1000, CancellationToken.None))!.Length);
     }
 
     sealed class NonSeekable(byte[] data) : MemoryStream(data)

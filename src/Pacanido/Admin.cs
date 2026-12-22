@@ -57,16 +57,16 @@ static class Admin
                 account = user,
                 libraries = db.Rows("""
                     SELECT l.id,l.name,l.sha256,l.previewEnabled,l.spritesEnabled,l.scanInterval,l.profile AS profileId,(SELECT count(*) FROM videos WHERE library=l.id) AS videoCount,
-                    (SELECT count(*) FROM videos WHERE library=l.id AND owner IS NULL) AS unowned,(SELECT count(*) FROM libraryPlugins WHERE library=l.id) AS pluginCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
+                    (SELECT count(*) FROM videos WHERE library=l.id AND owner IS NULL) AS unowned,(SELECT count(*) FROM librarySources WHERE library=l.id) AS sourceCount,(SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id) AS discovered,
                     (SELECT count(*) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.video IS NOT NULL) AS assigned,
                     (SELECT count(DISTINCT f.video) FROM files f JOIN folders d ON d.id=f.folder WHERE d.library=l.id AND f.analysis IS NOT NULL AND NOT f.missing AND d.reachable) AS playable
                     FROM libraries l
                     """ + visible + " ORDER BY l.name", ("user", user)),
                 users = db.Rows("SELECT id,name,admin,active FROM users" + (readOnly ? " WHERE id=$user" : "") + " ORDER BY name", ("user", user)),
-                grants = readOnly ? [] : db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider WHERE p.id NOT IN(SELECT provider FROM plugins) ORDER BY p.name"),
+                grants = readOnly ? [] : db.Rows("SELECT a.library,p.id,p.name,a.writable,p.active FROM providerAccess a JOIN providers p ON p.id=a.provider WHERE p.id NOT IN(SELECT provider FROM catalogSources) ORDER BY p.name"),
                 userGrants = db.Rows("SELECT library,user AS id FROM userAccess" + (readOnly ? " WHERE user=$user" : ""), ("user", user)),
                 demoSettings = db.Rows("SELECT user,interval,nextReset FROM demo").FirstOrDefault(),
-                providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers WHERE id NOT IN(SELECT provider FROM plugins) ORDER BY name"),
+                providers = readOnly ? [] : db.Rows("SELECT id,name,active,substr(token,1,8) AS keyId,lastUsed FROM providers WHERE id NOT IN(SELECT provider FROM catalogSources) ORDER BY name"),
                 folders,
                 profiles = db.Rows("SELECT id,name FROM profiles ORDER BY name COLLATE NOCASE"),
                 pendingJobs = db.Rows("SELECT count(*) AS count FROM files WHERE NOT missing AND analysis IS NULL AND analysisError IS NULL")[0]["count"],

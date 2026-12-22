@@ -3,9 +3,8 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
-using Pacanido.Plugins;
 
-/// <summary>Public connection information. The API key lives in the instance's secret settings.</summary>
+/// <summary>Public connection information. The source registry stores the API key separately.</summary>
 sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabilities, long? VerifiedAt = null)
 {
     public const string Client = "metadata-source";
@@ -24,7 +23,21 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
         return Capabilities.ProfileRevisions?.TryGetValue(profile, out var minimum) == true ? Profiles.MissingRevision(db, profile, minimum) : null;
     }
 
-    public static string? Key(PluginHost host, string id) => new PluginSettings(host.Settings(id)).GetString("apiKey");
+    /// <summary>The response body, or null when it exceeds the limit. Chunked responses have no Content-Length to check first.</summary>
+    internal static async Task<byte[]?> ReadLimited(HttpResponseMessage response, long limit, CancellationToken cancel)
+    {
+        if (response.Content.Headers.ContentLength > limit) return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(cancel);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancel)) > 0)
+        {
+            if (buffer.Length + read > limit) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
 
     static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
     static HttpRequestMessage Post(Uri url, object body) => new(HttpMethod.Post, url)
@@ -129,7 +142,7 @@ sealed partial record MetadataSource(Uri Endpoint, SourceCapabilities Capabiliti
                 throw new ApiError(400, "source_authentication", "The service requires a valid API key.", "apiKey");
             if (response.StatusCode != HttpStatusCode.OK)
                 throw Invalid($"The metadata service returned HTTP {(int)response.StatusCode}.");
-            var bytes = await PluginAdmin.ReadLimited(response, limit, timeout.Token) ?? throw Invalid("The metadata response is too large.");
+            var bytes = await ReadLimited(response, limit, timeout.Token) ?? throw Invalid("The metadata response is too large.");
             return JsonNode.Parse(bytes, documentOptions: new() { AllowDuplicateProperties = false }) as JsonObject ?? throw Invalid("Expected a JSON object.");
         }
         catch (JsonException) { throw Invalid("The service returned invalid JSON."); }

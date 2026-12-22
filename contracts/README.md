@@ -4,7 +4,6 @@
 
 - **Offer your catalog to pacanido.** Implement the [Metadata Source API v1 draft](metadata-source-v1.md). pacanido calls your service and uses a key you issue if you require authentication. Start with the [Python example](../examples/metadata-source/README.md) or the [source OpenAPI document](metadata-source-v1.json).
 - **Read a pacanido library.** Follow the [provider workflow](#provider-workflow). The administrator grants a named API key access to individual libraries. For personal feedback and playback, use a viewer session.
-- **Run code inside pacanido.** Use the [.NET plugin API](../PLUGINS.md#writing-a-plugin) for custom matching, hash algorithms or scheduled tasks.
 
 The [pacanido server OpenAPI document](openapi-v1.json) lists HTTP operations and security schemes for the provider and media clients below. A provider key and a signed-in user session are separate Bearer credentials. The libraries supplied in these paths are stable UUIDs. Server-side paths and the provider keys of other applications are administration data.
 
@@ -42,14 +41,14 @@ The QR code contains the JSON text `{"pacanido":"pair-v1","server":"…","code":
 
 Use an administrator-issued key as a Bearer credential. `GET /api/provider/libraries` returns the granted libraries as objects such as `{"id":"LIBRARY_UUID","name":"Signals","writable":false}`. A valid key without grants receives `200 []`. A missing, revoked or invalid key receives `401`. A user session cannot authenticate as a provider.
 
-1. Read `/api/provider/libraries/{library}/profile` for the installed profile, field labels, external ID definitions and codes. `revision` is local to this installation. `publisherRevision` is the publisher's number when available.
+1. Read `/api/provider/libraries/{library}/profile` for the [installed profile](profiles.md), field labels, external ID definitions and codes. `revision` is local to this installation. `publisherRevision` is the publisher's number when available.
 2. Read `files` with filters such as `assigned=false`, `readyHash=oshash`, `oshash=VALUE` or `sha256=VALUE`. Placeholders count as assigned. Use `scan-status` to track the scanner. Files below 131,072 bytes have no OSHash.
 3. Use `snapshot` for the inventory. Read `videos/{id}` and `records/{kind}` to inspect metadata. Download a [portable sidecar](#synchronization-and-portability) and its artwork when needed.
 4. An optional `writable:true` grant allows **generated sprite uploads only**. POST each image to `sprite-pages` and the sheet to `files/{id}/sprites`. The provider API has no metadata creation, editing, import, merge, file assignment or deletion routes.
 
 ### Ownership and identity
 
-An owner identifies the metadata source or plugin whose match supplied a video. A source may replace the file name placeholder, take an unowned video or replace a lower-priority source. An outranked result is eligible again when the order changes. Titles and names are display fields. People and studios require a source link or a unique external ID for reuse. Report a wrong match to its source. A completed index update can move a file to another video or return it to a placeholder.
+A video owner has kind `source` for a metadata source or the file name fallback, or `key` for a legacy provider. An unowned video has a null owner. A source may replace the file name placeholder, take an unowned video or replace a lower-priority source. An outranked result is eligible again when the order changes. Titles and names are display fields. People and studios require a source link or a unique external ID for reuse. Report a wrong match to its source. A completed index update can move a file to another video or return it to a placeholder.
 ### Scan status and file state
 
 `GET /api/provider/libraries/{library}/scan-status` returns aggregate status without file names, folder names or server paths:
@@ -125,4 +124,4 @@ The server compacts the change journal: of entries older than 30 days it keeps o
 
 Start with a fresh snapshot when adopting server API 3.0.0. Compact hash inventories keep only the fields listed above. Use full synchronization for match markers.
 
-The [sidecar schema](sidecar-v1.schema.json) covers shared metadata and file references. Exports exclude credentials, private feedback, playlists and playback positions. A provider can download each artwork file using the asset ID in its filename. See [export-sidecar.py](../examples/export-sidecar.py). To supply metadata, implement a [Metadata Source service](metadata-source-v1.md) or an [in-process matcher](../PLUGINS.md#writing-a-plugin).
+The [sidecar schema](sidecar-v1.schema.json) covers shared metadata and file references. Exports exclude credentials, private feedback, playlists and playback positions. A provider can download each artwork file using the asset ID in its filename. See [export-sidecar.py](../examples/export-sidecar.py). To supply metadata, implement a [Metadata Source service](metadata-source-v1.md).

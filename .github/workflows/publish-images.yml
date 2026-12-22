@@ -42,7 +42,7 @@ jobs:
           if [[ "$version" != *-* ]]; then
             test "$(gh release view --json tagName --jq .tagName)" = "$RELEASE_TAG"
           fi
-          gh release download "$RELEASE_TAG" -p 'pacanido-*.tar.gz' -p 'SHA256SUMS*' -p 'openapi-v1.json' -p '*.zip' -p '*.nupkg'
+          gh release download "$RELEASE_TAG" -p 'pacanido-*.tar.gz' -p 'SHA256SUMS*' -p 'openapi-v1.json'
           sha256sum -c SHA256SUMS
           sha256sum -c SHA256SUMS.arm64
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

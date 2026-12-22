@@ -36,8 +36,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
     // original file has returned, let discovery revive its identity instead.
     const string CanUpdateInPlace = $$"""
         f.oshash IS NULL AND f.sha256 IS NULL AND NOT {{Processing.ProtectedFile}}
-        AND NOT EXISTS(SELECT 1 FROM fileHashes WHERE file=f.id)
-        AND NOT EXISTS(SELECT 1 FROM pluginMatches WHERE file=f.id)
+        AND NOT EXISTS(SELECT 1 FROM sourceMatches WHERE file=f.id)
         AND NOT EXISTS(SELECT 1 FROM files prior WHERE prior.folder=f.folder AND prior.rel=f.rel
             AND prior.missing AND prior.size=$size AND prior.modified=$modified)
         """;
@@ -411,7 +410,7 @@ sealed class Scanner(Database store, ILogger<Scanner> log) : BackgroundService
         }
         info.Refresh();
         if (!info.Exists || info.Length != (long)row["size"]! || info.LastWriteTimeUtc.Ticks != (long)row["modified"]!) return;
-        // The moved-file match is decided in the same commit that publishes the digest. Otherwise plugin matching
+        // The moved-file match is decided in the same commit that publishes the digest. Otherwise source matching
         // could give the file a new video before the next Reconcile pass, and the move would never be recognized.
         using var tx = db.BeginTransaction();
         db.Run("UPDATE files SET analysis=$analysis,analysisError=$error,oshash=$hash,hashError=$hashError,sha256=$sha,shaError=coalesce($shaError,shaError),revision=revision+1 WHERE id=$id AND revision=$revision", ("revision", row["revision"]),

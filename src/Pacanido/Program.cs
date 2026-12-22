@@ -48,8 +48,8 @@ builder.Services.AddHostedService<Scanner>();
 builder.Services.AddHttpClient();
 builder.Services.AddHttpClient(MetadataSource.Client)
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
-builder.Services.AddSingleton<PluginHost>();
-builder.Services.AddHostedService<PluginRunner>();
+builder.Services.AddSingleton<SourceRegistry>();
+builder.Services.AddHostedService<MatchingWorker>();
 builder.Services.AddHostedService<SourceSync>();
 builder.Services.AddHostedService<MetashareWorker>();
 builder.Services.AddSingleton<MatchObservations>();
@@ -142,7 +142,7 @@ app.MapGet("/api/discovery", () =>
 });
 Admin.Map(app, store);
 Setup.Map(app, store);
-PluginAdmin.Map(app, store);
+SourceAdmin.Map(app, store);
 SourceCache.Map(app, store);
 MatchObservations.Map(app, store);
 Metashare.Map(app, store);
@@ -202,7 +202,7 @@ app.MapPost("/admin/libraries", (HttpContext ctx, LibraryInput body) =>
     if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
     db.Run("INSERT INTO libraries(id,name,sha256,profile) VALUES($id,$name,$sha,$profile)", ("id", id), ("name", Access.Name(body.Name, "name")), ("sha", body.Sha256), ("profile", profile));
     foreach (var path in paths) db.Run("INSERT INTO folders(id,library,path) VALUES($id,$lib,$path)", ("id", Guid.NewGuid().ToString()), ("lib", id), ("path", path));
-    // Every file is playable from the start: the file name plugin creates a video until a source recognizes the file.
+    // Every file is playable from the start: the file name source creates a video until a source recognizes the file.
     FileNames.Enable(db, id);
     tx.Commit();
     return new { id };
@@ -211,6 +211,8 @@ app.MapPut("/admin/libraries/{library}/grants/{kind}/{id}", (HttpContext ctx, st
 {
     using var db = store.Open();
     Access.User(ctx, db, true);
+    if (kind == "provider" && db.Rows("SELECT 1 FROM catalogSources WHERE provider=$id", ("id", id)).Count != 0)
+        throw new ApiError(404, "unknown_provider", "API key was not found.");
     var sql = kind switch
     {
         "user" => body.Enabled ? "INSERT OR IGNORE INTO userAccess VALUES($id,$lib)" : "DELETE FROM userAccess WHERE user=$id AND library=$lib",
@@ -237,8 +239,7 @@ Artwork.Map(app, store);
 AssetDownload.Map(app, store);
 GeneratedImages.Map(app, store);
 SpriteUploads.Map(app, store);
-// Plugins load last, so their endpoints cannot shadow the server's own.
-app.Services.GetRequiredService<PluginHost>().Load(app);
+app.Services.GetRequiredService<SourceRegistry>().Load();
 Setup.Start(store, app.Logger);
 if (Permissions.MediaProblem(Server.MediaRoot) is { } mediaProblem) app.Logger.LogWarning("{Problem}", mediaProblem);
 if (Uri.TryCreate(Server.BaseUrl, UriKind.Absolute, out var configuredBase) && configuredBase.IsLoopback)

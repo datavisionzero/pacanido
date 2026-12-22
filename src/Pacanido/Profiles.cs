@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 /// <summary>
-/// The profile catalog. A profile comes from the server itself, from a plugin package or from the administrator
-/// (an uploaded file or a URL). Each library uses exactly one profile; submissions are validated against it.
+/// Profiles come from the server, an administrator or a bound share.
+/// Each library uses one profile to validate incoming records.
 /// </summary>
 static class Profiles
 {
@@ -23,8 +23,6 @@ static class Profiles
             ["people.birthDate"] = "Born", ["studios.name"] = "Studio", ["credits.Actor"] = "Cast", ["credits.Director"] = "Director"
         }
     };
-
-    /// <summary>The error for clients that still name the profile: the library's profile applies to every write.</summary>
 
     /// <summary>Registers the built-in profile and gives every library without a profile the standard one.</summary>
     public static void Seed(SqliteConnection db)
@@ -122,11 +120,10 @@ static class Profiles
             return true;
         }
         var registered = (string)row["source"]!;
-        if (registered != source || (source == "plugin" && (string?)row["origin"] != origin))
+        if (registered != source)
             throw new ApiError(409, "profile_source", registered switch
             {
                 "builtin" => "The ID belongs to a profile that ships with pacanido.",
-                "plugin" => "The ID belongs to a profile of the plugin " + row["origin"] + ".",
                 _ => "The ID belongs to a profile that the administrator added."
             }, "id");
         var previous = JsonNode.Parse((string)row["definition"]!)!.AsObject();
@@ -198,17 +195,17 @@ static class Profiles
     }
 
     /// <summary>Selects a library's profile, unless its records hold values that depend on the current one.</summary>
-    public static void Select(SqliteConnection db, string library, string profile, IEnumerable<LoadedPlugin>? plugins = null, bool reviewed = false)
+    public static void Select(SqliteConnection db, string library, string profile, IEnumerable<CatalogSource>? sources = null, bool reviewed = false)
     {
         var current = db.Rows("SELECT profile FROM libraries WHERE id=$id", ("id", library)).FirstOrDefault() ?? throw new ApiError(404, "unknown_library", "Library was not found.");
         if (db.Rows("SELECT 1 FROM profiles WHERE id=$id", ("id", profile)).Count == 0) throw new ApiError(400, "unknown_profile", "Select a profile from the catalog.", "profileId");
         if ((string?)current["profile"] == profile) return;
         if (!reviewed && Metashare.Active(db, library))
             throw new ApiError(409, "share_profile", "The bound share selects this library's profile.");
-        var enabled = db.Rows("SELECT plugin FROM libraryPlugins WHERE library=$lib", ("lib", library)).Select(r => (string)r["plugin"]!).ToHashSet();
-        foreach (var plugin in plugins ?? [])
-            if (enabled.Contains(plugin.Id) && !plugin.SupportsProfile(db, profile))
-                throw new ApiError(409, "profile_unsupported", plugin.Manifest.Name + " does not support the profile " + profile + ". Disable it for the library first.", "profileId");
+        var enabled = db.Rows("SELECT sourceId FROM librarySources WHERE library=$lib", ("lib", library)).Select(r => (string)r["sourceId"]!).ToHashSet();
+        foreach (var registration in sources ?? [])
+            if (enabled.Contains(registration.Id) && !registration.SupportsProfile(db, profile))
+                throw new ApiError(409, "profile_unsupported", registration.Name + " does not support the profile " + profile + ". Disable it for the library first.", "profileId");
         var dependent = ProfileDependentRecords(db, library);
         if (dependent > 0)
             throw new ApiError(409, "profile_in_use", dependent + (dependent == 1 ? " record uses" : " records use") + " custom fields, coded fields or external IDs of the current profile.", "profileId");
@@ -270,7 +267,7 @@ static class Profiles
             {
                 using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, limit.Token);
                 if (!response.IsSuccessStatusCode) throw new ApiError(502, "profile_unavailable", "The address answered " + (int)response.StatusCode + ".", "url");
-                var bytes = await PluginAdmin.ReadLimited(response, MaxFileSize, limit.Token) ?? throw new ApiError(413, "profile_too_large", "A profile file has at most 1 MiB.", "url");
+                var bytes = await MetadataSource.ReadLimited(response, MaxFileSize, limit.Token) ?? throw new ApiError(413, "profile_too_large", "A profile file has at most 1 MiB.", "url");
                 // The stream overload skips a UTF-8 byte order mark, as uploaded request bodies do.
                 return Parse(JsonNode.Parse(new MemoryStream(bytes)));
             }
@@ -297,7 +294,6 @@ static class Profiles
                 publisherRevision = (long?)row["publisherRevision"],
                 source = (string)row["source"]!,
                 url = (string)row["source"]! == "admin" ? (string?)row["origin"] : null,
-                plugin = (string)row["source"]! == "plugin" ? (string?)row["origin"] : null,
                 updatedAt = (long?)row["updatedAt"],
                 definition = JsonNode.Parse((string)row["definition"]!),
                 libraries = libraries.Where(l => (string?)l["profile"] == (string)row["id"]!).Select(l => new { id = l["id"], name = l["name"] }).ToArray()
@@ -348,7 +344,7 @@ static class Profiles
             Admin(ctx);
             using var db = store.Open();
             using var tx = db.BeginTransaction();
-            Select(db, library, body.ProfileId, app.Services.GetService<PluginHost>()?.Plugins);
+            Select(db, library, body.ProfileId, app.Services.GetService<SourceRegistry>()?.Sources);
             tx.Commit();
             return Results.NoContent();
         });

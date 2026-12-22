@@ -33,11 +33,10 @@ catalog() {
 }
 
 files() {
+    run python3 tests/source-upgrade.py "$image"
     run sh tests/library-files.sh "$image"
     run sh tests/file-identity.sh "$image"
     run sh tests/https.sh "$image"
-    run sh tests/plugins.sh "$image"
-    run sh tests/plugin-template.sh
 }
 
 integration() {

@@ -55,7 +55,7 @@ static class Access
             """, ("limit", Scanner.Now - SessionIdleSeconds), ("now", Scanner.Now), ("playback", Scanner.Now - PlaybackRetentionSeconds));
     public static string Provider(HttpContext ctx, SqliteConnection db)
     {
-        var row = db.Rows("SELECT id FROM providers WHERE active AND token=$token", ("token", Credential(ctx))).FirstOrDefault()
+        var row = db.Rows("SELECT id FROM providers WHERE active AND token=$token AND id NOT IN (SELECT provider FROM catalogSources)", ("token", Credential(ctx))).FirstOrDefault()
             ?? throw new ApiError(401, "invalid_provider_key", "Supply an active provider key.");
         db.Run("UPDATE providers SET lastUsed=$now WHERE id=$id AND lastUsed IS NOT $now", ("now", Scanner.Now), ("id", row["id"]));
         return (string)row["id"]!;

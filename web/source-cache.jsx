@@ -41,7 +41,7 @@ function bytes(value){
   return value<1048576?(value/1024).toFixed(1)+' KiB':(value/1048576).toFixed(1)+' MiB';
 }
 
-function LibraryCache({api,run,path,plugin,info,mode}){
+function LibraryCache({api,run,path,source,info,mode}){
   const [jobs,setJobs]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(''),[version,setVersion]=useState(0);
   useEffect(()=>{
     let active=true,timer;
@@ -51,12 +51,12 @@ function LibraryCache({api,run,path,plugin,info,mode}){
         if(!active)return;
         setJobs(data);setError('');
         const running=data.some(j=>j.state==='syncing');
-        if(plugin.enabled&&(running||data.some(j=>j.due)))timer=setTimeout(poll,running?1500:15000);
+        if(source.enabled&&(running||data.some(j=>j.due)))timer=setTimeout(poll,running?1500:15000);
       }catch(e){if(active)setError(e.message);}
     }
     poll();
     return ()=>{active=false;clearTimeout(timer);};
-  },[path,version,plugin.enabled]);
+  },[path,version,source.enabled]);
   const offered=info.capabilities.includes('sync')?(info.syncCollections||[]).filter(k=>Object.hasOwn(collections,k)):[];
   const options=Array.from(new Set([...(jobs||[]).map(j=>j.collection),...offered]));
   const required=mode==='offline'?'videos':mode==='index'?'hashIndex':null;
@@ -81,7 +81,7 @@ function LibraryCache({api,run,path,plugin,info,mode}){
         {job.due&&job.state!=='syncing'?' · Next update '+formatDate(job.due):''}</small>
       {job.error&&<p className="callout">{job.error}{job.state==='syncing'&&' Retrying at '+formatDate(job.due)+'.'}</p>}
     </div>}
-    {!plugin.enabled&&<p className="hint">Updates stop while the source is disabled.</p>}
+    {!source.enabled&&<p className="hint">Updates stop while the source is disabled.</p>}
     {!offered.includes(kind)?<p className="hint">This service no longer offers updates for this collection.</p>:
       job?.state!=='syncing'&&<form key={kind+':'+version} onSubmit={onSubmit(form=>change('','PUT',{
         intervalMinutes:Number(form.get('interval')),images:form.has('images'),rebuild:form.has('rebuild')
@@ -94,7 +94,7 @@ function LibraryCache({api,run,path,plugin,info,mode}){
           <input type="checkbox" name="images" defaultChecked={!!job?.images}/><span>Include {kind==='people'?'portraits':'covers'}
           <small>Changing this setting downloads the collection again.</small></span></label>}
         {job&&<label><input type="checkbox" name="rebuild"/><span>Request a fresh snapshot</span></label>}
-        <Button primary icon="scan" disabled={!plugin.enabled} label={job?.state==='paused'?'Resume sync':'Save and sync now'}/>
+        <Button primary icon="scan" disabled={!source.enabled} label={job?.state==='paused'?'Resume sync':'Save and sync now'}/>
       </form>}
     {job&&<div className="actions">
       {job.state!=='paused'&&(job.state==='syncing'||!!job.due)&&<Button icon="power" label="Pause sync" onClick={()=>change('/pause','POST',undefined,'Sync paused.')}/>}
@@ -105,25 +105,25 @@ function LibraryCache({api,run,path,plugin,info,mode}){
   </>;
 }
 
-const cachePath=(library,plugin)=>'libraries/'+library+'/metadata-sources/'+encodeURIComponent(plugin.id)+'/cache';
+const cachePath=(library,source)=>'libraries/'+library+'/metadata-sources/'+encodeURIComponent(source.id)+'/cache';
 
 /** The local reference catalog of one library: collection, schedule, sync state, pause and clear. */
-export function LibraryCatalog({plugin,library,api,run}){
-  const mode=plugin.libraryModes[library.id];
-  const path=cachePath(library.id,plugin);
+export function LibraryCatalog({source,library,api,run}){
+  const mode=source.libraryModes[library.id];
+  const path=cachePath(library.id,source);
   return <div className="library-catalog">
     <h3>Local reference catalog</h3>
     <p className="hint">A local copy of service collections for this library. It stays separate from library metadata and playback.</p>
-    <LibraryCache key={path+mode} mode={mode} path={path} api={api} run={run} plugin={plugin} info={plugin.connection.capabilities}/>
+    <LibraryCache key={path+mode} mode={mode} path={path} api={api} run={run} source={source} info={source.connection.capabilities}/>
   </div>;
 }
 
 /** Searches the local reference catalogs. Nothing is sent to the service. */
-export function LocalRecords({plugin,libraries,api}){
-  const available=libraries.filter(l=>plugin.libraries.includes(l.id));
+export function LocalRecords({source,libraries,api}){
+  const available=libraries.filter(l=>source.libraries.includes(l.id));
   const [selected,setSelected]=useState(''),[chosen,setChosen]=useState(''),[jobs,setJobs]=useState(null),[error,setError]=useState('');
   const library=available.find(l=>l.id===selected)||available[0];
-  const path=library&&cachePath(library.id,plugin);
+  const path=library&&cachePath(library.id,source);
   useEffect(()=>{
     if(!path)return;
     let live=true;setJobs(null);setError('');
@@ -137,7 +137,7 @@ export function LocalRecords({plugin,libraries,api}){
       {available.length>1&&<label>Library<select value={library.id} onChange={e=>{setSelected(e.target.value);setChosen('');}}>
         {available.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
       {error?<p className="notice error">{error}</p>:!jobs?<p>Loading local catalog …</p>:!job?
-        <p className="empty">No local records{available.length>1?' for '+library.name:''} yet. Sync a collection under <a href={'#plugins/'+encodeURIComponent(plugin.id)+'/libraries'}>Libraries</a>.</p>:<>
+        <p className="empty">No local records{available.length>1?' for '+library.name:''} yet. Sync a collection under <a href={'#sources/'+encodeURIComponent(source.id)+'/libraries'}>Libraries</a>.</p>:<>
         {done.length>1&&<label>Collection<select value={job.collection} onChange={e=>setChosen(e.target.value)}>
           {done.map(j=><option key={j.collection} value={j.collection}>{collections[j.collection]}</option>)}</select></label>}
         <LocalSearch key={path+job.collection+job.completedAt} api={api} path={path+'/'+job.collection} kind={job.collection}/>

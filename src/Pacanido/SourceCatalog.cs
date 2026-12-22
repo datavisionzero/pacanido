@@ -41,7 +41,7 @@ sealed record SourceQuery(string Collection, string? Query = null, string? Curso
 sealed partial record MetadataSource
 {
     // Live, read-only preview. Nothing from this response enters a library automatically.
-    public async Task<JsonObject> Preview(PluginHost host, string id, SourceQuery input, CancellationToken cancel, bool verification = false)
+    public async Task<JsonObject> Preview(SourceRegistry host, string id, SourceQuery input, CancellationToken cancel, bool verification = false)
     {
         var query = input.Query?.Trim();
         var operation = string.IsNullOrEmpty(query) ? "catalog" : "search";
@@ -65,7 +65,7 @@ sealed partial record MetadataSource
             body["filters"] = filters;
         }
         using var request = Post(new Uri(Endpoint, "v1/" + operation), body);
-        var page = await Send(host.Http, request, Key(host, id), 2 * 1024 * 1024, cancel, lookup: verification);
+        var page = await Send(host.Http, request, host.Key(id), 2 * 1024 * 1024, cancel, lookup: verification);
         var ids = new HashSet<string>();
         if (page?["items"] is not JsonArray items || items.Count > input.Limit
             || items.Any(item => item is not JsonObject obj
@@ -81,17 +81,17 @@ sealed partial record MetadataSource
     }
 
     // Only opaque identifiers are accepted. Paths and URLs from the service never become request targets.
-    internal async Task<byte[]?> Artwork(PluginHost host, string id, string token, long limit, CancellationToken cancel)
+    internal async Task<byte[]?> Artwork(SourceRegistry host, string id, string token, long limit, CancellationToken cancel)
     {
         if (!Capabilities.Capabilities.Contains("artwork") || token.Length is < 1 or > 128
             || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_'))) return null;
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, "v1/artwork/" + token));
-        if (Key(host, id) is { } key) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        if (host.Key(id) is { } key) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var client = host.Http.CreateClient(Client);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType is not ("image/jpeg" or "image/png" or "image/webp")) return null;
-        return await PluginAdmin.ReadLimited(response, limit, timeout.Token);
+        return await ReadLimited(response, limit, timeout.Token);
     }
 }

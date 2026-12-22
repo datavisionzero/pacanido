@@ -50,16 +50,14 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     };
     Action? onBatch;
     readonly string? previous = Environment.GetEnvironmentVariable("PACANIDO_DATA");
-    readonly string packages = PluginPackages.DataDirectory;
     EndpointServer server = null!;
-    PluginHost host = null!;
-    LoadedPlugin plugin = null!;
+    SourceRegistry host = null!;
+    CatalogSource registration = null!;
     public HttpClient CreateClient(string name) => new(this, false);
 
     protected override void Dispose(bool disposing)
     {
         Environment.SetEnvironmentVariable("PACANIDO_DATA", previous);
-        PluginPackages.DataDirectory = packages;
         base.Dispose(disposing);
     }
 
@@ -265,8 +263,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             using var read = db.Open();
             var path = Path.GetDirectoryName(read.DataSource)!;
             Environment.SetEnvironmentVariable("PACANIDO_DATA", path);
-            PluginPackages.DataDirectory = path;
-            host = new PluginHost(db, NullLoggerFactory.Instance, this);
+            host = new SourceRegistry(db, NullLoggerFactory.Instance, this);
             services.AddSingleton(host);
         });
         using var db = server.Seed();
@@ -275,9 +272,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             INSERT INTO videos(id,library,title,createdAt) VALUES('v','lib','Start','now');
             INSERT INTO feedback(user,subject,favorite) VALUES('admin','v',1)
             """);
-        plugin = host.AddSource(new(new Uri(address), new("1", "Share", "bearer", ["*"], ["hashLookup","artwork"], ["oshash"])),
+        registration = host.AddSource(new(new Uri(address), new("1", "Share", "bearer", ["*"], ["hashLookup","artwork"], ["oshash"])),
             "Share", "server-key", ["lib"]);
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "videos", Video, "v");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "videos", Video, "v");
         return server;
     }
 
@@ -290,7 +287,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         return JsonNode.Parse(text)!.AsObject();
     }
 
-    JsonObject Setup() => new() { ["plugin"]=plugin.Id, ["endpoint"]=address };
+    JsonObject Setup() => new() { ["sourceId"]=registration.Id, ["endpoint"]=address };
     // A body without a source removes the binding.
     static JsonObject Unbind() => new();
     async Task Configure(JsonObject? body = null)
@@ -473,8 +470,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var next = Scanner.Now + 120;
         db.Run("""
             INSERT INTO libraries(id,name) VALUES('other','Other');
-            INSERT INTO metashare(library,plugin,share,member,endpoint,generation,profile,revision,rules,due)
-                SELECT 'other',plugin,share,member,endpoint,'other',profile,revision,rules,$next FROM metashare WHERE library='lib'
+            INSERT INTO metashare(library,sourceId,share,member,endpoint,generation,profile,revision,rules,due)
+                SELECT 'other',sourceId,share,member,endpoint,'other',profile,revision,rules,$next FROM metashare WHERE library='lib'
             """, ("next", next));
         mode = failure;
         await Metashare.RunOnce(host, default);
@@ -491,7 +488,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await using var test = await Start();
         using var db = test.Test.Open();
         db.Run("""INSERT INTO records VALUES('p','lib','people','{"name":"Anna"}',1)""");
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Person, "p");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "people", Person, "p");
         await Configure();
         await Run();
         // Both records leave the share. They stay local and count as work the binding has not finished.
@@ -519,7 +516,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await using var test = await Start();
         using var db = test.Test.Open();
         db.Run("""INSERT INTO records VALUES('p','lib','people','{"name":"Anna"}',1)""");
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Person, "p");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "people", Person, "p");
         await Configure();
         await Run();
         mode = "later_type";
@@ -586,8 +583,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var cover = (string)video["primaryPreviewImageId"]!;
         Assert.Equal(HttpStatusCode.OK, (await server.Send(HttpMethod.Get, "/api/media/libraries/lib/previews/" + cover, EndpointServer.AdminToken)).StatusCode);
         var restarted = new Database(test.Test.Directory);
-        host = new PluginHost(restarted, NullLoggerFactory.Instance, this);
-        host.Load(server.App);
+        host = new SourceRegistry(restarted, NullLoggerFactory.Instance, this);
+        host.Load();
         personRevision++; name = "Jane";
         await Run();
         Assert.Equal(name, (string?)(await Call("/api/media/libraries/lib/records/people/" + person))["name"]);
@@ -638,7 +635,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await Run();
         using var db = test.Test.Open();
         apiKey = "replacement-key";
-        db.Run("UPDATE plugins SET settings=json_set(settings,'$.apiKey',$key) WHERE id=$id", ("key", apiKey), ("id", plugin.Id));
+        db.Run("UPDATE catalogSources SET apiKey=$key WHERE id=$id", ("key", apiKey), ("id", registration.Id));
         mode = "missing";
         await Run();
         Assert.False(comparison!.ContainsKey("readProof"));
@@ -693,8 +690,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             """);
         void Restart()
         {
-            host = new PluginHost(new Database(test.Test.Directory), NullLoggerFactory.Instance, this);
-            host.Load(server.App);
+            host = new SourceRegistry(new Database(test.Test.Directory), NullLoggerFactory.Instance, this);
+            host.Load();
         }
         Restart();
         proofSupport = true;
@@ -835,7 +832,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await Metashare.RunOnce(host, default);
         Assert.Equal(before, requests);
         using var db = server.Test.Open();
-        PluginAdmin.EnableForLibrary(db, plugin, "lib", false);
+        SourceAdmin.EnableForLibrary(db, registration, "lib", false);
         Assert.Equal("source_changed", (string?)(await Call())["error"]);
     }
 
@@ -855,7 +852,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var read = requests;
         await Metashare.RunOnce(host, default);
         Assert.Equal(read, requests);
-        onBatch = () => PluginAdmin.EnableForLibrary(db, plugin, "lib", false);
+        onBatch = () => SourceAdmin.EnableForLibrary(db, registration, "lib", false);
         title = "Start"; revision++;
         await Run("source_changed");
         generation = (string)(await Call())["generation"]!;
@@ -887,9 +884,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         // A source that ranks above the share in this library holds the video. Its people still follow the share.
         db.Run("""
             UPDATE records SET data='{"name":"Local"}',revision=revision+1 WHERE kind='people';
-            INSERT INTO providers(id,name,token) VALUES('first','Plugin: First','first-token');
-            INSERT INTO plugins(id,provider,name) VALUES('org.example.first','first','First');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','org.example.first',0);
+            INSERT INTO providers(id,name,token) VALUES('first','Source: First','first-token');
+            INSERT INTO catalogSources(id,provider,name) VALUES('org.example.first','first','First');
+            INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','org.example.first',0);
             UPDATE videos SET owner='first'
             """);
         title="Outranked"; revision++; personRevision++;
@@ -900,7 +897,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Contains("Anna", (string)person["data"]!);
         Assert.Equal("current", (string?)(await Detail("people", (string)person["id"]!))["state"]);
         // Once the order changes, the next pass writes the published record.
-        db.Run("UPDATE libraryPlugins SET priority=5 WHERE plugin='org.example.first'");
+        db.Run("UPDATE librarySources SET priority=5 WHERE sourceId='org.example.first'");
         await Run();
         Assert.Equal("Outranked", (string?)(await Playback())["title"]);
         Assert.Equal("current", (string?)(await Detail())["state"]);
@@ -911,28 +908,28 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     {
         await using var test = await Start();
         using var db = test.Test.Open();
-        string Mode(string id) => (string)db.Rows("SELECT matchMode FROM libraryPlugins WHERE library='lib' AND plugin=$id", ("id", id)).Single()["matchMode"]!;
-        long Writable(LoadedPlugin source) => (long)db.Rows("SELECT writable FROM providerAccess WHERE library='lib' AND provider=$p", ("p", source.ProviderId)).Single()["writable"]!;
-        PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "off");
+        string Mode(string id) => (string)db.Rows("SELECT matchMode FROM librarySources WHERE library='lib' AND sourceId=$id", ("id", id)).Single()["matchMode"]!;
+        long Writable(CatalogSource source) => (long)db.Rows("SELECT writable FROM providerAccess WHERE library='lib' AND provider=$p", ("p", source.ProviderId)).Single()["writable"]!;
+        SourceAdmin.EnableForLibrary(db, registration, "lib", true, "off");
         // Binding turns lookups on, and the review says so before anything changes.
         var review = (await Call(Root + "/preview", Setup()))["review"]!;
         Assert.Equal((true, true, false, "remote"), ((bool)review["bound"]!, (bool)review["enablesMatching"]!, (bool)review["stopsMatching"]!, (string?)review["matchMode"]));
         Assert.False((bool)review["observations"]!["enabled"]!);
         Assert.Null(review["indexIntervalMinutes"]);
-        Assert.Equal("off", Mode(plugin.Id));
+        Assert.Equal("off", Mode(registration.Id));
         await Configure();
-        Assert.Equal(("remote", 1L), (Mode(plugin.Id), Writable(plugin)));
+        Assert.Equal(("remote", 1L), (Mode(registration.Id), Writable(registration)));
 
         // A second connection to the same share takes the binding over. The first one keeps its grant and stops matching.
         var other = host.AddSource(new(new Uri(Endpoint), new("1", "Share", "bearer", ["*"], ["hashLookup", "artwork"], ["oshash"])),
             "Second", "server-key", ["lib"], "off");
-        var body = new JsonObject { ["plugin"] = other.Id, ["endpoint"] = Endpoint };
+        var body = new JsonObject { ["sourceId"] = other.Id, ["endpoint"] = Endpoint };
         review = (await Call(Root + "/preview", body))["review"]!;
-        Assert.Equal((true, true, plugin.Id), ((bool)review["stopsMatching"]!, (bool)review["enablesMatching"]!, (string?)review["previousPlugin"]));
-        Assert.Equal("remote", Mode(plugin.Id));
+        Assert.Equal((true, true, registration.Id), ((bool)review["stopsMatching"]!, (bool)review["enablesMatching"]!, (string?)review["previousSourceId"]));
+        Assert.Equal("remote", Mode(registration.Id));
         await Configure(body);
-        Assert.Equal(other.Id, (string?)(await Call())["plugin"]);
-        Assert.Equal(("off", 0L, "remote", 1L), (Mode(plugin.Id), Writable(plugin), Mode(other.Id), Writable(other)));
+        Assert.Equal(other.Id, (string?)(await Call())["sourceId"]);
+        Assert.Equal(("off", 0L, "remote", 1L), (Mode(registration.Id), Writable(registration), Mode(other.Id), Writable(other)));
 
         // Removing the binding stops the lookups of the source that held it and leaves the other one alone.
         review = (await Call(Root + "/preview", Unbind()))["review"]!;
@@ -940,9 +937,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await Configure(Unbind());
         var status = await Call();
         Assert.False((bool)status["bound"]!);
-        Assert.Null(status["plugin"]);
-        Assert.Equal(("off", "off", 0L), (Mode(plugin.Id), Mode(other.Id), Writable(other)));
-        Assert.Equal(2, db.Rows("SELECT 1 FROM libraryPlugins WHERE library='lib'").Count);
+        Assert.Null(status["sourceId"]);
+        Assert.Equal(("off", "off", 0L), (Mode(registration.Id), Mode(other.Id), Writable(other)));
+        Assert.Equal(2, db.Rows("SELECT 1 FROM librarySources WHERE library='lib'").Count);
         var count = requests;
         await Run();
         Assert.Equal(count, requests);
@@ -1174,18 +1171,18 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     static string IndexedId(int i) => $"exvideo{i + 1000:D9}";
     static string IndexedHash(int i) => $"a{i:x15}";
 
-    async Task<LoadedPlugin> BoundIndex(int count)
+    async Task<CatalogSource> BoundIndex(int count)
     {
         proofSupport = true;
         var source = host.AddSource(new(new Uri(Endpoint),
             new("1", "Share", "bearer", ["*"], ["hashLookup", "sync", "videoFetch"], ["oshash"], SyncCollections: ["hashIndex"])),
             "Index", "server-key", ["lib"], "off");
-        await Configure(new() { ["plugin"] = source.Id, ["endpoint"] = Endpoint });
+        await Configure(new() { ["sourceId"] = source.Id, ["endpoint"] = Endpoint });
         using var db = server.Test.Open();
         db.Run("""
             INSERT INTO folders(id,library,path,reachable) VALUES('d','lib','/media',1);
-            UPDATE sourceSync SET completedAt=1,state='idle' WHERE plugin=$plugin
-            """, ("plugin", source.Id));
+            UPDATE sourceSync SET completedAt=1,state='idle' WHERE sourceId=$sourceId
+            """, ("sourceId", source.Id));
         for (var i = 1; i <= count; i++)
         {
             var id = IndexedId(i);
@@ -1196,10 +1193,10 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             db.Run("""
                 INSERT INTO files(id,folder,rel,size,modified,observed,oshash,analysisError)
                 VALUES($id,'d',$id||'.mp4',150000,1,$i,$hash,'fixture');
-                INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) SELECT $i,id,0,$id,1 FROM sourceSync WHERE plugin=$plugin;
+                INSERT INTO sourceRecords(id,job,pending,remoteId,bytes) SELECT $i,id,0,$id,1 FROM sourceSync WHERE sourceId=$sourceId;
                 INSERT INTO sourceHashes VALUES($i,'exver00001','oshash',$hash);
                 INSERT INTO sourcePayloads(record,payload) VALUES($i,$payload)
-                """, ("plugin", source.Id), ("i", i), ("id", id), ("hash", hash), ("payload", payload));
+                """, ("sourceId", source.Id), ("i", i), ("id", id), ("hash", hash), ("payload", payload));
         }
         return source;
     }
@@ -1210,13 +1207,13 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         await using var test = await Start();
         var indexed = await BoundIndex(51);
         using var db = test.Test.Open();
-        var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
+        var runner = new MatchingWorker(host, NullLogger<MatchingWorker>.Instance);
         Assert.True(await runner.MatchFiles(indexed, default));
         Assert.Equal((1, 50), (batches, largest));
         Assert.True(await runner.MatchFiles(indexed, default));
         Assert.False(await runner.MatchFiles(indexed, default));
         Assert.Equal(2, batches);
-        Assert.Equal(51, db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied' AND confidence='probable'").Count);
+        Assert.Equal(51, db.Rows("SELECT 1 FROM sourceMatches WHERE state='applied' AND confidence='probable'").Count);
         Assert.Equal(51, db.Rows("SELECT 1 FROM files WHERE label='Festival'").Count);
         Assert.Equal(51, db.Rows("""
             SELECT 1 FROM shareRecords WHERE state='incoming' AND readProof IS NOT NULL AND proofScope IS NOT NULL
@@ -1247,11 +1244,11 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         db.Run("""
             INSERT INTO files(id,folder,rel,size,modified,observed,oshash,analysisError) VALUES('miss','d','miss.mp4',150000,1,1,$hash,'fixture')
             """, ("hash", IndexedHash(102)));
-        Assert.True(await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(indexed, default));
+        Assert.True(await new MatchingWorker(host, NullLogger<MatchingWorker>.Instance).MatchFiles(indexed, default));
         Assert.Equal((1, 4), (batches, largest));
-        Assert.Equal(3, db.Rows("SELECT 1 FROM pluginMatches WHERE state='failed' AND error LIKE '%Refresh the hash index%'").Count);
-        Assert.Equal("miss", db.Rows("SELECT file FROM pluginMatches WHERE state='none'").Single()["file"]);
-        Assert.Equal(IndexedId(4), db.Rows("SELECT file FROM pluginMatches WHERE state='applied'").Single()["file"]);
+        Assert.Equal(3, db.Rows("SELECT 1 FROM sourceMatches WHERE state='failed' AND error LIKE '%Refresh the hash index%'").Count);
+        Assert.Equal("miss", db.Rows("SELECT file FROM sourceMatches WHERE state='none'").Single()["file"]);
+        Assert.Equal(IndexedId(4), db.Rows("SELECT file FROM sourceMatches WHERE state='applied'").Single()["file"]);
         Assert.Equal(IndexedId(4), db.Rows("SELECT remote FROM shareRecords").Single()["remote"]);
     }
 
@@ -1267,10 +1264,10 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             """, ("hash", IndexedHash(1)));
         indexedVersions[IndexedId(2)].Add(indexedVersions[IndexedId(2)][0]!.DeepClone());
         indexedVersions[IndexedId(3)][0] = "invalid";
-        Assert.True(await new PluginRunner(host, NullLogger<PluginRunner>.Instance).MatchFiles(indexed, default));
+        Assert.True(await new MatchingWorker(host, NullLogger<MatchingWorker>.Instance).MatchFiles(indexed, default));
         Assert.Equal((1, 3), (batches, largest));
-        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='failed'").Count);
-        Assert.Equal(2, db.Rows("SELECT 1 FROM pluginMatches WHERE state='applied'").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM sourceMatches WHERE state='failed'").Count);
+        Assert.Equal(2, db.Rows("SELECT 1 FROM sourceMatches WHERE state='applied'").Count);
         Assert.Equal(IndexedId(1), db.Rows("SELECT remote FROM shareRecords").Single()["remote"]);
     }
 
@@ -1281,10 +1278,10 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         var indexed = await BoundIndex(2);
         using var db = test.Test.Open();
         onBatch = () => SourceMatching.Reset(db, "lib", indexed.Id);
-        var runner = new PluginRunner(host, NullLogger<PluginRunner>.Instance);
+        var runner = new MatchingWorker(host, NullLogger<MatchingWorker>.Instance);
         Assert.True(await runner.MatchFiles(indexed, default));
         Assert.Equal(1, batches);
-        Assert.Empty(db.Rows("SELECT 1 FROM pluginMatches"));
+        Assert.Empty(db.Rows("SELECT 1 FROM sourceMatches"));
         Assert.Empty(db.Rows("SELECT 1 FROM shareRecords"));
         onBatch = null;
         Assert.True(await runner.MatchFiles(indexed, default));
@@ -1298,16 +1295,16 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
     {
         await using var test = await Start();
         using var db = test.Test.Open();
-        string Mode(string id) => (string)db.Rows("SELECT matchMode FROM libraryPlugins WHERE library='lib' AND plugin=$id", ("id", id)).Single()["matchMode"]!;
-        LoadedPlugin Source(string name, params string[] capabilities) => host.AddSource(new(new Uri(Endpoint),
+        string Mode(string id) => (string)db.Rows("SELECT matchMode FROM librarySources WHERE library='lib' AND sourceId=$id", ("id", id)).Single()["matchMode"]!;
+        CatalogSource Source(string name, params string[] capabilities) => host.AddSource(new(new Uri(Endpoint),
             new("1", "Share", "bearer", ["*"], capabilities, ["oshash"], SyncCollections: ["hashIndex"])), name, "server-key", ["lib"], "off");
-        JsonObject Bind(LoadedPlugin source) => new() { ["plugin"] = source.Id, ["endpoint"] = Endpoint };
-        async Task<JsonNode> Review(LoadedPlugin source) => (await Call(Root + "/preview", Bind(source)))["review"]!;
+        JsonObject Bind(CatalogSource source) => new() { ["sourceId"] = source.Id, ["endpoint"] = Endpoint };
+        async Task<JsonNode> Review(CatalogSource source) => (await Call(Root + "/preview", Bind(source)))["review"]!;
 
         // A share that only answers lookups is asked file by file, and nothing is synchronized.
-        PluginAdmin.EnableForLibrary(db, plugin, "lib", true, "off");
+        SourceAdmin.EnableForLibrary(db, registration, "lib", true, "off");
         await Configure();
-        Assert.Equal("remote", Mode(plugin.Id));
+        Assert.Equal("remote", Mode(registration.Id));
         Assert.Empty(db.Rows("SELECT 1 FROM sourceSync"));
         // An index whose videos cannot be read one by one is no way to match either.
         Assert.Equal("remote", (string?)(await Review(Source("Partial", "hashLookup", "sync")))["matchMode"]);
@@ -1322,16 +1319,16 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Empty(db.Rows("SELECT 1 FROM sourceSync"));
         var before = Scanner.Now;
         await Configure(Bind(indexed));
-        Assert.Equal(("index", "off"), (Mode(indexed.Id), Mode(plugin.Id)));
+        Assert.Equal(("index", "off"), (Mode(indexed.Id), Mode(registration.Id)));
         var job = db.Rows("SELECT * FROM sourceSync").Single();
         Assert.Equal((indexed.Id, "lib", "hashIndex", 15L, 0L, "syncing"),
-            ((string)job["plugin"]!, (string)job["library"]!, (string)job["collection"]!, (long)job["intervalMinutes"]!, (long)job["images"]!, (string)job["state"]!));
+            ((string)job["sourceId"]!, (string)job["library"]!, (string)job["collection"]!, (long)job["intervalMinutes"]!, (long)job["images"]!, (string)job["state"]!));
         Assert.InRange((long)job["due"]!, before, Scanner.Now);
 
         // A pre-existing remote grant must not override index matching on a new binding.
         await Configure(Unbind());
         Assert.Null(db.Rows("SELECT due FROM sourceSync").Single()["due"]);
-        PluginAdmin.EnableForLibrary(db, indexed, "lib", true, "remote");
+        SourceAdmin.EnableForLibrary(db, indexed, "lib", true, "remote");
         await Configure(Bind(indexed));
         Assert.Equal("index", Mode(indexed.Id));
         Assert.NotNull(db.Rows("SELECT due FROM sourceSync").Single()["due"]);
@@ -1361,8 +1358,8 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             INSERT INTO associations VALUES('first','anna','Director',0),('second','anne','Actor',0),('second','anne','Director',1);
             INSERT INTO feedback(user,subject,favorite,favoriteAt,rating,ratingAt) VALUES('admin','anna',1,5,NULL,NULL),('admin','anne',NULL,NULL,4,6);
             """);
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Person, "anna");
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "people", Twin, "anne");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "people", Person, "anna");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "people", Twin, "anne");
         await Configure();
         await Run();
         Assert.Equal(("current", "current"), ((string?)(await Detail("people", "anna"))["state"], (string?)(await Detail("people", "anne"))["state"]));
@@ -1403,7 +1400,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             INSERT INTO entries(id,playlist,video,position) VALUES('e1','list','v',0);
             INSERT INTO feedback(user,subject,rating,ratingAt) VALUES('admin','w',3,7);
             """);
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "videos", Survivor, "w");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "videos", Survivor, "w");
         await Configure();
         await Run();
         (string?, string?) Files() => ((string?)db.Rows("SELECT video FROM files WHERE id='f1'").Single()["video"], (string?)db.Rows("SELECT video FROM files WHERE id='f2'").Single()["video"]);
@@ -1422,9 +1419,9 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
 
         // The share merged the first video into the second, which a source of a higher rank holds here.
         db.Run("""
-            INSERT INTO providers(id,name,token) VALUES('first','Plugin: First','first-token');
-            INSERT INTO plugins(id,provider,name) VALUES('org.example.first','first','First');
-            INSERT INTO libraryPlugins(library,plugin,priority) VALUES('lib','org.example.first',0);
+            INSERT INTO providers(id,name,token) VALUES('first','Source: First','first-token');
+            INSERT INTO catalogSources(id,provider,name) VALUES('org.example.first','first','First');
+            INSERT INTO librarySources(library,sourceId,priority) VALUES('lib','org.example.first',0);
             UPDATE videos SET owner='first' WHERE id='w'
             """);
         mode = "merge";
@@ -1435,7 +1432,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Empty(db.Rows("SELECT 1 FROM shareRedirects"));
 
         // Once the share holds both, they become one video with the files and the viewer data of both.
-        db.Run("UPDATE libraryPlugins SET priority=5 WHERE plugin='org.example.first'");
+        db.Run("UPDATE librarySources SET priority=5 WHERE sourceId='org.example.first'");
         await Run();
         Assert.Equal("w", db.Rows("SELECT id FROM videos").Single()["id"]);
         Assert.Equal(("w", "w"), Files());
@@ -1548,7 +1545,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
                 var remote = "exvideo1" + i.ToString("00000000");
                 extras.Add(remote);
                 db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES($id,'lib','Start','now')", ("id", "x" + i));
-                SourceLinks.Insert(db, "lib", plugin.Id, "Share", "videos", remote, "x" + i);
+                SourceLinks.Insert(db, "lib", registration.Id, "Share", "videos", remote, "x" + i);
             }
             tx.Commit();
         }
@@ -1591,7 +1588,7 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
         Assert.Equal(first, Cursor());
         extras.Add("exvideo200000000");
         db.Run("INSERT INTO videos(id,library,title,createdAt) VALUES('late','lib','Start','now')");
-        SourceLinks.Insert(db, "lib", plugin.Id, "Share", "videos", "exvideo200000000", "late");
+        SourceLinks.Insert(db, "lib", registration.Id, "Share", "videos", "exvideo200000000", "late");
         mode = "quota";
         await Run("rate_limited");
         // The position in the pass and the link that waits are kept, and the refused request counts.
@@ -1614,10 +1611,10 @@ public class MetashareTests : HttpMessageHandler, IHttpClientFactory
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<19878)
             INSERT INTO records(id,library,kind,data,revision) SELECT 'tag'||i,'lib','tags',json_object('name','Tag '||i),1 FROM n;
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<19878)
-            INSERT INTO sourceLinks(library,plugin,kind,remoteId,sourceName,record) SELECT 'lib',$plugin,'tags',printf('extag1%010d',i),'Share','tag'||i FROM n;
+            INSERT INTO sourceLinks(library,sourceId,kind,remoteId,sourceName,record) SELECT 'lib',$sourceId,'tags',printf('extag1%010d',i),'Share','tag'||i FROM n;
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<19878)
-            INSERT INTO shareRecords(library,plugin,kind,target,remote,state) SELECT 'lib',$plugin,'tags','tag'||i,printf('extag1%010d',i),'current' FROM n;
-            """, ("plugin", plugin.Id));
+            INSERT INTO shareRecords(library,sourceId,kind,target,remote,state) SELECT 'lib',$sourceId,'tags','tag'||i,printf('extag1%010d',i),'current' FROM n;
+            """, ("sourceId", registration.Id));
         before = Scanner.Now;
         await Page();
         Assert.Equal("", Cursor());

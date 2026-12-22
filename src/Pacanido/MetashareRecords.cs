@@ -4,10 +4,10 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 
 static partial class Metashare
 {
-    internal static string? LinkContext(SqliteConnection db, string library, string plugin)
+    internal static string? LinkContext(SqliteConnection db, string library, string sourceId)
     {
         var b = Binding(db, library);
-        if (b == null || (string)b["plugin"]! != plugin) return null;
+        if (b == null || (string)b["sourceId"]! != sourceId) return null;
         // A paused binding accepts no new links. A share that is only unreachable keeps them coming.
         if (b["due"] == null) throw Changed();
         return (string)b["generation"]!;
@@ -52,15 +52,15 @@ static partial class Metashare
                 UPDATE shareRecords SET lastSuccessfulAt=$now,
                     readProof=CASE WHEN $fetched THEN $proof ELSE readProof END,
                     proofScope=CASE WHEN $fetched THEN $scope ELSE proofScope END
-                WHERE library=$lib AND plugin=$plugin AND kind=$kind AND target=$target AND remote=$remote
+                WHERE library=$lib AND sourceId=$sourceId AND kind=$kind AND target=$target AND remote=$remote
                 """, [.. link.Args, ("now", Scanner.Now), ("fetched", fetched), ("proof", proof), ("scope", proof == null ? null : scope)]);
         }
     }
 
-    sealed record Link(string Library, string Plugin, string Kind, string Target, string Remote)
+    sealed record Link(string Library, string SourceId, string Kind, string Target, string Remote)
     {
-        internal (string, object?)[] Args => [("lib", Library), ("plugin", Plugin), ("kind", Kind), ("target", Target), ("remote", Remote)];
-        const string Key = "library=$lib AND plugin=$plugin AND kind=$kind AND target=$target";
+        internal (string, object?)[] Args => [("lib", Library), ("sourceId", SourceId), ("kind", Kind), ("target", Target), ("remote", Remote)];
+        const string Key = "library=$lib AND sourceId=$sourceId AND kind=$kind AND target=$target";
         internal Row? Stored(SqliteConnection db) =>
             db.Rows("SELECT * FROM shareRecords WHERE " + Key, Args).FirstOrDefault();
 
@@ -69,9 +69,9 @@ static partial class Metashare
         internal void Save(SqliteConnection db, string state, JsonObject? published, long? appliedRevision = null)
         {
             db.Run("""
-                INSERT INTO shareRecords(library,plugin,kind,target,remote,appliedRevision,published,state)
-                VALUES($lib,$plugin,$kind,$target,$remote,$revision,$published,$state)
-                ON CONFLICT(library,plugin,kind,target) DO UPDATE SET
+                INSERT INTO shareRecords(library,sourceId,kind,target,remote,appliedRevision,published,state)
+                VALUES($lib,$sourceId,$kind,$target,$remote,$revision,$published,$state)
+                ON CONFLICT(library,sourceId,kind,target) DO UPDATE SET
                     remote=$remote,appliedRevision=CASE WHEN $published IS NULL THEN appliedRevision ELSE $revision END,
                     published=coalesce($published,published),state=$state,version=version+1
                 WHERE remote<>$remote OR state<>$state OR ($published IS NOT NULL AND (published IS NOT $published OR appliedRevision IS NOT $revision))
@@ -102,8 +102,8 @@ static partial class Metashare
     internal static Row? Share(SqliteConnection db, string library, string kind, string target) =>
         db.Rows("""
             SELECT l.remoteId,coalesce(s.state,'incoming') AS state,s.lastSuccessfulAt AS checkedAt
-            FROM metashare m JOIN sourceLinks l ON l.library=m.library AND l.plugin=m.plugin
-            LEFT JOIN shareRecords s ON s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.record,l.video)
+            FROM metashare m JOIN sourceLinks l ON l.library=m.library AND l.sourceId=m.sourceId
+            LEFT JOIN shareRecords s ON s.library=l.library AND s.sourceId=l.sourceId AND s.kind=l.kind AND s.target=coalesce(l.record,l.video)
             WHERE m.library=$lib AND l.kind=$kind AND coalesce(l.record,l.video)=$target ORDER BY l.rowid LIMIT 1
             """, ("lib", library), ("kind", kind), ("target", target)).FirstOrDefault();
 }

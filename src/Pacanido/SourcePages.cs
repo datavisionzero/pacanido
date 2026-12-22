@@ -99,13 +99,13 @@ sealed partial record MetadataSource
         return new(records, next, checkpoint);
     }
 
-    internal async Task<SyncPage> ReadPage(PluginHost host, string plugin, string collection, string profile,
+    internal async Task<SyncPage> ReadPage(SourceRegistry host, string sourceId, string collection, string profile,
         string? cursor, bool snapshot, bool images, Func<bool> current, CancellationToken cancel)
     {
         var limit = images ? 8 : 100;
         var body = new JsonObject { ["collection"] = collection, ["limit"] = limit };
         if (cursor != null) body["cursor"] = cursor;
-        var key = Key(host, plugin);
+        var key = host.Key(sourceId);
         if (Capabilities.Authentication == "bearer") CheckKey(key);
         using var request = Post(new Uri(Endpoint, "v1/sync"), body);
         var json = await Send(host.Http, request, key, 8 * 1024 * 1024, cancel, sync: true);
@@ -123,7 +123,7 @@ sealed partial record MetadataSource
                 if (record.Token == null || !current()) continue;
                 try
                 {
-                    var bytes = await Artwork(host, plugin, record.Token, 4 * 1024 * 1024, cancel);
+                    var bytes = await Artwork(host, sourceId, record.Token, 4 * 1024 * 1024, cancel);
                     if (bytes == null || global::Artwork.ImageFormat(bytes) is not { } format
                         || format != "jpeg" && global::Artwork.IsAnimated(bytes, format)) continue;
                     record.Image = bytes;

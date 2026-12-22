@@ -87,10 +87,6 @@ def sha256(path):
 
 def verify_files(folder):
     expected = {*ARCHIVES.values(), "pacanido-developer-kit.tar.gz", "openapi-v1.json"}
-    for pattern in ("org.pacanido.hash-lookup-*.zip", "Pacanido.Plugins.Abstractions.*.nupkg"):
-        files = list(folder.glob(pattern))
-        require(len(files) == 1, f"Expected exactly one {pattern}")
-        expected.add(files[0].name)
     manifests = {"SHA256SUMS", "SHA256SUMS.arm64"}
     require({p.name for p in folder.iterdir()} == expected | manifests, "Unexpected release file set.")
     digests = {name: sha256(folder / name) for name in expected | manifests}

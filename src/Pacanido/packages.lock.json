@@ -70,9 +70,6 @@
         "dependencies": {
           "SQLitePCLRaw.core": "3.0.5"
         }
-      },
-      "pacanido.plugins.abstractions": {
-        "type": "Project"
       }
     }
   }

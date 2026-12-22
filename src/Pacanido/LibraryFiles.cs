@@ -181,7 +181,7 @@ static class LibraryFiles
             var markers = "CASE WHEN v.id IS NULL THEN NULL ELSE " + FileNames.Generated + " END AS generated," + Sync.FileConfidence("f") + " AS matchConfidence,";
             var items = db.Rows("""
                 SELECT f.id,f.rel AS relativePath,f.folder AS folderId,d.path AS folderPath,f.video AS videoId,v.title AS videoTitle,
-                  (SELECT coalesce(pl.name,pr.name) FROM providers pr LEFT JOIN plugins pl ON pl.provider=pr.id WHERE pr.id=v.owner) AS videoOwner,
+                  (SELECT coalesce(pl.name,pr.name) FROM providers pr LEFT JOIN catalogSources pl ON pl.provider=pr.id WHERE pr.id=v.owner) AS videoOwner,
                   f.size AS sizeBytes,f.oshash,f.sha256,f.missing,
                 """ + markers + Available + " AS available," + """
                   CASE WHEN f.analysisError IS NOT NULL THEN 'error' WHEN f.analysis IS NULL THEN 'pending' ELSE 'ready' END AS analysisStatus,

@@ -37,7 +37,7 @@ def wait_for(get, predicate, description, timeout=180):
 token = api("/api/login", "POST", {"username": "operator", "password": password})["token"]
 library = api("/admin/libraries", "POST", {"name": "Field recordings", "folders": ["/media"]})["id"]
 root = "/admin/libraries/" + library
-# Without a source the file name plugin gives every file a placeholder video.
+# Without a source the file name source gives every file a placeholder video.
 files = wait_for(lambda: api(root + "/files?limit=100"),
                  lambda result: result["total"] == 52 and result["summary"]["hashed"] == 52 and all(item["videoId"] for item in result["items"]),
                  "The sample library did not finish analysis, hashing and matching")

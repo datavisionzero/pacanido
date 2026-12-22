@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using System.Text.Json.Nodes;
 using Row = System.Collections.Generic.Dictionary<string, object?>;
 
-sealed class MetashareWorker(PluginHost host, ILogger<MetashareWorker> logger) : BackgroundService
+sealed class MetashareWorker(SourceRegistry host, ILogger<MetashareWorker> logger) : BackgroundService
 {
     static int wake;
     /// <summary>Starts the next pass now, for example after a match linked a new video.</summary>
@@ -10,7 +10,6 @@ sealed class MetashareWorker(PluginHost host, ILogger<MetashareWorker> logger) :
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        if (host.SafeMode) return;
         while (!stop.IsCancellationRequested)
         {
             var busy = false;
@@ -27,13 +26,13 @@ static partial class Metashare
     // The worker still has to adopt the graph and artwork before it becomes current.
     const string Fresh = """
         NOT EXISTS(SELECT 1 FROM shareRecords s
-            WHERE s.library=l.library AND s.plugin=l.plugin AND s.kind=l.kind AND s.target=coalesce(l.video,l.record) AND s.state<>'incoming')
+            WHERE s.library=l.library AND s.sourceId=l.sourceId AND s.kind=l.kind AND s.target=coalesce(l.video,l.record) AND s.state<>'incoming')
         """;
     const string Ready = "(m.due<=$now OR (m.due IS NOT NULL AND m.error IS NULL AND EXISTS(SELECT 1 FROM sourceLinks l " +
-        "WHERE l.library=m.library AND l.plugin=m.plugin AND " + Fresh + ")))";
+        "WHERE l.library=m.library AND l.sourceId=m.sourceId AND " + Fresh + ")))";
 
     /// <summary>Runs one page for every binding with work. Returns whether fresh links remain.</summary>
-    internal static async Task<bool> RunOnce(PluginHost host, CancellationToken stop)
+    internal static async Task<bool> RunOnce(SourceRegistry host, CancellationToken stop)
     {
         using var db = host.Store.Open();
         MetadataSource.StoreRequests(db);
@@ -69,7 +68,7 @@ static partial class Metashare
         return busy;
     }
 
-    static async Task<JsonObject[]> Batch(PluginHost host, Grant grant, string[] ids, CancellationToken cancel, object? compare = null, Reads? reads = null)
+    static async Task<JsonObject[]> Batch(SourceRegistry host, Grant grant, string[] ids, CancellationToken cancel, object? compare = null, Reads? reads = null)
     {
         if (ids.Length == 0) return [];
         var result = await grant.Source.ShareRead(host.Http, grant.Key, compare == null ? "batch" : "changes", compare ?? ids, cancel, reads?.PreferProof == true);
@@ -118,7 +117,7 @@ static partial class Metashare
     // so a library of any size costs one comparison request per page while nothing changes.
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Discovery Live, Grant Grant, long At)> discovered = new();
 
-    static async Task<Discovery> Discovered(PluginHost host, Grant grant, Row b, bool start, CancellationToken cancel)
+    static async Task<Discovery> Discovered(SourceRegistry host, Grant grant, Row b, bool start, CancellationToken cancel)
     {
         var key = (string)b["generation"]!;
         if (!start && discovered.TryGetValue(key, out var known) && known.Grant == grant && known.At > Scanner.Now - 3600) return known.Live;
@@ -136,23 +135,23 @@ static partial class Metashare
     // without changes within this many requests, and never drops below a quarter of an hour.
     const int DailyPassRequests = 2400;
 
-    static async Task<bool> Refresh(PluginHost host, SqliteConnection db, Row b, CancellationToken cancel)
+    static async Task<bool> Refresh(SourceRegistry host, SqliteConnection db, Row b, CancellationToken cancel)
     {
         var library = (string)b["library"]!;
-        var plugin = (string)b["plugin"]!;
+        var sourceId = (string)b["sourceId"]!;
         var endpoint = (string)b["endpoint"]!;
         if (b["due"] == null) throw Changed();
-        var grant = Connection(db, host, library, plugin, endpoint);
+        var grant = Connection(db, host, library, sourceId, endpoint);
         void Guard()
         {
             cancel.ThrowIfCancellationRequested();
             if (!Equals(Binding(db, library)?["generation"], b["generation"]) ||
-                grant != Connection(db, host, library, plugin, endpoint)) throw Stale();
+                grant != Connection(db, host, library, sourceId, endpoint)) throw Stale();
         }
         Guard();
         var fresh = db.Rows("SELECT l.kind,l.remoteId,coalesce(l.video,l.record) AS target FROM sourceLinks l " +
-            "WHERE l.library=$lib AND l.plugin=$plugin AND " + Fresh + " ORDER BY l.kind||'/'||l.remoteId LIMIT " + (PageSize + 1),
-            ("lib", library), ("plugin", plugin));
+            "WHERE l.library=$lib AND l.sourceId=$sourceId AND " + Fresh + " ORDER BY l.kind||'/'||l.remoteId LIMIT " + (PageSize + 1),
+            ("lib", library), ("sourceId", sourceId));
         var first = fresh.Count > 0;
         var live = await Discovered(host, grant, b, !first && (string)b["cursor"]! == "", cancel);
         Guard();
@@ -177,10 +176,10 @@ static partial class Metashare
         }
         var page = (first ? fresh : db.Rows("""
             SELECT kind,remoteId,coalesce(video,record) AS target FROM sourceLinks
-            WHERE library=$lib AND plugin=$plugin AND kind||'/'||remoteId>$cursor
+            WHERE library=$lib AND sourceId=$sourceId AND kind||'/'||remoteId>$cursor
             ORDER BY kind||'/'||remoteId LIMIT
-            """ + " " + (PageSize + 1), ("lib", library), ("plugin", plugin), ("cursor", b["cursor"]))).Select(r =>
-                new Link(library, plugin, (string)r["kind"]!, (string)r["target"]!, (string)r["remoteId"]!)).ToList();
+            """ + " " + (PageSize + 1), ("lib", library), ("sourceId", sourceId), ("cursor", b["cursor"]))).Select(r =>
+                new Link(library, sourceId, (string)r["kind"]!, (string)r["target"]!, (string)r["remoteId"]!)).ToList();
         var links = page.Take(PageSize).ToArray();
         var observed = links.ToDictionary(l => l, l => l.Stored(db));
         var snapshots = new Dictionary<Link, JsonObject>();
@@ -264,7 +263,7 @@ static partial class Metashare
             bool adopt = valid && (!unchanged || logoChanged || !SameSnapshot(Parse(prior?["published"]), published!));
             bool failed = false;
             // The share merged this record into one the library already has. No graph is needed.
-            var survivor = valid && status == "merged" ? SourceLinks.Binding(db, library, plugin, link.Kind, Text(published!["currentId"])!) : null;
+            var survivor = valid && status == "merged" ? SourceLinks.Binding(db, library, sourceId, link.Kind, Text(published!["currentId"])!) : null;
             // Token-only version and confidence changes have no local file counterpart.
             // Keep stable asset IDs when the playback document did not change and the
             // local record still is the adopted one.
@@ -280,15 +279,15 @@ static partial class Metashare
             Guard();
             Check();
             if (!Equals(prior?["version"], link.Stored(db)?["version"]) ||
-                SourceLinks.Binding(db, library, plugin, link.Kind, link.Remote) != link.Target)
+                SourceLinks.Binding(db, library, sourceId, link.Kind, link.Remote) != link.Target)
                 continue;
-            if (db.Rows("SELECT 1 FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind=$kind AND coalesce(record,video)=$target AND remoteId<>$remote", link.Args).Count != 0)
+            if (db.Rows("SELECT 1 FROM sourceLinks WHERE library=$lib AND sourceId=$sourceId AND kind=$kind AND coalesce(record,video)=$target AND remoteId<>$remote", link.Args).Count != 0)
                 valid = false;
-            var kept = valid && status == "merged" ? SourceLinks.Binding(db, library, plugin, link.Kind, Text(published!["currentId"])!) : null;
+            var kept = valid && status == "merged" ? SourceLinks.Binding(db, library, sourceId, link.Kind, Text(published!["currentId"])!) : null;
             if (kept != survivor) continue;
             // Two videos become one only when this source holds both.
             if (kept != null && kept != link.Target && link.Kind == "videos" &&
-                (PluginMatching.Refusal(db, grant.Plugin, library, link.Target) ?? PluginMatching.Refusal(db, grant.Plugin, library, kept)) != null)
+                (MatchImport.Refusal(db, grant.Registration, library, link.Target) ?? MatchImport.Refusal(db, grant.Registration, library, kept)) != null)
                 valid = false;
             // A record that changed while its graph was read is reconsidered on the next pass.
             if (link.Revision(db) != before) continue;
@@ -299,9 +298,9 @@ static partial class Metashare
                 // The share merged two records the library holds. The local ones merge the same way,
                 // with the viewer data of both. The survivor takes its published record at its own turn.
                 db.Run("""
-                    INSERT OR REPLACE INTO shareRedirects VALUES($lib,$plugin,$kind,$kept,$remote,$next,$at);
-                    DELETE FROM sourceLinks WHERE library=$lib AND plugin=$plugin AND kind=$kind AND remoteId=$remote;
-                    DELETE FROM shareRecords WHERE library=$lib AND plugin=$plugin AND kind=$kind AND target=$target
+                    INSERT OR REPLACE INTO shareRedirects VALUES($lib,$sourceId,$kind,$kept,$remote,$next,$at);
+                    DELETE FROM sourceLinks WHERE library=$lib AND sourceId=$sourceId AND kind=$kind AND remoteId=$remote;
+                    DELETE FROM shareRecords WHERE library=$lib AND sourceId=$sourceId AND kind=$kind AND target=$target
                     """, [.. link.Args, ("kept", kept), ("next", Text(published!["currentId"])), ("at", Scanner.Now)]);
                 if (link.Kind == "videos") VideoLifecycle.Merge(db, link.Target, kept);
                 else replaced.AddRange(Metadata.Merge(db, library, link.Target, kept));
@@ -312,11 +311,11 @@ static partial class Metashare
                 if (status == "merged" && Text(published!["currentId"]) != link.Remote)
                 {
                     current = link with { Remote = Text(published!["currentId"])! };
-                    db.Run("INSERT OR REPLACE INTO shareRedirects VALUES($lib,$plugin,$kind,$target,$remote,$next,$at)",
+                    db.Run("INSERT OR REPLACE INTO shareRedirects VALUES($lib,$sourceId,$kind,$target,$remote,$next,$at)",
                         [.. link.Args, ("next", current.Remote), ("at", Scanner.Now)]);
                     published!["id"] = current.Remote;
                     published["status"] = "published";
-                    db.Run("UPDATE sourceLinks SET remoteId=$next WHERE library=$lib AND plugin=$plugin AND kind=$kind AND remoteId=$remote",
+                    db.Run("UPDATE sourceLinks SET remoteId=$next WHERE library=$lib AND sourceId=$sourceId AND kind=$kind AND remoteId=$remote",
                         [.. link.Args, ("next", current.Remote)]);
                 }
                 if (adopt)
@@ -351,7 +350,7 @@ static partial class Metashare
                 ("now", Scanner.Now), ("generation", b["generation"]), ("rules", Encode(live.Types)));
             return more;
         }
-        var pages = ((long)db.Rows("SELECT count(*) AS n FROM sourceLinks WHERE library=$lib AND plugin=$plugin", ("lib", library), ("plugin", plugin))[0]["n"]! + PageSize - 1) / PageSize;
+        var pages = ((long)db.Rows("SELECT count(*) AS n FROM sourceLinks WHERE library=$lib AND sourceId=$sourceId", ("lib", library), ("sourceId", sourceId))[0]["n"]! + PageSize - 1) / PageSize;
         db.Run("""
             UPDATE metashare SET cursor=$cursor,attempts=0,error=NULL,checked=$now,due=$due,rules=$rules WHERE generation=$generation
             """, ("cursor", more ? links.Last().Kind + "/" + links.Last().Remote : ""), ("now", Scanner.Now),
